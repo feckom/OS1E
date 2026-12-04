@@ -175,11 +175,12 @@ public:
             if (ok && action == "status") PostNote(shown_title_, out); // also readable when muted
             return ok;
         };
+        LoadVoice();
         brain_.Start([this](const std::string& sentence) {
             reply_turn_.store(brain_.AnsweringTurn());
-            const std::string id = db_.GetSetting("audio.output_device_id", "default");
-            speech_.Speak(sentence, db_.GetSetting("tts.voice_id", "af_sky"), db_.GetSettingFloat("tts.speed", 1.0f),
-                std::wstring(id.begin(), id.end()));
+            // Runs under the brain's lock, on cached settings: a busy database must not delay barge-in.
+            std::lock_guard<std::mutex> lock(voice_mutex_);
+            speech_.Speak(sentence, voice_id_, voice_speed_, voice_device_);
         });
         audio_.SetCaptureSink([this](const float* s, size_t n) { listener_.Feed(s, n); });
         settings_win_ = std::make_unique<SettingsWindow>(db_, audio_, speech_, gpu_);
@@ -607,6 +608,16 @@ public:
 
     void StopReply() { CancelActiveTurn(); }
 
+    void LoadVoice() {
+        const std::string voice = db_.GetSetting("tts.voice_id", "af_sky");
+        const float speed = db_.GetSettingFloat("tts.speed", 1.0f);
+        const std::string device = db_.GetSetting("audio.output_device_id", "default");
+        std::lock_guard<std::mutex> lock(voice_mutex_);
+        voice_id_ = voice;
+        voice_speed_ = speed;
+        voice_device_.assign(device.begin(), device.end());
+    }
+
     int Run() {
         MSG msg{};
         LARGE_INTEGER freq, last, now;
@@ -631,6 +642,7 @@ public:
                 UpdateInputMode(); // the input setting can change in Settings
                 LoadCaptions();
                 LoadAmbience();
+                LoadVoice();
                 ApplyOutputDevice();
                 echo_.SetEnabled(db_.GetSettingInt("audio.aec_enabled", 1) != 0);
                 listener_.Configure(db_.GetSettingFloat("vad.threshold", 0.5f),
@@ -642,7 +654,9 @@ public:
             UpdateIsland(dt);
             UpdatePointer();
             Render();
-            Sleep(1);
+            // Minimised, nothing is presented to pace the loop: wait for messages instead.
+            if (IsIconic(hwnd_)) MsgWaitForMultipleObjects(0, nullptr, FALSE, 33, QS_ALLINPUT);
+            else Sleep(1);
         }
     }
 
@@ -1378,6 +1392,7 @@ private:
         if (hr == D2DERR_RECREATE_TARGET) {
             rt_.Reset();
             brush_.Reset();
+            pill_.DiscardDeviceResources();
         }
     }
 
@@ -1407,6 +1422,10 @@ private:
     std::string lyric_;
     TextPill pill_;
     std::mutex preempt_mutex_;
+    std::mutex voice_mutex_;
+    std::string voice_id_ = "af_sky";
+    float voice_speed_ = 1.0f;
+    std::wstring voice_device_;
     DynamicIsland island_;
     DeviceWatcher* watcher_ = nullptr;
     bool voice_mode_ = true, mode_known_ = false;

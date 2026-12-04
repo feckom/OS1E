@@ -80,7 +80,7 @@ if ($Test) {
     $BrainSrc = (@("tests\brain_smoke.cpp", "src\brain.cpp", "src\db.cpp", "src\listener.cpp", "src\speech.cpp",
         "src\audio_wasapi.cpp", "src\server_process.cpp", "src\vision.cpp", "src\tools.cpp") | ForEach-Object { "`"$Root\$_`"" }) -join " "
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\brain_smoke.exe`" $BrainSrc /link $Libs"
-    Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\tools_smoke.exe`" `"$Root\tests\tools_smoke.cpp`" `"$Root\src\tools.cpp`" `"$Root\src\db.cpp`" /link $Libs"
+    Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\tools_smoke.exe`" `"$Root\tests\tools_smoke.cpp`" `"$Root\src\tools.cpp`" `"$Root\src\db.cpp`" `"$Root\src\server_process.cpp`" /link $Libs"
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\music_smoke.exe`" `"$Root\tests\music_smoke.cpp`" `"$Root\src\music.cpp`" /link $Libs"
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\vision_smoke.exe`" `"$Root\tests\vision_smoke.cpp`" `"$Root\src\echo.cpp`" `"$Root\src\capture.cpp`" /link $Libs"
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\caption_smoke.exe`" `"$Root\tests\caption_smoke.cpp`" `"$Root\src\speech.cpp`" `"$Root\src\audio_wasapi.cpp`" /link $Libs"

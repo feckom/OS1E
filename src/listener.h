@@ -63,6 +63,7 @@ private:
     int voiced_run_ = 0, silent_frames_ = 0, voiced_frames_ = 0, playback_tail_ = 0;
     float coupling_ = 0.0f, echo_rms_ = 0.0f; // speaker-to-microphone leakage estimate
 
+    std::mutex feed_mutex_; // Feed() on the capture thread against Start()/Stop()
     std::mutex mutex_;
     std::condition_variable cv_;
     std::deque<std::vector<float>> queue_;

@@ -17,6 +17,7 @@ public:
     void Attach(const std::wstring& path); // ignores anything that is not an image
     void Browse(HWND hwnd);
     void Paste(HWND hwnd);
+    void DiscardDeviceResources() { brush_.Reset(); } // after the render target is lost
 
     bool Empty() const { return text_.empty() && image_.empty(); }
     // Hands over the message and clears the pill.

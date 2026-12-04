@@ -35,20 +35,21 @@ public:
         return on_line(last);
     }
     int Port() const { return port_; }
+    void Attach(int port) { port_ = port; } // tests: talk to a server this object did not start
     // Blocking request to the child; returns the HTTP status, or 0 if unreachable.
     int Request(const wchar_t* method, const wchar_t* path, const std::string& content_type,
                 const std::string& body, std::string& response, int timeout_ms = 60000) const;
     // POSTs JSON and delivers the response line by line; returning false aborts.
     int Stream(const wchar_t* path, const std::string& body,
                const std::function<bool(const std::string&)>& on_line) const;
-    // Immediately closes any in-flight Stream() WinHTTP request so it unblocks at once.
+    // Makes an in-flight Stream() return at once.
     void AbortActiveStream() const;
 
 private:
     mutable std::mutex handles_; // Kill() and Running() against Start()/Stop()
     HANDLE job_ = nullptr;
     HANDLE process_ = nullptr;
-    mutable void* active_request_ = nullptr; // HINTERNET of in-flight Stream()
+    mutable HANDLE cancel_ = nullptr; // of the in-flight Stream()
     int port_ = 0;
 };
 

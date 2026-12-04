@@ -405,10 +405,15 @@ std::string Database::Snapshot(const std::string& root, const std::string& quote
         folder = root + "/" + stamp + "_" + std::to_string(i);
     }
     // VACUUM INTO includes what is still only in the WAL.
-    if (!Run("VACUUM INTO ?1;", { folder + "/assistant.db" })) return "";
+    auto discard = [&folder] { // no half snapshot is left looking like a whole one
+        DeleteFileA((folder + "/assistant.db").c_str());
+        RemoveDirectoryA(folder.c_str());
+        return std::string();
+    };
+    if (!Run("VACUUM INTO ?1;", { folder + "/assistant.db" })) return discard();
     if (GetFileAttributesA(quotes.c_str()) != INVALID_FILE_ATTRIBUTES &&
         !CopyFileA(quotes.c_str(), (folder + "/quotes.md").c_str(), TRUE)) {
-        return "";
+        return discard();
     }
     return folder;
 }

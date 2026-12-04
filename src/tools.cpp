@@ -39,7 +39,10 @@ std::string HttpGet(const wchar_t* host, const std::string& path, int timeout_ms
             while (body.size() < 2000000 && WinHttpQueryDataAvailable(request, &available) && available) {
                 const size_t at = body.size();
                 body.resize(at + available);
-                if (!WinHttpReadData(request, &body[at], available, &read)) break;
+                if (!WinHttpReadData(request, &body[at], available, &read)) {
+                    body.clear(); // never hand on half an answer
+                    break;
+                }
                 body.resize(at + read);
             }
         }
@@ -209,7 +212,8 @@ ToolResult BuiltinTools::AddQuote(const std::string& quote, const std::string& a
     std::string last;
     {
         std::ifstream in(quotes_path_, std::ios::binary);
-        for (char c; in.get(c);) last = std::string(1, c);
+        char c = 0;
+        if (in.seekg(-1, std::ios::end) && in.get(c)) last = std::string(1, c);
     }
     std::ofstream out(quotes_path_, std::ios::binary | std::ios::app);
     if (!out) return { false, "The quote file could not be written." };

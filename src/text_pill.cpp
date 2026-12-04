@@ -18,6 +18,10 @@ bool SaveDib(HANDLE dib) {
     const auto* header = static_cast<const BITMAPINFOHEADER*>(GlobalLock(dib));
     if (!header) return false;
     const DWORD size = static_cast<DWORD>(GlobalSize(dib));
+    if (size < sizeof(BITMAPINFOHEADER) || header->biSize < sizeof(BITMAPINFOHEADER) || header->biSize > size) {
+        GlobalUnlock(dib);
+        return false;
+    }
     DWORD offset = header->biSize + header->biClrUsed * 4;
     if (!header->biClrUsed && header->biBitCount <= 8) offset += (1u << header->biBitCount) * 4;
     if (header->biCompression == BI_BITFIELDS && header->biSize == sizeof(BITMAPINFOHEADER)) offset += 12;
@@ -87,7 +91,8 @@ void TextPill::Paste(HWND hwnd) {
     } else if (HANDLE text = GetClipboardData(CF_UNICODETEXT)) {
         if (const auto* s = static_cast<const wchar_t*>(GlobalLock(text))) {
             for (; *s && text_.size() < kMaxText; ++s) {
-                if (*s != L'\r') text_ += (*s == L'\n' || *s == L'\t') ? L' ' : *s;
+                if (*s == L'\n' || *s == L'\t') text_ += L' ';
+                else if (*s >= 32 && *s != 127) text_ += *s;
             }
             GlobalUnlock(text);
         }

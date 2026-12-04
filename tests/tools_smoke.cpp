@@ -1,4 +1,7 @@
+#include <winsock2.h>
 #include "../src/island.h"
+#pragma comment(lib, "ws2_32.lib")
+#include "../src/server_process.h"
 #include "../src/log.h"
 #include "../src/text_select.h"
 #include <thread>
@@ -425,6 +428,45 @@ int main() {
             } else {
                 printf("skip clipboard round trip: the clipboard holds something other than text\n");
             }
+        }
+        {
+            WSADATA wsa{};
+            WSAStartup(MAKEWORD(2, 2), &wsa);
+            const SOCKET listener = socket(AF_INET, SOCK_STREAM, 0);
+            sockaddr_in address{};
+            address.sin_family = AF_INET;
+            address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            int length = sizeof(address);
+            bind(listener, reinterpret_cast<sockaddr*>(&address), length);
+            listen(listener, 1);
+            getsockname(listener, reinterpret_cast<sockaddr*>(&address), &length);
+            std::atomic<bool> got{ false };
+            std::thread server([&] { // one line, then silence
+                const SOCKET client = accept(listener, nullptr, nullptr);
+                char in[2048];
+                recv(client, in, sizeof(in), 0);
+                const char reply[] = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nfirst\n";
+                send(client, reply, sizeof(reply) - 1, 0);
+                while (recv(client, in, sizeof(in), 0) > 0) {}
+                closesocket(client);
+            });
+            ServerProcess stalled;
+            stalled.Attach(ntohs(address.sin_port));
+            std::thread abort([&] {
+                for (int i = 0; i < 500 && !got.load(); ++i) Sleep(10);
+                Sleep(100);
+                stalled.AbortActiveStream();
+            });
+            const ULONGLONG start = GetTickCount64();
+            const int code = stalled.Stream(L"/", "{}", [&](const std::string& line) {
+                if (line == "first") got.store(true);
+                return true;
+            });
+            Check(code == 200 && got.load() && GetTickCount64() - start < 5000, "abort frees a stalled stream");
+            abort.join();
+            server.join();
+            closesocket(listener);
+            WSACleanup();
         }
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");

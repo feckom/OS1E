@@ -146,7 +146,11 @@ int ServerProcess::Request(const wchar_t* method, const wchar_t* path, const std
             while (WinHttpQueryDataAvailable(request, &available) && available) {
                 const size_t at = response.size();
                 response.resize(at + available);
-                if (!WinHttpReadData(request, &response[at], available, &read)) break;
+                if (!WinHttpReadData(request, &response[at], available, &read)) {
+                    response.clear();
+                    status = 0;
+                    break;
+                }
                 response.resize(at + read);
             }
         }
@@ -158,62 +162,98 @@ int ServerProcess::Request(const wchar_t* method, const wchar_t* path, const std
 }
 
 void ServerProcess::AbortActiveStream() const {
-    HINTERNET req = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(handles_);
-        req = static_cast<HINTERNET>(active_request_);
-        active_request_ = nullptr;
-    }
-    if (req) WinHttpCloseHandle(req);
+    std::lock_guard<std::mutex> lock(handles_);
+    if (cancel_) SetEvent(cancel_);
 }
 
+namespace {
+// One asynchronous request; the callback only records what happened and wakes the owner.
+struct Pending {
+    HANDLE done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    HANDLE closed = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    DWORD bytes = 0;
+    bool failed = false;
+    ~Pending() {
+        CloseHandle(done);
+        CloseHandle(closed);
+    }
+};
+
+void CALLBACK OnStatus(HINTERNET, DWORD_PTR context, DWORD status, LPVOID info, DWORD length) {
+    auto* pending = reinterpret_cast<Pending*>(context);
+    if (!pending) return;
+    switch (status) {
+    case WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING: SetEvent(pending->closed); return;
+    case WINHTTP_CALLBACK_STATUS_REQUEST_ERROR: pending->failed = true; break;
+    case WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE: pending->bytes = *static_cast<DWORD*>(info); break;
+    case WINHTTP_CALLBACK_STATUS_READ_COMPLETE: pending->bytes = length; break;
+    case WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE:
+    case WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE: break;
+    default: return;
+    }
+    SetEvent(pending->done);
+}
+} // namespace
+
+// Asynchronous so that an abort never closes a handle another thread is using.
 int ServerProcess::Stream(const wchar_t* path, const std::string& body,
                           const std::function<bool(const std::string&)>& on_line) const {
     DWORD status = 0, size = sizeof(status);
-    HINTERNET session = WinHttpOpen(L"OS1E", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
+    Pending pending;
+    const HANDLE cancel = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    {
+        std::lock_guard<std::mutex> lock(handles_);
+        cancel_ = cancel;
+    }
+    char chunk[4096]; // must outlive the request handle
+    HINTERNET session = WinHttpOpen(L"OS1E", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, WINHTTP_FLAG_ASYNC);
     HINTERNET connect = session ? WinHttpConnect(session, L"127.0.0.1", static_cast<INTERNET_PORT>(port_), 0) : nullptr;
     HINTERNET request = connect ? WinHttpOpenRequest(connect, L"POST", path, nullptr, nullptr, nullptr, 0) : nullptr;
-    if (request) {
-        {
-            std::lock_guard<std::mutex> lock(handles_);
-            active_request_ = request;
-        }
+    DWORD_PTR context = reinterpret_cast<DWORD_PTR>(&pending);
+    if (request && WinHttpSetOption(request, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof(context)) &&
+        WinHttpSetStatusCallback(request, OnStatus,
+            WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES, 0) != WINHTTP_INVALID_STATUS_CALLBACK) {
+        // True once the started operation completes; false on failure or abort.
+        auto wait = [&](BOOL started) {
+            if (!started) return false;
+            const HANDLE events[2] = { cancel, pending.done };
+            return WaitForMultipleObjects(2, events, FALSE, INFINITE) == WAIT_OBJECT_0 + 1 && !pending.failed;
+        };
         WinHttpSetTimeouts(request, 2000, 2000, 30000, 60000);
-        if (WinHttpSendRequest(request, L"Content-Type: application/json", static_cast<DWORD>(-1L),
+        if (wait(WinHttpSendRequest(request, L"Content-Type: application/json", static_cast<DWORD>(-1L),
                 const_cast<char*>(body.data()), static_cast<DWORD>(body.size()),
-                static_cast<DWORD>(body.size()), 0) &&
-            WinHttpReceiveResponse(request, nullptr)) {
+                static_cast<DWORD>(body.size()), context)) &&
+            wait(WinHttpReceiveResponse(request, nullptr))) {
             WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr,
                 &status, &size, nullptr);
             std::string buffer;
-            char chunk[4096];
-            DWORD available = 0, read = 0;
             bool keep = true;
             bool finished = false; // the reply ended by itself, not by an error or by us
-            while (keep) {
-                if (!WinHttpQueryDataAvailable(request, &available)) break;
-                if (!available) {
+            while (keep && WaitForSingleObject(cancel, 0) != WAIT_OBJECT_0) {
+                if (!wait(WinHttpQueryDataAvailable(request, nullptr))) break;
+                if (!pending.bytes) {
                     finished = true;
                     break;
                 }
-                if (!WinHttpReadData(request, chunk, (std::min)(available, static_cast<DWORD>(sizeof(chunk))), &read)) break;
-                buffer.append(chunk, read);
+                const DWORD want = (std::min)(pending.bytes, static_cast<DWORD>(sizeof(chunk)));
+                if (!wait(WinHttpReadData(request, chunk, want, nullptr))) break;
+                buffer.append(chunk, pending.bytes);
                 keep = DeliverLines(buffer, false, on_line);
             }
             if (keep && finished) DeliverLines(buffer, true, on_line);
         }
-        HINTERNET to_close = nullptr;
-        {
-            std::lock_guard<std::mutex> lock(handles_);
-            if (active_request_ == request) {
-                to_close = request;
-                active_request_ = nullptr;
-            }
-        }
-        if (to_close) WinHttpCloseHandle(to_close); // closing early makes the server stop generating
+        WinHttpCloseHandle(request); // closing early makes the server stop generating
+        WaitForSingleObject(pending.closed, INFINITE); // no callback can follow
+    } else if (request) {
+        WinHttpCloseHandle(request);
     }
     if (connect) WinHttpCloseHandle(connect);
     if (session) WinHttpCloseHandle(session);
+    {
+        std::lock_guard<std::mutex> lock(handles_);
+        if (cancel_ == cancel) cancel_ = nullptr;
+    }
+    CloseHandle(cancel);
     return static_cast<int>(status);
 }
 

@@ -106,7 +106,12 @@ private:
 
     std::mutex mutex_;
     std::condition_variable cv_;
-    std::deque<std::pair<std::string, std::wstring>> inbox_;
+    struct Request {
+        std::string text;
+        std::wstring image;
+        unsigned long long turn;
+    };
+    std::deque<Request> inbox_;
     Status status_;
     Deadline exit_deadline_{};
     bool finished_ = false;

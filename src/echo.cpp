@@ -51,6 +51,7 @@ std::wstring EchoCanceller::Device() {
 
 void EchoCanceller::Start(const std::wstring& output_device) {
     SetOutputDevice(output_device);
+    if (thread_.joinable()) return;
     quit_.store(false);
     thread_ = std::thread(&EchoCanceller::ThreadProc, this);
 }

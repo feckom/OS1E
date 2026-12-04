@@ -105,6 +105,7 @@ ComPtr<IAudioClient> OpenOutput(const std::wstring& id, ComPtr<IAudioRenderClien
 
 void MusicPlayer::Start(std::function<bool()> should_duck, std::function<float()> volume,
                         std::wstring folder) {
+    if (thread_.joinable()) return;
     should_duck_ = std::move(should_duck);
     volume_ = std::move(volume);
     folder_ = std::move(folder);

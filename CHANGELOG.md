@@ -3,6 +3,13 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.42] - 2026-12-04
+### Fixed
+- Stopping a reply no longer closes a network handle another thread is using; exit cuts a reply short.
+- Caption turns stay in step after an interruption; half downloaded answers are discarded.
+- No busy loop while minimised; bounded speech queue; safer microphone restart, clipboard bitmaps,
+  failed snapshots, lost graphics device and DPI changes.
+
 ## [0.2.40] - 2026-12-04
 ### Changed
 - Memory Explorer and Debug log text can be selected by dragging across lines and copied.
@@ -331,3 +338,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 12:37] v0.2.39 (Fixed) fix: carry out memory snapshot requests in natural phrasing
 - [2026-12-04 12:46] v0.2.40 (Changed) feat: text-area selection and copy in Memory Explorer
 - [2026-12-04 12:57] v0.2.41 (Changed) Guaranteed priority user interruption for voice barge-in and instant typing preemption
+- [2026-12-04 13:14] v0.2.42 (Fixed) fix: audit findings in stream abort, threading, bounds and cleanup

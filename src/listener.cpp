@@ -18,6 +18,7 @@ constexpr int kFrameMs = 32;
 
 std::string Wav16k(const std::vector<float>& pcm) {
     std::string w = "RIFF....WAVEfmt ";
+    w.reserve(44 + pcm.size() * 2);
     auto put = [&](uint32_t v, int bytes) { for (int i = 0; i < bytes; ++i) w += static_cast<char>(v >> (8 * i)); };
     put(16, 4); put(1, 2); put(1, 2); put(16000, 4); put(32000, 4); put(2, 2); put(16, 2);
     w += "data";
@@ -54,13 +55,14 @@ struct Listener::Vad {
     std::vector<float> state = std::vector<float>(2 * 1 * 128, 0.0f);
     std::vector<float> input = std::vector<float>(kContext + kFrame, 0.0f);
 
+    Ort::MemoryInfo memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+
     float Run(const std::vector<float>& frame) {
         std::copy(input.end() - kContext, input.end(), input.begin());
         std::copy(frame.begin(), frame.end(), input.begin() + kContext);
         int64_t rate = 16000;
         const int64_t in_shape[2] = { 1, static_cast<int64_t>(input.size()) };
         const int64_t state_shape[3] = { 2, 1, 128 };
-        auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
         Ort::Value values[3] = {
             Ort::Value::CreateTensor<float>(memory, input.data(), input.size(), in_shape, 2),
             Ort::Value::CreateTensor<float>(memory, state.data(), state.size(), state_shape, 3),
@@ -81,6 +83,7 @@ Listener::~Listener() { Stop(); }
 void Listener::Start(Hooks hooks, float threshold, int trailing_silence_ms) {
     if (running_.load()) return;
     if (worker_.joinable()) worker_.join();
+    std::lock_guard<std::mutex> feeding(feed_mutex_);
     hooks_ = std::move(hooks);
     Configure(threshold, trailing_silence_ms);
     // Restartable: a microphone can come and go.
@@ -112,6 +115,7 @@ void Listener::Stop() {
         std::lock_guard<std::mutex> lock(mutex_);
         running_.store(false);
     }
+    { std::lock_guard<std::mutex> feeding(feed_mutex_); } // a Feed() in progress finishes first
     cv_.notify_all();
     whisper_.Kill(); // unblocks a pending health check or transcription
     if (worker_.joinable()) worker_.join();
@@ -142,10 +146,8 @@ void Listener::SetState(const char* state) {
 void Listener::Log(const std::string& line) {
     Debug(line.rfind("speech ", 0) == 0 ? "VAD" : line.rfind("transcript", 0) == 0 || line.rfind("whisper", 0) == 0 ? "STT" : "ERR",
         line);
-    char* enabled = nullptr;
-    size_t len = 0;
-    if (_dupenv_s(&enabled, &len, "OS1E_LOG") || !enabled) return;
-    free(enabled);
+    static const bool to_disk = GetEnvironmentVariableA("OS1E_LOG", nullptr, 0) != 0;
+    if (!to_disk) return;
     FILE* f = nullptr;
     if (!fopen_s(&f, ".cache/listener.log", "a") && f) {
         fprintf(f, "%s\n", line.c_str());
@@ -154,6 +156,8 @@ void Listener::Log(const std::string& line) {
 }
 
 void Listener::Feed(const float* samples, size_t count) {
+    if (!running_.load()) return;
+    std::lock_guard<std::mutex> feeding(feed_mutex_);
     if (!running_.load()) return;
     if (!count) { // capture closed: forget what was being collected
         in_speech_ = false;
@@ -244,6 +248,7 @@ void Listener::ProcessFrame() {
         if (voiced_frames_ * kFrameMs >= 200) {
             std::lock_guard<std::mutex> lock(mutex_);
             queue_.push_back(std::move(segment_));
+            while (queue_.size() > 6) queue_.pop_front(); // a stalled Whisper: keep the newest
             ++status_.segments;
             status_.state = "transcribing";
             cv_.notify_all();

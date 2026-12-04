@@ -91,6 +91,7 @@ void Brain::Shutdown() {
         quit_.store(true);
         generation_.fetch_add(1);
         inbox_.clear();
+        llama_.AbortActiveStream(); // a reply in progress must not eat the recap's time
         cv_.notify_all();
         // The recap runs while the server is still alive; if it overruns, kill the server to unblock.
         cv_.wait_until(lock, exit_deadline_ + std::chrono::milliseconds(250), [this] { return finished_; });
@@ -108,10 +109,10 @@ void Brain::Shutdown() {
 unsigned long long Brain::Submit(const std::string& utterance, const std::wstring& image) {
     Debug("LLM", "request: " + utterance + (image.empty() ? "" : " (with image)"));
     std::lock_guard<std::mutex> lock(mutex_);
-    inbox_.push_back({ utterance, image });
+    inbox_.push_back({ utterance, image, ++submitted_ });
     busy_.store(true);
     cv_.notify_all();
-    return ++submitted_;
+    return submitted_;
 }
 
 void Brain::Interrupt() {
@@ -200,10 +201,10 @@ void Brain::WorkerProc() {
             cv_.wait_for(lock, std::chrono::seconds(20), [this] { return quit_.load() || !inbox_.empty(); });
             if (quit_.load()) break;
             if (!inbox_.empty()) {
-                utterance = std::move(inbox_.front().first);
-                image = std::move(inbox_.front().second);
+                utterance = std::move(inbox_.front().text);
+                image = std::move(inbox_.front().image);
+                answering_.store(inbox_.front().turn); // interrupted requests are skipped
                 inbox_.pop_front();
-                answering_.fetch_add(1); // first in, first out: matches Submit's number
             }
         }
         const auto now = std::chrono::steady_clock::now();

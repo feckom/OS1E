@@ -285,6 +285,7 @@ void SettingsWindow::RefreshMemoryList() {
     mem_rows_ = db_.SearchMemory(kTables[filter_idx], WideToUtf8(GetText(edt_search_)));
     mem_sel_ = -1;
     mem_scroll_ = 0;
+    FormatMemoryLines();
     Redraw();
 }
 
@@ -301,11 +302,15 @@ void SettingsWindow::RefreshLog() {
 
 // A memory entry is two lines (content, then table, role and time); a log entry is one.
 std::vector<TextLine> SettingsWindow::AllLines() const {
+    if (!ShowingLog()) return mem_lines_;
     std::vector<TextLine> lines;
-    if (ShowingLog()) {
-        for (const LogEntry& entry : log_rows_) lines.push_back({ entry.id, entry.line });
-        return lines;
-    }
+    for (const LogEntry& entry : log_rows_) lines.push_back({ entry.id, entry.line });
+    return lines;
+}
+
+// Formatted once per refresh, not on every paint.
+void SettingsWindow::FormatMemoryLines() {
+    mem_lines_.clear();
     for (size_t i = 0; i < mem_rows_.size(); ++i) {
         const MemoryRow& row = mem_rows_[i];
         std::wstring content = Utf8ToWide(row.content);
@@ -313,10 +318,9 @@ std::vector<TextLine> SettingsWindow::AllLines() const {
         content.erase(std::remove(content.begin(), content.end(), L'\r'), content.end());
         std::string ts = row.timestamp;
         if (ts.size() >= 16 && ts[10] == 'T') ts = ts.substr(0, 10) + " " + ts.substr(11, 5);
-        lines.push_back({ i * 2, content });
-        lines.push_back({ i * 2 + 1, Utf8ToWide(row.table_name + "  \xC2\xB7  " + row.key_or_role + "  \xC2\xB7  " + ts) });
+        mem_lines_.push_back({ i * 2, content });
+        mem_lines_.push_back({ i * 2 + 1, Utf8ToWide(row.table_name + "  \xC2\xB7  " + row.key_or_role + "  \xC2\xB7  " + ts) });
     }
-    return lines;
 }
 
 void SettingsWindow::DrawLine(unsigned long long key, const std::wstring& text, const D2D1_RECT_F& r,
@@ -628,6 +632,13 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             SWP_NOZORDER | SWP_NOACTIVATE);
         rt_.Reset();
         brush_.Reset();
+        const HFONT old = edit_font_;
+        edit_font_ = CreateFontW(-MulDiv(14, HIWORD(wParam), 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        for (HWND edit : { edt_name_, edt_weather_, edt_search_ }) {
+            SendMessageW(edit, WM_SETFONT, reinterpret_cast<WPARAM>(edit_font_), TRUE);
+        }
+        if (old) DeleteObject(old);
         return 0;
     }
     }
@@ -940,14 +951,14 @@ void SettingsWindow::DrawMemoryPage() {
         return;
     }
     const float row_h = 46.0f;
-    const int visible = static_cast<int>((list.bottom - list.top - 8) / row_h);
+    const int visible = (std::max)(1, static_cast<int>((list.bottom - list.top - 8) / row_h));
     const int count = static_cast<int>(mem_rows_.size());
     mem_scroll_ = (std::max)(0, (std::min)(mem_scroll_, count - visible));
 
     if (count == 0) {
         Text(L"Nothing stored yet", list, f_body_.Get(), kMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
-    const std::vector<TextLine> lines = AllLines();
+    const std::vector<TextLine>& lines = mem_lines_;
     for (int i = mem_scroll_; i < count && i < mem_scroll_ + visible; ++i) {
         const D2D1_RECT_F r = Rect(list.left + 6, list.top + 4 + (i - mem_scroll_) * row_h, list.right - list.left - 16, row_h - 2);
         if (i == mem_sel_) Fill(r, kAccent, 7.0f, 0.35f);
@@ -1125,7 +1136,11 @@ void SettingsWindow::Paint() {
         }
         rt_->CreateSolidColorBrush(D2D1::ColorF(kText), brush_.ReleaseAndGetAddressOf());
     }
-    rt_->Resize(D2D1::SizeU(rc.right, rc.bottom));
+    if (rc.right <= 0 || rc.bottom <= 0) return; // minimised
+    const D2D1_SIZE_U pixels = rt_->GetPixelSize();
+    if (pixels.width != static_cast<UINT32>(rc.right) || pixels.height != static_cast<UINT32>(rc.bottom)) {
+        rt_->Resize(D2D1::SizeU(rc.right, rc.bottom));
+    }
 
     hits_.clear();
     visible_edits_.clear();
