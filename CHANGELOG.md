@@ -128,3 +128,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 05:39] v0.2.5 (Added) feat: Qwen3 conversation with multi-tier memory, text and image input
 - [2026-12-04 05:56] v0.2.6 (Added) feat: Qwen3 tools, quote library, music with ducking, -f fullscreen
 - [2026-12-04 06:13] v0.2.7 (Added) feat: camera and screen vision, echo cancellation, captions, sleep recovery
+- [2026-12-04 06:18] v0.2.8 (Changed) fix: caption text uses the visualizer colour

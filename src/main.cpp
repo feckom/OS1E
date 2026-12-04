@@ -620,7 +620,7 @@ private:
         out_amp_ += (target_out - out_amp_) * (std::min)(1.0f, dt * 14.0f);
     }
 
-    // White text on the app background between the two bands, one sentence at a time.
+    // Visualizer-coloured text on the app background between the two bands, one sentence at a time.
     void DrawCaption(float w, float h) {
         const std::string text = speech_.Caption();
         if (text.empty() || !dwrite_) return;
@@ -642,7 +642,7 @@ private:
             if (size.height <= room) break;
         }
         ComPtr<ID2D1SolidColorBrush> front; // no box: the app background shows through
-        rt_->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f), front.GetAddressOf());
+        rt_->CreateSolidColorBrush(D2D1::ColorF(0.953f, 0.875f, 0.824f), front.GetAddressOf()); // visualizer cream
         if (!front) return;
         const float left = (w - width) / 2.0f, top = h * 0.60f - size.height / 2.0f;
         rt_->DrawTextLayout(D2D1::Point2F(left, top), layout.Get(), front.Get());
