@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 param([switch]$Test)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
@@ -69,10 +69,14 @@ if ($Test) {
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\tts_smoke.exe`" `"$Root\tests\tts_smoke.cpp`" `"$Root\src\speech.cpp`" `"$Root\src\audio_wasapi.cpp`" /link $Libs"
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\listen_smoke.exe`" `"$Root\tests\listen_smoke.cpp`" `"$Root\src\listener.cpp`" `"$Root\src\server_process.cpp`" /link $Libs"
     $BrainSrc = (@("tests\brain_smoke.cpp", "src\brain.cpp", "src\db.cpp", "src\listener.cpp", "src\speech.cpp",
-        "src\audio_wasapi.cpp", "src\server_process.cpp", "src\vision.cpp") | ForEach-Object { "`"$Root\$_`"" }) -join " "
+        "src\audio_wasapi.cpp", "src\server_process.cpp", "src\vision.cpp", "src\tools.cpp") | ForEach-Object { "`"$Root\$_`"" }) -join " "
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\brain_smoke.exe`" $BrainSrc /link $Libs"
+    Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\tools_smoke.exe`" `"$Root\tests\tools_smoke.cpp`" `"$Root\src\tools.cpp`" `"$Root\src\db.cpp`" /link $Libs"
+    Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\music_smoke.exe`" `"$Root\tests\music_smoke.cpp`" `"$Root\src\music.cpp`" /link $Libs"
     Push-Location $Root
     try {
+        & "$BinDir\music_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "music_smoke failed" }
+        & "$BinDir\tools_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "tools_smoke failed" }
         & "$BinDir\tts_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "tts_smoke failed" }
         & "$BinDir\listen_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "listen_smoke failed" }
         & "$BinDir\brain_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "brain_smoke failed" }

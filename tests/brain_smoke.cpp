@@ -163,6 +163,41 @@ int main() {
             printf("  image answer: %s\n", all.c_str());
             Check(Has(all, "red"), "attached image is understood");
         }
+        auto used = [&](const char* tool) {
+            return Count(db, (std::string("SELECT count(*) FROM tool_logs WHERE tool_name='") + tool + "' AND status LIKE 'ok%';").c_str()) > 0;
+        };
+        Ask(brain, "What time is it right now? Use your clock tool.");
+        Check(used("get_current_datetime"), "model calls datetime");
+        Ask(brain, "What is the weather like today?");
+        Check(used("get_weather"), "model calls weather");
+        Ask(brain, "Please remember that my sister is called Nina.");
+        Check(used("memory_upsert_fact") && Count(db, "SELECT count(*) FROM facts WHERE fact_value LIKE '%Nina%';") > 0,
+            "model saves a fact");
+        Ask(brain, "Add a task to water the plants.");
+        Check(Count(db, "SELECT count(*) FROM tasks_reminders WHERE content LIKE '%plants%' AND status='open';") == 1,
+            "model adds a task");
+        Check(Has(Ask(brain, "What tasks do I have?"), "plants"), "model lists tasks");
+        Ask(brain, "Mark the plant watering task as done.");
+        Check(Count(db, "SELECT count(*) FROM tasks_reminders WHERE status='done';") == 1, "model completes a task");
+        Ask(brain, "Search the web for the height of the Eiffel Tower.");
+        Check(used("web_search"), "model searches the web");
+        std::string music_action;
+        brain.Tools().music = [&](const std::string& action, const std::string&, std::string& out) {
+            music_action = action;
+            out = "Playing test song";
+            return true;
+        };
+        Ask(brain, "I was listening to some great music yesterday.");
+        Check(music_action.empty(), "talking about music does not play it");
+        Ask(brain, "Play some music.");
+        Check(music_action == "play", "model starts music");
+        Ask(brain, "Stop the music.");
+        Check(music_action == "stop", "model stops music");
+        Ask(brain, "Are you online?");
+        Check(used("check_online"), "model checks the connection");
+        Ask(brain, "Read me a quote.");
+        Check(used("get_quote"), "model reads a quote");
+        Check(!brain.GetStatus().tools.empty(), "tool use visible to debug view");
         said.clear();
         brain.Submit("Tell me a very long story about a lighthouse.");
         for (int i = 0; i < 300 && said.empty(); ++i) Sleep(20);

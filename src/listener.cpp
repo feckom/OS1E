@@ -121,6 +121,11 @@ Listener::Status Listener::GetStatus() {
     return status_;
 }
 
+bool Listener::UserActive() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return status_.state == "hearing speech" || status_.state == "transcribing";
+}
+
 void Listener::SetState(const char* state) {
     std::lock_guard<std::mutex> lock(mutex_);
     status_.state = state;
@@ -162,7 +167,9 @@ void Listener::ProcessFrame() {
     else if (playback_tail_) --playback_tail_;
     const bool playing = playback_tail_ > 0;
     const float threshold = threshold_.load();
-    bool voiced = p >= (in_speech_ ? threshold - 0.15f : threshold);
+    // Loud music raises the bar for starting speech, so it does not duck itself.
+    const float music = !in_speech_ && hooks_.music_rms ? hooks_.music_rms() : 0.0f;
+    bool voiced = p >= (in_speech_ ? threshold - 0.15f : (std::min)(0.9f, threshold + (std::min)(0.3f, music * 2.0f)));
     if (playing && !in_speech_) {
         const float out = hooks_.output_rms ? hooks_.output_rms() : 0.0f;
         echo_rms_ = (std::max)(out, echo_rms_ * 0.85f); // covers speaker-to-mic delay

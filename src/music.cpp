@@ -1,0 +1,309 @@
+#include "music.h"
+#include <windows.h>
+#include <audioclient.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <mmdeviceapi.h>
+#include <wrl/client.h>
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <deque>
+#include <random>
+#include <sstream>
+
+#pragma comment(lib, "mfplat.lib")
+#pragma comment(lib, "mfreadwrite.lib")
+#pragma comment(lib, "mfuuid.lib")
+
+using Microsoft::WRL::ComPtr;
+
+namespace os1e {
+
+namespace {
+
+constexpr UINT32 kRate = 48000, kChannels = 2;
+
+std::string Utf8(const std::wstring& w) {
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    std::string s(n, 0);
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), &s[0], n, nullptr, nullptr);
+    return s;
+}
+
+// Lower case with separators as spaces, for names and queries.
+std::string Words(std::string s) {
+    for (char& c : s) {
+        if (c == '_' || c == '-' || c == '.' || c == '\\' || c == '/') c = ' ';
+        else c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return s;
+}
+
+std::mt19937& Random() {
+    static std::mt19937 random{ std::random_device{}() };
+    return random;
+}
+
+ComPtr<IMFSourceReader> OpenTrack(const std::wstring& path) {
+    ComPtr<IMFSourceReader> reader;
+    ComPtr<IMFMediaType> type;
+    if (FAILED(MFCreateSourceReaderFromURL(path.c_str(), nullptr, &reader)) || FAILED(MFCreateMediaType(&type))) return nullptr;
+    type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+    type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float);
+    type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kRate);
+    type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, kChannels);
+    reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS), FALSE);
+    reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), TRUE);
+    if (FAILED(reader->SetCurrentMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), nullptr, type.Get()))) {
+        return nullptr;
+    }
+    return reader;
+}
+
+// Appends the next decoded block; false at the end of the track.
+bool Decode(IMFSourceReader* reader, std::deque<float>& pcm) {
+    DWORD flags = 0;
+    ComPtr<IMFSample> sample;
+    if (FAILED(reader->ReadSample(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0, nullptr, &flags, nullptr,
+            &sample)) || (flags & (MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR))) {
+        return false;
+    }
+    ComPtr<IMFMediaBuffer> buffer;
+    BYTE* data = nullptr;
+    DWORD length = 0;
+    if (sample && SUCCEEDED(sample->ConvertToContiguousBuffer(&buffer)) && SUCCEEDED(buffer->Lock(&data, nullptr, &length))) {
+        const float* f = reinterpret_cast<const float*>(data);
+        pcm.insert(pcm.end(), f, f + length / sizeof(float));
+        buffer->Unlock();
+    }
+    return true;
+}
+
+ComPtr<IAudioClient> OpenOutput(const std::wstring& id, ComPtr<IAudioRenderClient>& render) {
+    ComPtr<IMMDeviceEnumerator> devices;
+    ComPtr<IMMDevice> device;
+    ComPtr<IAudioClient> client;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices)))) return nullptr;
+    if (id.empty() || id == L"default" || FAILED(devices->GetDevice(id.c_str(), &device))) {
+        if (FAILED(devices->GetDefaultAudioEndpoint(eRender, eConsole, &device))) return nullptr;
+    }
+    if (FAILED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client))) return nullptr;
+    WAVEFORMATEX format{ WAVE_FORMAT_IEEE_FLOAT, kChannels, kRate, kRate * kChannels * 4, kChannels * 4, 32, 0 };
+    // 100 ms buffer: short enough for the duck to be heard promptly.
+    if (FAILED(client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+            AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 1000000, 0, &format, nullptr)) ||
+        FAILED(client->GetService(IID_PPV_ARGS(&render))) || FAILED(client->Start())) {
+        return nullptr;
+    }
+    return client;
+}
+
+} // namespace
+
+void MusicPlayer::Start(std::function<bool()> should_duck, std::function<float()> volume,
+                        std::function<std::wstring()> device, std::wstring folder) {
+    should_duck_ = std::move(should_duck);
+    volume_ = std::move(volume);
+    device_ = std::move(device);
+    folder_ = std::move(folder);
+    CreateDirectoryW(folder_.c_str(), nullptr);
+    quit_.store(false);
+    thread_ = std::thread(&MusicPlayer::ThreadProc, this);
+}
+
+void MusicPlayer::Shutdown() {
+    quit_.store(true);
+    if (thread_.joinable()) thread_.join();
+}
+
+std::vector<MusicPlayer::Track> MusicPlayer::Scan() {
+    std::vector<Track> found;
+    std::vector<std::wstring> folders{ L"" };
+    while (!folders.empty() && found.size() < 5000) {
+        const std::wstring sub = folders.back();
+        folders.pop_back();
+        WIN32_FIND_DATAW data{};
+        const HANDLE find = FindFirstFileW((folder_ + L"\\" + sub + L"*").c_str(), &data);
+        if (find == INVALID_HANDLE_VALUE) continue;
+        do {
+            const std::wstring name = data.cFileName;
+            if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                if (name != L"." && name != L".." && !(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                    folders.push_back(sub + name + L"\\");
+                }
+                continue;
+            }
+            const size_t dot = name.rfind(L'.');
+            if (dot == std::wstring::npos) continue;
+            std::wstring ext = name.substr(dot);
+            for (auto& c : ext) c = towlower(c);
+            if (ext != L".mp3" && ext != L".wav" && ext != L".m4a" && ext != L".flac" && ext != L".wma" && ext != L".aac") continue;
+            std::string title = Utf8(sub + name.substr(0, dot));
+            std::replace(title.begin(), title.end(), '_', ' ');
+            std::replace(title.begin(), title.end(), '\\', ' ');
+            found.push_back({ folder_ + L"\\" + sub + name, title });
+        } while (FindNextFileW(find, &data));
+        FindClose(find);
+    }
+    return found;
+}
+
+bool MusicPlayer::Control(const std::string& action, const std::string& query, std::string& out) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (action == "play") {
+        std::vector<Track> tracks = Scan();
+        if (tracks.empty()) {
+            out = "empty: there are no audio files in the music folder.";
+            return true;
+        }
+        std::istringstream words(Words(query));
+        for (std::string word; words >> word;) {
+            if (word == "music" || word == "song" || word == "some" || word == "the" || word == "a") continue;
+            tracks.erase(std::remove_if(tracks.begin(), tracks.end(),
+                [&](const Track& t) { return Words(t.name).find(word) == std::string::npos; }), tracks.end());
+        }
+        if (tracks.empty()) {
+            out = "No track matches " + query + ".";
+            return false;
+        }
+        std::shuffle(tracks.begin(), tracks.end(), Random());
+        playlist_ = std::move(tracks);
+        index_ = 0;
+        playing_ = true;
+        paused_ = false;
+        ++change_;
+        out = "Playing " + playlist_[0].name;
+    } else if (action == "status") {
+        const size_t count = Scan().size();
+        if (!count) out = "empty: there are no audio files in the music folder.";
+        else if (!playing_) out = "Nothing is playing. " + std::to_string(count) + " tracks are available.";
+        else out = (paused_ ? "Paused: " : "Playing: ") + playlist_[index_].name;
+    } else if (action != "next" && action != "pause" && action != "resume" && action != "stop") {
+        out = "Action must be play, next, pause, resume, stop or status.";
+        return false;
+    } else if (!playing_) {
+        out = "Nothing is playing.";
+        return false;
+    } else if (action == "next") {
+        index_ = (index_ + 1) % playlist_.size();
+        paused_ = false;
+        ++change_;
+        out = "Playing " + playlist_[index_].name;
+    } else if (action == "stop") {
+        playing_ = paused_ = false;
+        ++change_;
+        out = "Music stopped.";
+    } else {
+        paused_ = action == "pause";
+        out = paused_ ? "Music paused." : "Music resumed.";
+    }
+    return true;
+}
+
+std::string MusicPlayer::StatusText() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!playing_) return "stopped";
+    return (paused_ ? "paused " : "playing ") + playlist_[index_].name + "  (gain " +
+        std::to_string(static_cast<int>(gain_.load() * 100.0f + 0.5f)) + "%)";
+}
+
+void MusicPlayer::ThreadProc() {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    MFStartup(MF_VERSION, MFSTARTUP_LITE);
+    {
+        ComPtr<IMFSourceReader> reader;
+        ComPtr<IAudioClient> client;
+        ComPtr<IAudioRenderClient> render;
+        std::deque<float> pcm;
+        std::wstring device;
+        unsigned opened = 0;
+        UINT32 buffer_frames = 0;
+        int failures = 0;
+        float gain = 1.0f;
+        ULONGLONG hold_until = 0;
+
+        while (!quit_.load()) {
+            std::wstring path;
+            bool active = false;
+            unsigned change = 0;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                active = playing_ && !paused_;
+                change = change_.load();
+                if (playing_) path = playlist_[index_].path;
+            }
+            if (change != opened) {
+                opened = change;
+                reader.Reset();
+                pcm.clear();
+                if (!path.empty()) reader = OpenTrack(path);
+            }
+            const std::wstring wanted = active ? device_() : device;
+            if (!active || wanted != device) {
+                if (client) client->Stop();
+                client.Reset();
+                render.Reset();
+                device = wanted;
+                rms_.store(0.0f);
+                if (!active) { Sleep(30); continue; }
+            }
+            if (!client) {
+                client = OpenOutput(device, render);
+                if (!client) { Sleep(500); continue; }
+                client->GetBufferSize(&buffer_frames);
+            }
+
+            UINT32 padding = 0;
+            if (FAILED(client->GetCurrentPadding(&padding))) { client.Reset(); render.Reset(); continue; }
+            const UINT32 frames = (std::min)(buffer_frames - padding, kRate / 100); // 10 ms steps
+            if (!frames || padding > kRate / 25) { Sleep(5); continue; }
+
+            bool ended = !reader;
+            while (!ended && pcm.size() < frames * kChannels) ended = !Decode(reader.Get(), pcm);
+
+            const ULONGLONG now = GetTickCount64();
+            if (should_duck_()) hold_until = now + kHoldMs;
+            const float target = now < hold_until ? kDuckGain : 1.0f;
+            const float down = (1.0f - kDuckGain) / (kFadeDownMs * kRate / 1000.0f);
+            const float up = (1.0f - kDuckGain) / (kFadeUpMs * kRate / 1000.0f);
+
+            const UINT32 take = static_cast<UINT32>((std::min<size_t>)(frames, pcm.size() / kChannels));
+            if (take) {
+                BYTE* data = nullptr;
+                if (SUCCEEDED(render->GetBuffer(take, &data))) {
+                    float* out = reinterpret_cast<float*>(data);
+                    const float volume = volume_();
+                    float energy = 0.0f;
+                    for (UINT32 f = 0; f < take; ++f) {
+                        gain = gain > target ? (std::max)(target, gain - down) : (std::min)(target, gain + up);
+                        for (UINT32 c = 0; c < kChannels; ++c) {
+                            const float s = pcm.front() * gain * volume;
+                            pcm.pop_front();
+                            *out++ = s;
+                            energy += s * s;
+                        }
+                    }
+                    render->ReleaseBuffer(take, 0);
+                    rms_.store(std::sqrt(energy / (take * kChannels)));
+                    gain_.store(gain);
+                    failures = 0;
+                }
+            }
+            if (ended && pcm.size() < kChannels) { // next track
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (change == change_.load() && playing_) {
+                    if (!reader && ++failures >= static_cast<int>(playlist_.size())) playing_ = false; // nothing decodes
+                    else index_ = (index_ + 1) % playlist_.size();
+                    ++change_;
+                }
+            }
+        }
+        if (client) client->Stop();
+    }
+    MFShutdown();
+    CoUninitialize();
+}
+
+} // namespace os1e

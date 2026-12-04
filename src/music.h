@@ -1,0 +1,52 @@
+#pragma once
+
+#include <atomic>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace os1e {
+
+// Plays the files in music/ on its own WASAPI stream (decoded by Media Foundation),
+// ducking smoothly while the user or the assistant is talking.
+class MusicPlayer {
+public:
+    static constexpr float kDuckGain = 0.15f;
+    static constexpr int kFadeDownMs = 180, kFadeUpMs = 700;
+    static constexpr int kHoldMs = 400; // bridges transcript -> reply, so volume does not pump
+
+    ~MusicPlayer() { Shutdown(); }
+
+    // should_duck and volume are polled on the playback thread.
+    void Start(std::function<bool()> should_duck, std::function<float()> volume, std::function<std::wstring()> device,
+               std::wstring folder = L"music");
+    void Shutdown();
+
+    // action: play | next | pause | resume | stop | status. Returns false with a reason in out.
+    bool Control(const std::string& action, const std::string& query, std::string& out);
+    float OutputRms() const { return rms_.load(); } // level being played, after gain
+    std::string StatusText();
+
+private:
+    struct Track { std::wstring path; std::string name; };
+    std::vector<Track> Scan();
+    void ThreadProc();
+
+    std::function<bool()> should_duck_;
+    std::function<float()> volume_;
+    std::function<std::wstring()> device_;
+    std::wstring folder_;
+
+    std::mutex mutex_; // playlist, index, state
+    std::vector<Track> playlist_;
+    size_t index_ = 0;
+    bool playing_ = false, paused_ = false;
+    std::atomic<unsigned> change_{ 0 }; // bumped when the current track must be reopened
+    std::atomic<bool> quit_{ false };
+    std::atomic<float> rms_{ 0.0f }, gain_{ 1.0f };
+    std::thread thread_;
+};
+
+} // namespace os1e

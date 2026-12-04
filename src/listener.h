@@ -21,6 +21,7 @@ public:
         std::function<float()> output_rms;       // level currently being played
         std::function<void()> barge_in;          // user talked over the assistant
         std::function<void(const std::string&)> heard; // finished transcript
+        std::function<float()> music_rms;        // level of the music stream
     };
     struct Status {
         std::string state = "starting";
@@ -39,6 +40,7 @@ public:
     // 16 kHz mono; called on the capture thread.
     void Feed(const float* samples, size_t count);
     Status GetStatus();
+    bool UserActive(); // speaking, or the utterance is still being transcribed
 
 private:
     struct Vad;

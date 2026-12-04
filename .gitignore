@@ -26,3 +26,5 @@ out/
 *.ilk
 *.pdb
 memory/assistant.db
+memory/quotes.md
+music/

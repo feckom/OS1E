@@ -2,6 +2,7 @@
 
 #include "db.h"
 #include "server_process.h"
+#include "tools.h"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -20,6 +21,7 @@ public:
     struct Status {
         std::string state = "starting";
         std::deque<std::string> replies; // last 3, newest last
+        std::deque<std::string> tools;   // last 3 tool calls
         long long first_sentence_ms = 0;
         int turns = 0, memory_facts = 0;
     };
@@ -27,7 +29,7 @@ public:
     // Hard budget for the recap on exit, so closing never hangs.
     static constexpr int kExitBudgetMs = 4000;
 
-    explicit Brain(Database& db) : db_(db) {}
+    explicit Brain(Database& db) : db_(db), tools_(db) {}
     ~Brain() { Shutdown(); }
 
     void Start(std::function<void(const std::string&)> speak);
@@ -36,6 +38,7 @@ public:
     void Submit(const std::string& utterance, const std::wstring& image = L"");
     void Interrupt(); // barge-in: abandon the reply being generated
     bool IsBusy() const { return busy_.load(); }
+    BuiltinTools& Tools() { return tools_; } // for hooks set before Start()
     bool IsReady() const { return ready_.load(); }
     Status GetStatus();
 
@@ -48,6 +51,7 @@ private:
     struct Turn {
         std::string role, text;
         long long episode = 0;
+        std::string raw; // prebuilt JSON messages (tool calls and their results)
     };
     using Deadline = std::chrono::steady_clock::time_point;
 
@@ -69,6 +73,7 @@ private:
     void LearnName(const std::string& utterance);
 
     Database& db_;
+    BuiltinTools tools_;
     ServerProcess llama_;
     std::function<void(const std::string&)> speak_;
     std::deque<Turn> history_;

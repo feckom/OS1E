@@ -3,6 +3,26 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.6] - 2026-12-04
+### Added
+- Tool calling between Qwen3 and `src/tools.cpp`: date and time, Open-Meteo forecast, web search
+  (titles, links, snippets), facts, tasks (add, update, list), quotes.
+- Quote library `memory/quotes.md` (user-editable, not tracked) with `get_quote` and `add_quote`.
+- Tool calls recorded in `tool_logs` and shown in the debug view.
+- Weather falls back from Open-Meteo to wttr.in; the provider is logged. `check_online` tool.
+- `-f` / `--fullscreen` starts in fullscreen without a flash.
+- Music from `music/` (ignored by git) with the `music_control` tool; ducks to 15% in ~180 ms while the user or
+  assistant talks and returns in ~700 ms. Loud music raises the speech detection threshold.
+
+### Changed
+- Weather is never stored as a fact; summaries keep topics and preferences.
+- Memory-writing tools are blocked in a turn after a web search.
+
+### Verified
+- Automated tool, music and conversation tests with the real models; live Open-Meteo and web search.
+- `-f` startup shows only the fullscreen size; `F` returns to the window.
+- Not yet tried by the user: spoken tool requests and ducking with a real microphone and speakers.
+
 ## [0.2.5] - 2026-12-04
 ### Added
 - Qwen3-4B on a hidden CUDA `llama-server` bound to 127.0.0.1; replies stream to Kokoro sentence by sentence.
@@ -86,3 +106,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 ## Commit log
 - [2026-12-04 05:16] v0.2.4 (Added) feat: Silero VAD, CUDA Whisper speech-to-text and voice barge-in
 - [2026-12-04 05:39] v0.2.5 (Added) feat: Qwen3 conversation with multi-tier memory, text and image input
+- [2026-12-04 05:56] v0.2.6 (Added) feat: Qwen3 tools, quote library, music with ducking, -f fullscreen

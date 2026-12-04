@@ -1,0 +1,83 @@
+// Offline parser and database checks, then live weather and search (reported separately).
+#include "tools.h"
+#include <windows.h>
+#include <cstdio>
+
+using namespace os1e;
+
+static int failures = 0;
+static void Check(bool ok, const char* what) {
+    printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++failures;
+}
+static bool Has(const std::string& s, const char* part) { return s.find(part) != std::string::npos; }
+
+int main() {
+    CreateDirectoryA(".cache\\tools_test", nullptr);
+    for (const char* f : { "t.db", "t.db-wal", "t.db-shm" }) DeleteFileA((std::string(".cache\\tools_test\\") + f).c_str());
+    CopyFileA("memory\\schema.sql", ".cache\\tools_test\\schema.sql", FALSE);
+    Database db;
+    db.Open(".cache/tools_test/t.db");
+    db.StartSession();
+    DeleteFileA(".cache\\tools_test\\quotes.md");
+    BuiltinTools tools(db, ".cache/tools_test/quotes.md");
+
+    const std::string html =
+        "<a rel=\"nofollow\" class=\"result__a\" href=\"//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fa&amp;rut=1\">"
+        "First &amp; best</a><a class=\"result__snippet\" href=\"x\">A <b>short</b> snippet.</a>";
+    const std::string parsed = BuiltinTools::ParseSearchResults(html);
+    Check(Has(parsed, "First & best") && Has(parsed, "https://example.org/a") && Has(parsed, "A short snippet."),
+        "search parsing");
+    const std::string forecast = tools.FormatForecast(
+        "{\"current\":{\"temperature_2m\":3.5,\"weather_code\":61},\"daily\":{\"time\":[\"2026-01-01\"],"
+        "\"weather_code\":[0],\"temperature_2m_min\":[1],\"temperature_2m_max\":[9]}}", "Town");
+    Check(Has(forecast, "rain, 3.5 C") && Has(forecast, "Today: clear, 1 to 9 C"), "forecast formatting");
+    Check(tools.FormatForecast("not json", "x").empty(), "bad forecast rejected");
+
+    Check(tools.Execute("memory_upsert_fact", "{\"key\":\"pet\",\"value\":\"a cat\"}").ok &&
+          db.Json("SELECT fact_value FROM facts WHERE fact_key='pet';", {}) == "a cat", "fact goes to facts table");
+    Check(tools.Execute("memory_manage_task", "{\"action\":\"add\",\"content\":\"buy milk\"}").ok, "task add");
+    Check(Has(tools.Execute("memory_manage_task", "{\"action\":\"list\"}").output, "buy milk"), "task list");
+    Check(tools.Execute("memory_manage_task", "{\"action\":\"update\",\"content\":\"milk\",\"status\":\"done\"}").ok &&
+          db.Json("SELECT status FROM tasks_reminders;", {}) == "done", "task update");
+    Check(!tools.Execute("memory_upsert_fact", "{\"key\":\"a\",\"value\":\"b\"}", false).ok, "writes blocked after web");
+    Check(!tools.Execute("nonsense", "{").ok, "unknown tool rejected");
+    Check(db.Json("SELECT count(*) FROM tool_logs WHERE latency_ms IS NOT NULL;", {}) == "6", "tool calls logged");
+
+    Check(!tools.Execute("memory_upsert_fact", "{\"key\":\"weather_today\",\"value\":\"cold\"}").ok &&
+          tools.Execute("memory_upsert_fact", "{\"key\":\"default_location\",\"value\":\"Presov\"}").ok,
+        "weather is not stored, location preference is");
+    std::set<std::string> seen;
+    for (int i = 0; i < 4; ++i) seen.insert(tools.Execute("get_quote", "{}").output);
+    Check(seen.size() == 4, "no repeats until the pool is used up");
+    Check(tools.Execute("get_quote", "{}").ok, "pool starts over");
+    Check(tools.Execute("add_quote", "{\"quote\":\"**Stay** curious\",\"author\":\"Me\",\"tag\":\"mine\"}").ok &&
+          tools.Execute("get_quote", "{\"filter\":\"mine\"}").output == "Stay curious That was said by Me.",
+        "add and filter a quote, plain text");
+
+    {
+        BuiltinTools broken(db, ".cache/tools_test/quotes.md");
+        broken.fetch = [](const wchar_t* host, const std::string&, int) {
+            return std::wstring(host) != L"wttr.in" ? std::string() : std::string(
+                "{\"current_condition\":[{\"temp_C\":\"4\",\"weatherDesc\":[{\"value\":\"Mist\"}]}],"
+                "\"weather\":[{\"date\":\"2026-01-01\",\"mintempC\":\"1\",\"maxtempC\":\"6\"}]}");
+        };
+        const ToolResult fallback = broken.Execute("get_weather", "{}");
+        Check(fallback.ok && fallback.provider == "wttr.in" && Has(fallback.output, "Mist, 4 C"), "falls back to wttr.in");
+        Check(db.Json("SELECT status FROM tool_logs ORDER BY id DESC LIMIT 1;", {}) == "ok:wttr.in", "provider logged");
+        broken.fetch = [](const wchar_t*, const std::string&, int) { return std::string(); };
+        const ToolResult none = broken.Execute("get_weather", "{}");
+        Check(!none.ok && none.output.rfind("offline", 0) == 0, "offline status when nothing answers");
+        Check(broken.Execute("check_online", "{}").output.rfind("offline", 0) == 0, "check_online offline");
+    }
+    Check(tools.Execute("check_online", "{}").output.rfind("online", 0) == 0, "check_online online");
+    const ToolResult weather = tools.Execute("get_weather", "{}");
+    printf("  %s\n", weather.output.substr(0, 220).c_str());
+    Check(weather.ok && Has(weather.output, "Your City"), "live weather");
+    const ToolResult search = tools.Execute("web_search", "{\"query\":\"Eiffel Tower height\"}");
+    printf("  %s\n", search.output.substr(0, 400).c_str());
+    Check(search.ok && Has(search.output, "http"), "live web search");
+
+    printf(failures ? "FAILED\n" : "PASS\n");
+    return failures ? 1 : 0;
+}

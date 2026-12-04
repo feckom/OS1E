@@ -1,33 +1,64 @@
 #pragma once
 
 #include "db.h"
+#include <functional>
+#include <set>
 #include <string>
-#include <vector>
 
 namespace os1e {
 
 struct ToolResult {
     bool ok = false;
     std::string output;
+    std::string provider; // service that answered, when there is a choice
 };
 
 class BuiltinTools {
 public:
-    explicit BuiltinTools(Database& db) : db_(db) {}
+    explicit BuiltinTools(Database& db, std::string quotes_path = "memory/quotes.md")
+        : db_(db), quotes_path_(std::move(quotes_path)) {}
+
+    // Set by the app to the music player: (action, query, message) -> success.
+    std::function<bool(const std::string&, const std::string&, std::string&)> music;
+
+    // HTTPS GET; tests replace it to simulate failing services.
+    std::function<std::string(const wchar_t* host, const std::string& path, int timeout_ms)> fetch;
+
+    ToolResult CheckOnline();
+    std::string FormatWttr(const std::string& json, const std::string& place, int days);
+
+    void SeedQuotes(); // writes a starter file when none exists
+    // Weather is a live query, never a lasting fact.
+    static bool IsTransientWeather(const std::string& key, const std::string& value);
+    ToolResult GetQuote(const std::string& filter);
+    ToolResult AddQuote(const std::string& quote, const std::string& author, const std::string& tag);
+
+    // Runs a tool by name with JSON arguments and records it in tool_logs.
+    // allow_writes = false blocks the memory tools (used after untrusted web content).
+    ToolResult Execute(const std::string& name, const std::string& arguments_json, bool allow_writes = true,
+                       long long source_episode = 0);
+
+    // OpenAI-style "tools" array offered to the model.
+    static const char* Schema();
 
     ToolResult GetCurrentDatetime();
-    ToolResult GetWeather(const std::string& location = "", int days = 1);
+    ToolResult GetWeather(const std::string& location, int days);
     ToolResult WebSearch(const std::string& query);
-    ToolResult MemoryUpsertFact(const std::string& key, const std::string& value);
-    ToolResult MemoryManageTask(const std::string& action, const std::string& content, const std::string& due_at = "");
+    ToolResult MemoryUpsertFact(const std::string& key, const std::string& value, long long source_episode = 0);
+    // action: add | update | list
+    ToolResult MemoryManageTask(const std::string& action, const std::string& content, const std::string& due_at,
+                                const std::string& status, int id);
 
-    // Conditional vision tool (Milestone 5)
-    static bool HasActiveCamera();
-    ToolResult CaptureAndAnalyzeImage(const std::string& question);
+    // Parsers, separate from the network so they can be tested.
+    static std::string ParseSearchResults(const std::string& html, int limit = 5);
+    std::string FormatForecast(const std::string& json, const std::string& place);
 
 private:
-    static std::string HttpGet(const std::wstring& host, const std::wstring& path);
+    std::string Get(const wchar_t* host, const std::string& path, int timeout_ms = 6000);
+    std::string Arg(const std::string& json, const char* name);
     Database& db_;
+    std::string quotes_path_, quotes_session_;
+    std::set<std::string> read_quotes_;
 };
 
 } // namespace os1e

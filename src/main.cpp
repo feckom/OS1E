@@ -6,6 +6,7 @@
 #include "speech.h"
 #include "listener.h"
 #include "brain.h"
+#include "music.h"
 #include "text_pill.h"
 #include <mmdeviceapi.h>
 #include <shellapi.h>
@@ -85,7 +86,7 @@ private:
 
 class MainApp {
 public:
-    bool Init(HINSTANCE hInst) {
+    bool Init(HINSTANCE hInst, bool start_fullscreen) {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
@@ -102,6 +103,16 @@ public:
 
         audio_.SetInputGain(db_.GetSettingFloat("audio.input_gain", 1.0f));
         audio_.SetOutputVolume(db_.GetSettingFloat("audio.output_volume", 0.85f));
+        music_.Start(
+            [this] { return listener_.UserActive() || brain_.IsBusy() || speech_.IsSpeaking(); },
+            [this] { return audio_.GetOutputVolume(); },
+            [this] {
+                const std::string id = db_.GetSetting("audio.output_device_id", "default");
+                return std::wstring(id.begin(), id.end());
+            });
+        brain_.Tools().music = [this](const std::string& action, const std::string& query, std::string& out) {
+            return music_.Control(action, query, out);
+        };
         brain_.Start([this](const std::string& sentence) {
             const std::string id = db_.GetSetting("audio.output_device_id", "default");
             speech_.Speak(sentence, db_.GetSetting("tts.voice_id", "af_sky"), db_.GetSettingFloat("tts.speed", 1.0f),
@@ -138,7 +149,7 @@ public:
         DWORD ex_style = WS_EX_APPWINDOW | (always_on_top_ ? WS_EX_TOPMOST : 0);
         hwnd_ = CreateWindowExW(
             ex_style, L"OS1EMainWindow", L"OS1E",
-            WS_POPUP | WS_VISIBLE,
+            WS_POPUP, // shown once everything, including fullscreen bounds, is in place
             sx, sy, px_w, px_h,
             nullptr, nullptr, hInst, this);
 
@@ -147,7 +158,10 @@ public:
         MARGINS margins{ 1, 1, 1, 1 };
         DwmExtendFrameIntoClientArea(hwnd_, &margins);
 
+        // -f: take the monitor bounds before the first ShowWindow, so nothing flashes.
+        if (start_fullscreen) ToggleFullscreen();
         CreateDeviceResources();
+        ShowWindow(hwnd_, SW_SHOW);
         DragAcceptFiles(hwnd_, TRUE);
         watcher_.Watch(hwnd_);
         UpdateInputMode();
@@ -204,7 +218,8 @@ public:
                 return std::sqrt(sum / 128.0f);
             },
             [this] { StopReply(); },
-            [this](const std::string& text) { brain_.Submit(text); } },
+            [this](const std::string& text) { brain_.Submit(text); },
+            [this] { return music_.OutputRms(); } },
             db_.GetSettingFloat("vad.threshold", 0.5f), db_.GetSettingInt("vad.trailing_silence_ms", 500));
     }
 
@@ -225,6 +240,7 @@ public:
         // The session recap takes a moment (bounded); get the windows out of the way first.
         if (settings_win_) settings_win_->Hide();
         if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
+        music_.Shutdown();
         brain_.Shutdown(); // recap first, then llama-server is killed
     }
 
@@ -484,7 +500,8 @@ private:
         add(!spoken.empty(), L"Kokoro TTS");
         add(thought.turns > 0, L"Qwen3, SQLite memory");
         text += L"\n\nModules used: " + (used.empty() ? std::wstring(L"none") : used);
-        text += L"\nTools (weather, search, ...): not connected yet";
+        section(L"Last tool calls", thought.tools);
+        text += L"\nMusic: " + widen(music_.StatusText());
         version_font_->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
 
         ComPtr<ID2D1SolidColorBrush> panel, ink;
@@ -663,6 +680,7 @@ private:
     SpeechEngine speech_{ audio_ };
     Listener listener_;
     Brain brain_{ db_ };
+    MusicPlayer music_;
     TextPill pill_;
     DeviceWatcher watcher_;
     bool voice_mode_ = true, mode_known_ = false;
@@ -686,7 +704,15 @@ private:
 } // namespace os1e
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
+    bool fullscreen = false;
+    int argc = 0;
+    if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
+        for (int i = 1; i < argc; ++i) {
+            fullscreen |= !wcscmp(argv[i], L"-f") || !wcscmp(argv[i], L"--fullscreen");
+        }
+        LocalFree(argv);
+    }
     os1e::MainApp app;
-    if (!app.Init(hInst)) return 1;
+    if (!app.Init(hInst, fullscreen)) return 1;
     return app.Run();
 }

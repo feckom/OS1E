@@ -1,0 +1,55 @@
+// Plays a generated tone (very quietly) and checks control, ducking ramps and the empty folder.
+#include "music.h"
+#include <windows.h>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+
+using os1e::MusicPlayer;
+
+static int failures = 0;
+static void Check(bool ok, const char* what) {
+    printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++failures;
+}
+
+static void WriteTone(const char* path) {
+    const unsigned rate = 48000, samples = rate * 6, bytes = samples * 2;
+    std::ofstream f(path, std::ios::binary);
+    auto u32 = [&](unsigned v) { f.write(reinterpret_cast<char*>(&v), 4); };
+    auto u16 = [&](unsigned short v) { f.write(reinterpret_cast<char*>(&v), 2); };
+    f << "RIFF"; u32(36 + bytes); f << "WAVEfmt "; u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16);
+    f << "data"; u32(bytes);
+    for (unsigned i = 0; i < samples; ++i) u16(static_cast<unsigned short>(static_cast<short>(16000 * std::sin(i * 0.0576))));
+}
+
+int main() {
+    CreateDirectoryA(".cache\\music_test", nullptr);
+    DeleteFileA(".cache\\music_test\\calm_test_tone.wav");
+    std::atomic<bool> duck{ false };
+    MusicPlayer player;
+    player.Start([&] { return duck.load(); }, [] { return 0.02f; }, [] { return std::wstring(L"default"); },
+        L".cache\\music_test");
+    std::string out;
+    Check(player.Control("play", "", out) && out.rfind("empty", 0) == 0, "empty folder reports empty");
+    WriteTone(".cache\\music_test\\calm_test_tone.wav");
+    Check(!player.Control("play", "polka", out), "unmatched query");
+    Check(player.Control("play", "calm", out) && out == "Playing calm test tone", "play by name");
+    Sleep(900);
+    const float full = player.OutputRms();
+    duck = true;
+    Sleep(600);
+    const float low = player.OutputRms();
+    duck = false;
+    Sleep(1700);
+    const float back = player.OutputRms();
+    printf("  rms full %.5f ducked %.5f restored %.5f\n", full, low, back);
+    Check(full > 0.001f && std::fabs(low / full - MusicPlayer::kDuckGain) < 0.04f, "ducks to 15 percent");
+    Check(back > full * 0.9f, "restores full volume");
+    Check(player.Control("pause", "", out) && player.StatusText().rfind("paused", 0) == 0, "pause");
+    Check(player.Control("resume", "", out) && player.Control("next", "", out), "resume and next");
+    Check(player.Control("stop", "", out) && player.StatusText() == "stopped", "stop");
+    player.Shutdown();
+    printf(failures ? "FAILED\n" : "PASS\n");
+    return failures ? 1 : 0;
+}
