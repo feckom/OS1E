@@ -3,6 +3,11 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.56] - 2026-12-04
+### Changed
+- A longer pause (0.9 s, adjustable in Audio & Voice) ends what you say. If you go on talking before
+  the reply is heard, both parts are answered as one; a reply waits while you speak.
+
 ## [0.2.55] - 2026-12-04
 ### Changed
 - The screen is always terracotta; the other colour themes and the theme setting are gone.
@@ -406,3 +411,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 16:00] v0.2.53 (Added) feat: tool time limits, cancellation and progress status
 - [2026-12-04 19:43] v0.2.54 (Changed) Force get_current_datetime tool on time and date questions to prevent hallucinated times
 - [2026-12-04 19:51] v0.2.55 (Changed) feat: terracotta only, dim after 90 s at night
+- [2026-12-04 20:10] v0.2.56 (Changed) feat: longer pause and joining of continued speech

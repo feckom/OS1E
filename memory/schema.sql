@@ -160,7 +160,7 @@ INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('audio.aec_enabled', '1'),
     ('ui.captions', '0'),
     ('vad.threshold', '0.50'),
-    ('vad.trailing_silence_ms', '500'),
+    ('vad.trailing_silence_ms', '900'),
     ('tts.voice_id', 'af_sky'),
     ('tts.speed', '1.0'),
     ('tts.expressive', '0'),

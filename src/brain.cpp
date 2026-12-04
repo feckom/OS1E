@@ -113,9 +113,49 @@ unsigned long long Brain::Submit(const std::string& utterance, const std::wstrin
     Debug("LLM", "request: " + utterance + (image.empty() ? "" : " (with image)"));
     std::lock_guard<std::mutex> lock(mutex_);
     inbox_.push_back({ utterance, image, ++submitted_ });
+    open_text_ = image.empty() ? utterance : std::string();
     busy_.store(true);
     cv_.notify_all();
     return submitted_;
+}
+
+unsigned long long Brain::Continue(const std::string& more, bool& merged) {
+    std::string text;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!open_text_.empty()) {
+            text = open_text_ + " " + more;
+            open_text_.clear();
+            generation_.fetch_add(1);
+            inbox_.clear();
+        }
+    }
+    merged = !text.empty();
+    if (!merged) return Submit(more);
+    llama_.AbortActiveStream();
+    Debug("LLM", "request continued: " + text);
+    std::lock_guard<std::mutex> lock(mutex_);
+    inbox_.push_back({ text, L"", ++submitted_, true });
+    open_text_ = text;
+    busy_.store(true);
+    cv_.notify_all();
+    return submitted_;
+}
+
+bool Brain::Commit(unsigned generation) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (generation != generation_.load()) return false;
+    open_text_.clear();
+    return true;
+}
+
+void Brain::DiscardUnheard() {
+    if (!open_episode_) return;
+    while (!history_.empty() && history_.back().episode >= open_episode_) history_.pop_back();
+    db_.Query("DELETE FROM episodes WHERE id >= ? AND session_id = ?;",
+        { std::to_string(open_episode_), db_.SessionId() });
+    asked_name_ = awaiting_name_ = false; // an introduction in it was never heard
+    open_episode_ = 0;
 }
 
 void Brain::Interrupt() {
@@ -123,6 +163,7 @@ void Brain::Interrupt() {
         std::lock_guard<std::mutex> lock(mutex_);
         generation_.fetch_add(1);
         inbox_.clear();
+        open_text_.clear(); // stopped on purpose: not to be continued
     }
     llama_.AbortActiveStream();
 }
@@ -195,6 +236,7 @@ void Brain::WorkerProc() {
     while (!quit_.load()) {
         std::string utterance;
         std::wstring image;
+        bool replaces = false;
         {
             std::unique_lock<std::mutex> lock(mutex_);
             if (inbox_.empty()) busy_.store(false);
@@ -204,11 +246,14 @@ void Brain::WorkerProc() {
                 utterance = std::move(inbox_.front().text);
                 image = std::move(inbox_.front().image);
                 answering_.store(inbox_.front().turn); // interrupted requests are skipped
+                replaces = inbox_.front().replaces;
                 inbox_.pop_front();
             }
         }
         const auto now = std::chrono::steady_clock::now();
         if (!utterance.empty() || !image.empty()) {
+            if (replaces) DiscardUnheard();
+            else open_episode_ = 0;
             Respond(utterance, image);
             last_activity_ = std::chrono::steady_clock::now();
             continue;
@@ -591,11 +636,17 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
         seen_purge_ = db_.PurgeGeneration();
     }
     // Forget commands work without the model and are never stored themselves.
-    if (image.empty() && (HandleConfirmation(utterance) || HandleForget(utterance))) return;
+    if (image.empty() && (HandleConfirmation(utterance) || HandleForget(utterance))) {
+        Commit(generation_.load());
+        return;
+    }
     pending_ = Pending::None;
     quiet_until_.store(0); // the user is talking to the assistant again
-    if (image.empty() && HandleCommand(utterance)) return;
     const unsigned generation = generation_.load();
+    if (image.empty() && HandleCommand(utterance)) {
+        Commit(generation);
+        return;
+    }
     if (!ready_.load()) {
         Say("My language model is not available yet.", generation);
         return;
@@ -625,11 +676,13 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
     }
     if (awaiting_name_ && image.empty()) {
         awaiting_name_ = false;
+        Commit(generation);
         LearnName(utterance);
     }
     const std::string system = SystemPrompt(utterance);
     const long long episode = SaveEpisode("user", utterance);
     if (!seen.empty()) db_.Query("UPDATE episodes SET vision_summary = ? WHERE id = ?;", { seen, std::to_string(episode) });
+    open_episode_ = episode;
     history_.push_back({ "user", seen.empty() ? utterance
         : utterance + "\n(The user attached an image. A vision model describes it as: " + seen + ")", episode });
     const size_t limit = static_cast<size_t>((std::max)(2, db_.GetSettingInt("llm.history_turns", 14))) * 2;
@@ -841,6 +894,13 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
                 }
             }
             ToolResult result{ false, "The user did not ask you to look." };
+            // Looking something up can be repeated; anything else ends the chance to continue.
+            bool repeatable = call.name.rfind("look_", 0) == 0;
+            for (const char* name : { "web_search", "get_weather", "get_current_datetime", "check_online",
+                     "read_tasks", "read_note", "get_quote" }) {
+                repeatable = repeatable || call.name == name;
+            }
+            if (!repeatable && !Commit(generation)) break;
             if (asked) {
                 const char* progress = call.name == "web_search" ? "Still searching."
                     : call.name == "get_weather" ? "Still checking the weather."

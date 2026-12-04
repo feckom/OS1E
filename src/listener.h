@@ -54,7 +54,7 @@ private:
     Hooks hooks_;
     std::unique_ptr<Vad> vad_;
     std::atomic<float> threshold_{ 0.5f };
-    std::atomic<int> silence_ms_{ 500 };
+    std::atomic<int> silence_ms_{ 900 };
 
     // Capture-thread state
     std::vector<float> frame_, segment_;

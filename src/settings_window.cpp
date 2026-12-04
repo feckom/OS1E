@@ -210,6 +210,7 @@ void SettingsWindow::LoadState() {
     trigger_sel_ = db_.GetSetting("vision.trigger_mode", "on_demand") == kTriggers[1] ? 1 : 0;
 
     vad_ = db_.GetSettingFloat("vad.threshold", 0.5f);
+    pause_ = static_cast<float>(db_.GetSettingInt("vad.trailing_silence_ms", 900));
     gain_ = db_.GetSettingFloat("audio.input_gain", 1.0f);
     volume_ = db_.GetSettingFloat("audio.output_volume", 0.85f);
     speed_ = db_.GetSettingFloat("tts.speed", 1.0f);
@@ -233,6 +234,7 @@ void SettingsWindow::LoadState() {
 
 void SettingsWindow::SaveSliders() {
     db_.SetSetting("vad.threshold", WideToUtf8(Format(L"%.2f", vad_)));
+    db_.SetSetting("vad.trailing_silence_ms", std::to_string(static_cast<int>(pause_ + 0.5f)));
     db_.SetSetting("audio.input_gain", WideToUtf8(Format(L"%.2f", gain_)));
     db_.SetSetting("audio.output_volume", WideToUtf8(Format(L"%.2f", volume_)));
     db_.SetSetting("audio.cue_volume", WideToUtf8(Format(L"%.2f", cue_volume_)));
@@ -805,10 +807,14 @@ void SettingsWindow::DrawAudioPage() {
         kGood, 4.0f);
 
     Card(290, 126, L"Listening & playback");
-    Label(330, L"Voice detection threshold", L"Higher ignores more background noise");
-    Slider(330, vad_, 0.1f, 0.9f, Format(L"%.2f", vad_), [this](float v) { vad_ = v; });
-    Label(374, L"Output volume");
-    Slider(374, volume_, 0.0f, 1.0f, Format(L"%.0f%%", volume_ * 100.0), [this](float v) {
+    Label(320, L"Voice detection threshold", L"Higher ignores more background noise");
+    Slider(320, vad_, 0.1f, 0.9f, Format(L"%.2f", vad_), [this](float v) { vad_ = v; });
+    Label(351, L"Pause before reply", L"How long you may stop mid-sentence");
+    Slider(351, pause_, 500.0f, 2000.0f, Format(L"%.1f s", pause_ / 1000.0), [this](float v) {
+        pause_ = 100.0f * static_cast<int>(v / 100.0f + 0.5f);
+    });
+    Label(382, L"Output volume");
+    Slider(382, volume_, 0.0f, 1.0f, Format(L"%.0f%%", volume_ * 100.0), [this](float v) {
         volume_ = v;
         audio_.SetOutputVolume(v);
     });

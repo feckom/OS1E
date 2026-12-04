@@ -175,11 +175,20 @@ public:
             if (ok && action == "status") PostNote(shown_title_, out); // also readable when muted
             return ok;
         };
+        if (!db_.GetSettingInt("vad.pause_migrated", 0)) {
+            if (db_.GetSettingInt("vad.trailing_silence_ms", 500) == 500) db_.SetSetting("vad.trailing_silence_ms", "900");
+            db_.SetSetting("vad.pause_migrated", "1");
+        }
         LoadVoice();
         brain_.Start([this](const std::string& sentence) {
-            reply_turn_.store(brain_.AnsweringTurn());
             // Runs under the brain's lock, on cached settings: a busy database must not delay barge-in.
             std::lock_guard<std::mutex> lock(voice_mutex_);
+            if (!held_.empty() || listener_.UserActive()) {
+                held_.emplace_back(sentence, brain_.AnsweringTurn());
+                return;
+            }
+            reply_audible_.store(true);
+            reply_turn_.store(brain_.AnsweringTurn());
             speech_.Speak(sentence, voice_id_, voice_speed_, voice_device_);
         });
         audio_.SetCaptureSink([this](const float* s, size_t n) { listener_.Feed(s, n); });
@@ -548,7 +557,8 @@ public:
 
     void StartListener() {
         listener_.Start({
-            [this] { return (speech_.IsSpeaking() && !speech_.IsSilentPacing()) || brain_.IsBusy(); },
+            // Only audible speech: while OS1E is still thinking, the user can simply go on.
+            [this] { return speech_.IsSpeaking() && !speech_.IsSilentPacing(); },
             [this] {
                 float s[128]{};
                 audio_.OutputRingBuffer().peek_latest(s, 128);
@@ -561,12 +571,18 @@ public:
                 // Under the lock, so the input is registered before any frame can show its reply.
                 std::lock_guard<std::mutex> lock(note_mutex_);
                 heard_text_ = text;
-                heard_turn_ = brain_.Submit(text);
+                if (reply_audible_.exchange(false)) {
+                    heard_turn_ = brain_.Submit(text);
+                    return;
+                }
+                bool merged = false;
+                heard_turn_ = brain_.Continue(text, merged);
+                if (merged) DropHeld(heard_turn_);
             },
             [this] { return music_.OutputRms(); },
             [this] { return echo_.Active(); },
             [this](const std::string& sound) { PostNote(heard_sound_, sound); } },
-            db_.GetSettingFloat("vad.threshold", 0.5f), db_.GetSettingInt("vad.trailing_silence_ms", 500));
+            db_.GetSettingFloat("vad.threshold", 0.5f), db_.GetSettingInt("vad.trailing_silence_ms", 900));
     }
 
     void SendTyped() {
@@ -574,6 +590,7 @@ public:
         std::wstring image;
         pill_.Take(text, image);
         CancelActiveTurn();
+        reply_audible_.store(false);
         brain_.Submit(text, image);
         gate_.Clear();
     }
@@ -601,7 +618,24 @@ public:
     void CancelActiveTurn() {
         std::lock_guard<std::mutex> lock(preempt_mutex_);
         brain_.Interrupt();
+        DropHeld(~0ULL);
         speech_.Stop();
+    }
+
+    // Replies wait while the user is talking.
+    void DropHeld(unsigned long long before_turn) {
+        std::lock_guard<std::mutex> lock(voice_mutex_);
+        while (!held_.empty() && held_.front().second < before_turn) held_.pop_front();
+    }
+    void SpeakHeld() {
+        std::lock_guard<std::mutex> lock(voice_mutex_);
+        if (held_.empty() || listener_.UserActive()) return;
+        reply_audible_.store(true);
+        for (const auto& line : held_) {
+            reply_turn_.store(line.second);
+            speech_.Speak(line.first, voice_id_, voice_speed_, voice_device_);
+        }
+        held_.clear();
     }
 
     void StopReply() { CancelActiveTurn(); }
@@ -655,10 +689,11 @@ public:
                 ApplyOutputDevice();
                 echo_.SetEnabled(db_.GetSettingInt("audio.aec_enabled", 1) != 0);
                 listener_.Configure(db_.GetSettingFloat("vad.threshold", 0.5f),
-                    db_.GetSettingInt("vad.trailing_silence_ms", 500));
+                    db_.GetSettingInt("vad.trailing_silence_ms", 900));
             }
             if (dt > 0.05f) dt = 0.05f;
 
+            SpeakHeld();
             UpdateAnimation(dt);
             UpdateIsland(dt);
             UpdatePointer();
@@ -1485,6 +1520,8 @@ private:
     std::string heard_text_, heard_sound_, shown_title_, caption_, overlay_request_;
     unsigned long long heard_turn_ = 0; // under note_mutex_
     std::atomic<unsigned long long> reply_turn_{ 0 };
+    std::atomic<bool> reply_audible_{ false }; // part of the current reply was sent to the voice
+    std::deque<std::pair<std::string, unsigned long long>> held_; // sentence, turn; under voice_mutex_
     CaptionGate gate_;
     float laugh_left_ = 0.0f, soft_left_ = 0.0f, cough_wait_ = 0.0f;
     std::atomic<bool> dim_request_{ false };

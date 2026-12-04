@@ -36,6 +36,50 @@ static const char* kMockDdgHtml =
     "<a class=\"result__a\" href=\"https://en.wikipedia.org/wiki/Elon_Musk\">Elon Musk - Wikipedia</a>"
     "<a class=\"result__snippet\">Elon Reeve Musk (born June 28, 1971) is a businessman. Age 55.</a>";
 
+// Waits for the turn to end.
+static void Settle(Brain& brain) {
+    for (int i = 0; i < 200 && brain.IsBusy(); ++i) Sleep(25);
+}
+
+static void TestContinue() {
+    Database db;
+    db.Open(".cache/web_search_test/t.db");
+    db.SetSetting("audio.greet_on_startup", "0");
+    db.StartSession();
+    Brain brain(db);
+    std::string last_body;
+    std::atomic<bool> slow{ true };
+    brain.mock_stream = [&](const std::string& body, const std::function<bool(const std::string&)>& on_line) -> int {
+        last_body = body;
+        for (int i = 0; slow && i < 20; ++i) {
+            Sleep(25);
+            if (!on_line("")) return 0;
+        }
+        on_line("data: {\"choices\":[{\"delta\":{\"content\":\"Sure thing.\"}}]}");
+        return 200;
+    };
+    brain.Start([](const std::string&) {});
+    bool merged = false;
+    brain.Submit("zebra crossing and");
+    Sleep(200);
+    slow = false;
+    brain.Continue("the giraffe", merged);
+    Settle(brain);
+    const auto rows = db.Query("SELECT transcript FROM episodes WHERE role = 'user' AND session_id = ?;", { db.SessionId() });
+    Check(merged && last_body.find("zebra crossing and the giraffe") != std::string::npos && rows.size() == 1,
+        "going on talking joins both parts into one request, stored once");
+    brain.Submit("note: buy oat milk");
+    Settle(brain);
+    brain.Continue("thanks", merged);
+    Settle(brain);
+    Check(!merged, "a turn that already did something is not continued");
+    brain.Submit("tell me a story");
+    brain.Interrupt();
+    brain.Continue("hello", merged);
+    Settle(brain);
+    Check(!merged, "a stopped request is not continued");
+}
+
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     CreateDirectoryA(".cache\\web_search_test", nullptr);
@@ -43,6 +87,11 @@ int main() {
         DeleteFileA((std::string(".cache\\web_search_test\\") + f).c_str());
     }
     CopyFileA("memory\\schema.sql", ".cache\\web_search_test\\schema.sql", FALSE);
+
+    TestContinue();
+    for (const char* f : { "t.db", "t.db-wal", "t.db-shm" }) {
+        DeleteFileA((std::string(".cache\\web_search_test\\") + f).c_str());
+    }
 
     // 1. RequiredTool checks.
     const char* req_elon = Brain::RequiredTool("how old is elon musk?");

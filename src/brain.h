@@ -39,6 +39,9 @@ public:
     void Shutdown();
     // Returns the turn number, counting up from 1.
     unsigned long long Submit(const std::string& utterance, const std::wstring& image = L"");
+    // The user went on talking before any of the reply was heard: the unanswered request and
+    // `more` become one. `merged` is false (a plain Submit) if that turn already did something.
+    unsigned long long Continue(const std::string& more, bool& merged);
     unsigned long long AnsweringTurn() const { return answering_.load(); }
     unsigned ActiveGeneration() const { return generation_.load(); }
     void Interrupt(); // barge-in: abandon the reply being generated and abort active HTTP stream
@@ -81,6 +84,9 @@ private:
     std::string SystemPrompt(const std::string& utterance);
     long long SaveEpisode(const std::string& role, const std::string& text);
     void Say(const std::string& sentence, unsigned generation);
+    // The running turn is about to change something; false if it was abandoned meanwhile.
+    bool Commit(unsigned generation);
+    void DiscardUnheard(); // worker: removes the exchange that a merged request replaces
     bool Complete(const std::string& system, const std::string& user, Deadline deadline, std::string& out);
     void Summarize(const std::string& session_id, Deadline deadline);
     void SummarizePending();
@@ -115,8 +121,11 @@ private:
         std::string text;
         std::wstring image;
         unsigned long long turn;
+        bool replaces = false;
     };
     std::deque<Request> inbox_;
+    std::string open_text_;           // under mutex_: the request that may still be continued
+    long long open_episode_ = 0;      // worker: where its exchange starts
     Status status_;
     Deadline exit_deadline_{};
     bool finished_ = false;

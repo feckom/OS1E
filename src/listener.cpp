@@ -300,12 +300,16 @@ void Listener::WorkerProc() {
             status_.stt_ms = ms;
             Debug("STT", "timing: transcription " + std::to_string(ms) + " ms for " +
                 std::to_string(pcm.size() / 16) + " ms of audio");
+        }
+        // Still "transcribing" here, so a held reply waits until these words have been handed over.
+        if (!text.empty() && hooks_.heard && running_.load()) hooks_.heard(text);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
             // A newer utterance may already be in progress; leave its state alone.
             if (status_.state != "hearing speech") {
                 status_.state = !queue_.empty() ? "transcribing" : code == 200 ? "listening" : "transcription failed";
             }
         }
-        if (!text.empty() && hooks_.heard && running_.load()) hooks_.heard(text);
         // A transcript that is only a tag never reaches the language model.
         const std::string sound = text.empty() && code == 200 ? NonSpeech(response) : "";
         if (!sound.empty() && hooks_.sound && running_.load()) hooks_.sound(sound);
