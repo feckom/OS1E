@@ -970,27 +970,42 @@ void SettingsWindow::DrawMemoryPage() {
             { L"fact", L"preference", L"temporary", L"event", L"correction", L"outdated" }, true);
         pick(8, right - 310, L"State", { L"candidate", L"validated", L"active", L"superseded", L"archived" }, false);
     }
-    Field(edt_search_, D2D1::RectF(kLeft, 72, right - 220, 104));
+    Card(72, 174, L"Memory");
+    Label(112, L"Conversation turns in context");
+    Slider(112, turns_, 4.0f, 30.0f, std::to_wstring(static_cast<int>(turns_ + 0.5f)),
+        [this](float v) { turns_ = v; });
+    const int days = static_cast<int>(retention_ + 0.5f);
+    Label(154, L"Keep raw history", L"Summaries and facts are always kept");
+    Slider(154, retention_, 0.0f, 365.0f, days == 0 ? L"forever" : std::to_wstring(days) + L" d",
+        [this](float v) { retention_ = v; });
+    Label(198, L"Learn facts automatically");
+    Toggle(198, auto_facts_, [this]() {
+        auto_facts_ = !auto_facts_;
+        db_.SetSetting("memory.auto_facts", auto_facts_ ? "1" : "0");
+    });
+
+    // Search, filter and the list sit below the card.
+    Field(edt_search_, D2D1::RectF(kLeft, 258, right - 220, 290));
     if (GetWindowTextLengthW(edt_search_) == 0 && GetFocus() != edt_search_) {
         // Placeholder sits where the hidden-until-focused text would be.
         if (!visible_edits_.empty() && visible_edits_.back() == edt_search_) {
             visible_edits_.pop_back();
         }
-        Text(ShowingLog() ? L"Search this session's log…" : L"Search memory…", D2D1::RectF(kLeft + 10, 72, right - 230, 104), f_body_.Get(), kMuted);
+        Text(ShowingLog() ? L"Search this session's log…" : L"Search memory…", D2D1::RectF(kLeft + 10, 258, right - 230, 290), f_body_.Get(), kMuted);
     }
 
     // The filter reuses Select with a custom left edge.
-    const D2D1_RECT_F filter = D2D1::RectF(right - 208, 72, right, 104);
+    const D2D1_RECT_F filter = D2D1::RectF(right - 208, 258, right, 290);
     const std::vector<std::wstring> filters{ L"Everything", L"Sessions", L"Conversations", L"Facts", L"Tasks & reminders", L"Tool logs", L"Debug log" };
     filter_sel_ = (std::max)(0, (std::min)(filter_sel_, static_cast<int>(filters.size()) - 1));
     Fill(filter, !drop_.id && Hovered(filter) ? kHover : kField, 7.0f);
-    Text(filters[filter_sel_], D2D1::RectF(filter.left + 12, 72, filter.right - 30, 104), f_body_.Get(), kText);
-    Text(L"▾", D2D1::RectF(filter.right - 30, 72, filter.right - 8, 104), f_body_.Get(), kMuted,
+    Text(filters[filter_sel_], D2D1::RectF(filter.left + 12, 258, filter.right - 30, 290), f_body_.Get(), kText);
+    Text(L"▾", D2D1::RectF(filter.right - 30, 258, filter.right - 8, 290), f_body_.Get(), kMuted,
         DWRITE_TEXT_ALIGNMENT_CENTER);
     Dropdown next{ 6, filter, filters, filter_sel_, [this](int i) { filter_sel_ = i; RefreshMemoryList(); } };
     hits_.push_back({ filter, [this, next]() { drop_ = next; }, nullptr });
 
-    const D2D1_RECT_F list = D2D1::RectF(kLeft, 116, right, height_ - 72.0f);
+    const D2D1_RECT_F list = D2D1::RectF(kLeft, 302, right, height_ - 72.0f);
     Fill(list, kCard, 10.0f);
     Stroke(list, kLine, 10.0f);
     list_rect_ = list;
@@ -1128,33 +1143,19 @@ void SettingsWindow::DrawAdvancedPage() {
         db_.SetSetting("git.auto_commit", autocommit_ ? "1" : "0");
     });
 
-    Card(404, 174, L"Memory");
-    Label(444, L"Conversation turns in context");
-    Slider(444, turns_, 4.0f, 30.0f, std::to_wstring(static_cast<int>(turns_ + 0.5f)),
-        [this](float v) { turns_ = v; });
-    const int days = static_cast<int>(retention_ + 0.5f);
-    Label(486, L"Keep raw history", L"Summaries and facts are always kept");
-    Slider(486, retention_, 0.0f, 365.0f, days == 0 ? L"forever" : std::to_wstring(days) + L" d",
-        [this](float v) { retention_ = v; });
-    Label(530, L"Learn facts automatically");
-    Toggle(530, auto_facts_, [this]() {
-        auto_facts_ = !auto_facts_;
-        db_.SetSetting("memory.auto_facts", auto_facts_ ? "1" : "0");
-    });
-
-    Card(590, 146, L"Appearance & ambience");
-    Label(624, L"Dim and breathe when idle");
-    Toggle(624, ambient_dim_, [this]() {
+    Card(404, 146, L"Appearance & ambience");
+    Label(438, L"Dim and breathe when idle");
+    Toggle(438, ambient_dim_, [this]() {
         ambient_dim_ = !ambient_dim_;
         db_.SetSetting("ambient.dim", ambient_dim_ ? "1" : "0");
     });
-    Label(662, L"Dim sooner at night", L"20:00-06:00, after 90 s");
-    Toggle(662, night_dim_, [this]() {
+    Label(476, L"Dim sooner at night", L"20:00-06:00, after 90 s");
+    Toggle(476, night_dim_, [this]() {
         night_dim_ = !night_dim_;
         db_.SetSetting("ambient.night_dim", night_dim_ ? "1" : "0");
     });
-    Label(700, L"Occasional quotes when idle");
-    Toggle(700, ambient_quotes_, [this]() {
+    Label(514, L"Occasional quotes when idle");
+    Toggle(514, ambient_quotes_, [this]() {
         ambient_quotes_ = !ambient_quotes_;
         db_.SetSetting("ambient.quotes", ambient_quotes_ ? "1" : "0");
     });

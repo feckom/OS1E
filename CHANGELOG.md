@@ -428,3 +428,6 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 22:43] v0.2.60 (Added) feat: persistent time, date and weather on screen (show/hide commands, Screen settings tab); reopen the output device when it changes during playback
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+- [2026-12-04 22:47] v0.2.61 (Changed) ui: move Memory settings from Advanced to the top of the Memory tab
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
