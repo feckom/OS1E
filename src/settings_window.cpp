@@ -1265,7 +1265,7 @@ void SettingsWindow::DrawScreenPage() {
         db_.SetSetting("ambient.quotes", ambient_quotes_ ? "1" : "0");
     });
 
-    Card(400, 108, L"Appearance & ambience");
+    Card(400, 124, L"Appearance & ambience");
     Label(440, L"Dim and breathe when idle");
     Toggle(440, ambient_dim_, [this]() {
         ambient_dim_ = !ambient_dim_;
