@@ -191,12 +191,26 @@ int main() {
                 "keys map to actions");
         }
         std::ofstream(".cache/about_test.md") << "# About\n\n- I am **OS1E**.\nI run `here`.\n";
-        std::ofstream(".cache/about_two.md") << "First one.\n\n\---\n\nSecond one.\n---\n";
+        std::ofstream(".cache/about_two.md") << "First one.\n\n\\---\n\nSecond one.\n---\n\n---\n";
         const std::string either = BuiltinTools::About({ ".cache/about_two.md" });
         Check(BuiltinTools::About({ ".cache/about_test.md" }) == "I am OS1E. I run here." &&
               (either == "First one." || either == "Second one.") &&
               BuiltinTools::About({ ".cache/missing.md" }).find("OS1E") != std::string::npos &&
               ParseCommand("Who are you?").kind == Command::About, "about file, variants, fallback and question");
+        bool alternates = true;
+        std::string previous = BuiltinTools::About({ ".cache/about_two.md" });
+        for (int i = 0; i < 12; ++i) {
+            const std::string next = BuiltinTools::About({ ".cache/about_two.md" });
+            alternates = alternates && next != previous && (next == "First one." || next == "Second one.");
+            previous = next;
+        }
+        Check(alternates, "about entries never repeat back to back");
+        // The shipped file splits into clean, single entries.
+        std::set<std::string> shipped;
+        for (int i = 0; i < 60; ++i) shipped.insert(BuiltinTools::About());
+        bool clean = shipped.size() >= 2;
+        for (const std::string& entry : shipped) clean = clean && entry.find("---") == std::string::npos;
+        Check(clean, "memory/about.md entries are separate");
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");
         const auto rise = ListeningCueWav(true, 1.0f), fall = ListeningCueWav(false, 1.0f);

@@ -401,6 +401,19 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
     return result;
 }
 
+// A random entry, never the one given last time when there is a choice.
+static std::string PickEntry(const std::vector<std::string>& entries) {
+    static std::mt19937 random{ std::random_device{}() };
+    static std::string last;
+    std::vector<std::string> others;
+    for (const std::string& entry : entries) {
+        if (entry != last) others.push_back(entry);
+    }
+    const std::vector<std::string>& from = others.empty() ? entries : others;
+    last = from[random() % from.size()];
+    return last;
+}
+
 std::string BuiltinTools::About(const std::vector<std::string>& paths) {
     for (const std::string& path : paths) {
         std::ifstream file(path, std::ios::binary);
@@ -418,7 +431,7 @@ std::string BuiltinTools::About(const std::vector<std::string>& paths) {
             const size_t from = line.find_first_not_of(" \t\r");
             if (from == std::string::npos || line[from] == '#') continue; // blank or heading
             line.erase(0, from);
-            if (line.compare(0, 3, "---") == 0 || line.compare(0, 4, "\---") == 0) {
+            if (line.compare(0, 3, "---") == 0 || (line[0] == '\\' && line.compare(1, 3, "---") == 0)) {
                 finish();
                 continue;
             }
@@ -429,12 +442,10 @@ std::string BuiltinTools::About(const std::vector<std::string>& paths) {
             text += ' ';
         }
         finish();
-        if (!variants.empty()) {
-            static std::mt19937 random{ std::random_device{}() };
-            return variants[random() % variants.size()];
-        }
+        if (!variants.empty()) return PickEntry(variants);
     }
-    return "I am OS1E, a voice assistant running locally on your own computer, without cloud models.";
+    return PickEntry({ "I am OS1E, a voice assistant running locally on your own computer, without cloud models.",
+        "I am OS1E. My speech, language model and memory run on your own hardware." });
 }
 
 ToolResult BuiltinTools::GetCurrentDatetime(const std::string& part) {

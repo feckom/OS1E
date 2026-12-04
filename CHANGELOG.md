@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.23] - 2026-12-04
+### Fixed
+- `---` separators in `memory/about.md` split entries; the same entry is not given twice in a row.
+
 ## [0.2.22] - 2026-12-04
 ### Added
 - "Who are you?" is answered from `memory/about.md`.
@@ -229,3 +233,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 08:02] v0.2.20 (Fixed) fix: listening cue plays only when capture ends
 - [2026-12-04 08:14] v0.2.21 (Added) feat: H help overlay from a shared command registry, with voice toggles for help and debug
 - [2026-12-04 08:19] v0.2.22 (Added) feat: answer who-are-you from memory/about.md
+- [2026-12-04 08:23] v0.2.23 (Fixed) fix: split about.md entries correctly and never repeat the last one
