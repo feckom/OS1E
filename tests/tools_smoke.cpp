@@ -83,7 +83,7 @@ int main() {
         };
         const ToolResult fallback = broken.Execute("get_weather", "{}");
         Check(fallback.ok && fallback.provider == "wttr.in" && Has(fallback.output, "Mist, 4 C"), "falls back to wttr.in");
-        Check(db.Json("SELECT status FROM tool_logs ORDER BY id DESC LIMIT 1;", {}) == "ok:wttr.in", "provider logged");
+        Check(db.Json("SELECT status FROM tool_logs ORDER BY id DESC LIMIT 1;", {}) == "completed:wttr.in", "provider logged");
         broken.fetch = [](const wchar_t*, const std::string&, int) { return std::string(); };
         const ToolResult none = broken.Execute("get_weather", "{}");
         Check(!none.ok && none.output.rfind("offline", 0) == 0, "offline status when nothing answers");

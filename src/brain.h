@@ -99,6 +99,9 @@ private:
     bool session_used_ = false;
     bool asked_name_ = false, awaiting_name_ = false; // once per run
     ExpressiveSpeech expressive_;                     // worker thread only
+public:
+    int progress_after_ms = 3000; // a slower tool gets one short spoken status (tests shorten it)
+private:
     // A deletion waiting for "yes". Anything else, or no answer in time, keeps the data.
     enum class Pending { None, Last, Topic };
     Pending pending_ = Pending::None;

@@ -3,6 +3,8 @@
 #include "vision.h"
 #include "db.h"
 #include "server_process.h"
+#include <atomic>
+#include <thread>
 #include <windows.h>
 #include <atomic>
 #include <fstream>
@@ -35,17 +37,19 @@ std::atomic<bool> aborting{ false };
 
 void AbortVision() { aborting.store(true); }
 
-std::string DescribeImage(const std::wstring& image_path, const std::string& question) {
+std::string DescribeImage(const std::wstring& image_path, const std::string& question,
+                          const std::function<bool()>& stop) {
     std::ifstream file(image_path.c_str(), std::ios::binary);
     const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     if (aborting.load() || bytes.empty() || bytes.size() > 40u * 1024 * 1024) return "";
 
     Debug("VISION", "describing an image (" + std::to_string(bytes.size()) + " bytes)");
     ServerProcess server;
-    // Ends the child if the app starts closing, which unblocks the request below.
+    auto stopped = [&stop] { return aborting.load() || (stop && stop()); };
+    // Ends the child if the app closes or the answer is no longer wanted, which unblocks the request below.
     std::atomic<bool> done{ false };
     std::thread watchdog([&] {
-        while (!done.load() && !aborting.load()) Sleep(50);
+        while (!done.load() && !stopped()) Sleep(50);
         if (!done.load()) server.Kill();
     });
     struct Join {
@@ -58,7 +62,7 @@ std::string DescribeImage(const std::wstring& image_path, const std::string& que
     if (!server.StartAndWait(L"bin\\llama\\llama-server.exe",
             L"-m models\\visual\\VisionPsy2-850M-q8_0.gguf --mmproj models\\visual\\mmproj-VisionPsy2-850M-q8.gguf "
             L"-ngl 99 -c 4096 -np 1 --jinja --reasoning off --no-webui", L".cache\\vision-server.log", L"/health",
-            60000, [] { return aborting.load(); })) {
+            60000, stopped)) {
         Debug("ERR", "vision server did not start");
         return "";
     }

@@ -78,8 +78,8 @@ void Brain::Start(std::function<void(const std::string&)> speak) {
     speak_ = std::move(speak);
     tools_.SeedQuotes();
     tools_.quiet = [this](int minutes) { quiet_until_.store(GetTickCount64() + minutes * 60000ULL); };
-    tools_.describe = [](const std::wstring& path, const std::string& question) {
-        return CleanForSpeech(DescribeImage(path, question));
+    tools_.describe = [this](const std::wstring& path, const std::string& question) {
+        return CleanForSpeech(DescribeImage(path, question, [this] { return tools_.Stopped(); }));
     };
     quit_.store(false);
     finished_ = false;
@@ -612,7 +612,8 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             return;
         }
         SetState("looking at the image");
-        seen = CleanForSpeech(CleanDescription(DescribeImage(image, utterance), utterance));
+        seen = CleanForSpeech(CleanDescription(
+            DescribeImage(image, utterance, [this, generation] { return generation != generation_.load(); }), utterance));
         if (seen.empty()) {
             Say("Sorry, I could not read that image.", generation);
             SetState("ready");
@@ -686,6 +687,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
     // An attached image is untrusted content, like a web page: no memory writes in this turn.
     bool allow_writes = image.empty();
     bool did_web_search = false;
+    bool said_progress = false; // once per turn
     bool web_search_failed = false;
     for (int round = 0; round < 4; ++round) {
         struct Call { std::string id, name, arguments; };
@@ -841,8 +843,41 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
                     asked = asked || Mentions(said, word);
                 }
             }
-            const ToolResult result = asked ? tools_.Execute(call.name, arguments, allow_writes, episode)
-                                            : ToolResult{ false, "The user did not ask you to look." };
+            ToolResult result{ false, "The user did not ask you to look." };
+            if (asked) {
+                const char* progress = call.name == "web_search" ? "Still searching."
+                    : call.name == "get_weather" ? "Still checking the weather."
+                    : call.name.rfind("look_", 0) == 0 ? "Still looking." : nullptr;
+                std::mutex done_mutex;
+                std::condition_variable done_cv;
+                bool done = false;
+                std::thread status_line;
+                if (progress && !said_progress) {
+                    status_line = std::thread([&] {
+                        std::unique_lock<std::mutex> lock(done_mutex);
+                        if (done_cv.wait_for(lock, std::chrono::milliseconds(progress_after_ms), [&] { return done; })) return;
+                        said_progress = true;
+                        Say(progress, generation); // dropped if the user has moved on
+                    });
+                }
+                tools_.cancel = [this, generation] { return generation != generation_.load(); };
+                auto finish = [&] {
+                    tools_.cancel = nullptr;
+                    {
+                        std::lock_guard<std::mutex> lock(done_mutex);
+                        done = true;
+                    }
+                    done_cv.notify_all();
+                    if (status_line.joinable()) status_line.join();
+                };
+                try {
+                    result = tools_.Execute(call.name, arguments, allow_writes, episode);
+                } catch (...) {
+                    finish();
+                    throw;
+                }
+                finish();
+            }
             if (generation != generation_.load()) break;
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - began).count();

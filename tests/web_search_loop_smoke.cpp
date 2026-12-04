@@ -2,6 +2,7 @@
 #include "brain.h"
 #include "../src/ambient.h"
 #include "../src/model_text.h"
+#include <atomic>
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
@@ -349,6 +350,47 @@ int main() {
         };
         const std::string yes = Ask(brain, said, "Are ducks birds?");
         Check(yes.find("yes") == yes.rfind("yes") && yes.find("Yes.") == yes.rfind("Yes."), "a short sentence repeated in a row is cut off");
+        brain.Shutdown();
+    }
+
+    // 9. A slow tool says so once; an interrupted one is cancelled and nothing more is said.
+    {
+        Database db;
+        db.Open(".cache/web_search_test/t.db");
+        db.StartSession();
+        Brain brain(db);
+        brain.progress_after_ms = 100;
+        static std::atomic<int> delay{ 600 }; // static: an abandoned request may outlive the block
+        brain.Tools().fetch = [](const wchar_t*, const std::string&, int) -> std::string {
+            Sleep(delay.load());
+            return kMockDdgHtml;
+        };
+        int rounds = 0;
+        brain.mock_stream = [&](const std::string&, const std::function<bool(const std::string&)>& on_line) -> int {
+            if (++rounds % 2) {
+                on_line("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"s\",\"function\":{\"name\":\"web_search\",\"arguments\":\"{\\\"query\\\":\\\"x\\\"}\"}}]}}]}");
+            } else {
+                on_line("data: {\"choices\":[{\"delta\":{\"content\":\"Found it.\"}}]}");
+            }
+            return 200;
+        };
+        std::vector<std::string> said;
+        brain.Start([&](const std::string& s) { said.push_back(s); });
+        for (int i = 0; i < 100 && !brain.IsReady(); ++i) Sleep(20);
+        const std::string slow = Ask(brain, said, "Search the web for ducks.");
+        Check(Has(slow, "still searching.") && Has(slow, "found it"), "a slow tool gets a short status");
+        delay = 8000;
+        said.clear();
+        brain.Submit("Search the web for geese.");
+        Sleep(500);
+        const ULONGLONG start = GetTickCount64();
+        brain.Interrupt();
+        for (int i = 0; i < 200 && brain.IsBusy(); ++i) Sleep(20);
+        const size_t count = said.size();
+        Sleep(300);
+        Check(!brain.IsBusy() && GetTickCount64() - start < 2000 && said.size() == count &&
+              db.Query("SELECT status FROM tool_logs ORDER BY id DESC LIMIT 1;")[0][0] == "cancelled",
+            "an interrupted tool is abandoned and recorded as cancelled");
         brain.Shutdown();
     }
 

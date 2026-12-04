@@ -174,7 +174,7 @@ int main() {
             Check(Has(all, "red"), "attached image is understood");
         }
         auto used = [&](const char* tool) {
-            return Count(db, (std::string("SELECT count(*) FROM tool_logs WHERE tool_name='") + tool + "' AND status LIKE 'ok%';").c_str()) > 0;
+            return Count(db, (std::string("SELECT count(*) FROM tool_logs WHERE tool_name='") + tool + "' AND status LIKE 'completed%';").c_str()) > 0;
         };
         const std::string clock = Ask(brain, "What time is it?");
         Check(clock.find(':') != std::string::npos && clock.find("20") != 0 && !Has(clock, "day") &&

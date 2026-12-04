@@ -12,6 +12,7 @@ struct ToolResult {
     bool ok = false;
     std::string output;
     std::string provider; // service that answered, when there is a choice
+    bool cancelled = false; // abandoned because the user moved on
 };
 
 class BuiltinTools {
@@ -50,6 +51,12 @@ public:
     ToolResult GetQuote(const std::string& filter);
     ToolResult AddQuote(const std::string& quote, const std::string& author, const std::string& tag);
 
+    // Set by the brain around a call: true once the answer is no longer wanted.
+    std::function<bool()> cancel;
+    // True when cancelled or past the running tool's time limit.
+    bool Stopped() const;
+    static int TimeoutMs(const std::string& name); // 0: local and immediate, no limit
+
     // Runs a tool by name with JSON arguments and records it in tool_logs.
     // allow_writes = false blocks the memory tools (used after untrusted web content).
     ToolResult Execute(const std::string& name, const std::string& arguments_json, bool allow_writes = true,
@@ -74,6 +81,7 @@ public:
     std::string FormatForecast(const std::string& json, const std::string& place);
 
 private:
+    unsigned long long deadline_ = 0; // of the running slow tool, in GetTickCount64 milliseconds
     std::string SearchWikipedia(const std::string& query);
     std::string Get(const wchar_t* host, const std::string& path, int timeout_ms = 6000);
     std::string Arg(const std::string& json, const char* name);

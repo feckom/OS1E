@@ -1,6 +1,9 @@
 #include "log.h"
 #include "tools.h"
 #include "ambient.h"
+#include <future>
+#include <memory>
+#include <thread>
 #include <windows.h>
 #include <winhttp.h>
 #include <algorithm>
@@ -278,8 +281,38 @@ const char* BuiltinTools::Schema() {
 ])JSON";
 }
 
+int BuiltinTools::TimeoutMs(const std::string& name) {
+    if (name == "web_search" || name == "get_weather") return 15000;
+    if (name == "check_online") return 3000;
+    if (name == "look_camera" || name == "look_screen") return 90000;
+    return 0;
+}
+
+bool BuiltinTools::Stopped() const {
+    return (cancel && cancel()) || (deadline_ && GetTickCount64() >= deadline_);
+}
+
+// The request runs on its own thread, which owns everything it touches: when the answer is no
+// longer wanted it is left to run out its own timeouts and the result is dropped.
 std::string BuiltinTools::Get(const wchar_t* host, const std::string& path, int timeout_ms) {
-    return fetch ? fetch(host, path, timeout_ms) : HttpGet(host, path, timeout_ms);
+    if (Stopped()) return "";
+    if (deadline_) {
+        timeout_ms = static_cast<int>((std::min)(static_cast<unsigned long long>(timeout_ms), deadline_ - GetTickCount64()));
+    }
+    auto promise = std::make_shared<std::promise<std::string>>();
+    std::future<std::string> answer = promise->get_future();
+    std::thread([promise, request = fetch, name = std::wstring(host), path, timeout_ms] {
+        try {
+            promise->set_value(request ? request(name.c_str(), path, timeout_ms)
+                                       : HttpGet(name.c_str(), path, timeout_ms));
+        } catch (...) {
+            promise->set_value("");
+        }
+    }).detach();
+    while (answer.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready) {
+        if (Stopped()) return "";
+    }
+    return answer.get();
 }
 
 ToolResult BuiltinTools::CheckOnline() {
@@ -321,6 +354,8 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
                                  long long source_episode) {
     const auto start = std::chrono::steady_clock::now();
     ToolResult result;
+    const int limit = TimeoutMs(name);
+    if (limit) deadline_ = GetTickCount64() + limit;
     const bool writes = name == "memory_upsert_fact" || name == "add_quote" ||
                         (name == "memory_manage_task" && Arg(args, "action") != "list");
     if (writes && !allow_writes) {
@@ -427,10 +462,19 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
     }
     const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - start).count();
-    Debug("TOOL", name + (result.ok ? " ok " : " FAILED ") + std::to_string(ms) + " ms " + args + " -> " +
+    if (limit) {
+        if (cancel && cancel()) {
+            result = { false, "The request was cancelled." };
+            result.cancelled = true;
+        } else if (!result.ok && Stopped()) {
+            result.output = "That took too long and was stopped.";
+        }
+        deadline_ = 0;
+    }
+    Debug("TOOL", name + (result.cancelled ? " CANCELLED " : result.ok ? " ok " : " FAILED ") + std::to_string(ms) + " ms " + args + " -> " +
         Utf8Prefix(result.output, 200));
     db_.Query("INSERT INTO tool_logs (session_id, tool_name, input_json, latency_ms, status) VALUES (?, ?, ?, ?, ?);",
-        { db_.SessionId(), name, args, std::to_string(ms), result.ok ? (result.provider.empty() ? "ok" : "ok:" + result.provider) : "error" });
+        { db_.SessionId(), name, args, std::to_string(ms), result.cancelled ? "cancelled" : !result.ok ? "failed" : result.provider.empty() ? "completed" : "completed:" + result.provider });
     return result;
 }
 
