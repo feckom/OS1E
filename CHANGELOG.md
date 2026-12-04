@@ -284,3 +284,5 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 09:05] v0.2.28 (Added) feat: always-on-top pin in the icon bar
 - [2026-12-04 09:08] v0.2.29 (Added) feat: mouse wheel changes music volume while playing
 - [2026-12-04 09:16] v0.2.30 (Added) feat: camera, microphone and sound privacy voice commands
+- [2026-12-04 09:24] v0.2.31 (Changed) Fix Memory type filter crash, session cleanup/timestamps, and Shift+M repeat toggle
+- [2026-12-04 09:25] v0.2.32 (Changed) Fix Memory type filter crash, session cleanup/timestamps, and Shift+M repeat toggle

@@ -264,7 +264,8 @@ void SettingsWindow::SwitchTab(int tab) {
 }
 
 void SettingsWindow::RefreshMemoryList() {
-    mem_rows_ = db_.SearchMemory(kTables[filter_sel_], WideToUtf8(GetText(edt_search_)));
+    const int filter_idx = (std::max)(0, (std::min)(filter_sel_, 5));
+    mem_rows_ = db_.SearchMemory(kTables[filter_idx], WideToUtf8(GetText(edt_search_)));
     mem_sel_ = -1;
     mem_scroll_ = 0;
     Redraw();
@@ -717,13 +718,16 @@ void SettingsWindow::DrawMemoryPage() {
     Field(edt_search_, D2D1::RectF(kLeft, 72, right - 220, 104));
     if (GetWindowTextLengthW(edt_search_) == 0 && GetFocus() != edt_search_) {
         // Placeholder sits where the hidden-until-focused text would be.
-        visible_edits_.pop_back();
+        if (!visible_edits_.empty() && visible_edits_.back() == edt_search_) {
+            visible_edits_.pop_back();
+        }
         Text(L"Search memory…", D2D1::RectF(kLeft + 10, 72, right - 230, 104), f_body_.Get(), kMuted);
     }
 
     // The filter reuses Select with a custom left edge.
     const D2D1_RECT_F filter = D2D1::RectF(right - 208, 72, right, 104);
     const std::vector<std::wstring> filters{ L"Everything", L"Sessions", L"Conversations", L"Facts", L"Tasks & reminders", L"Tool logs" };
+    filter_sel_ = (std::max)(0, (std::min)(filter_sel_, static_cast<int>(filters.size()) - 1));
     Fill(filter, !drop_.id && Hovered(filter) ? kHover : kField, 7.0f);
     Text(filters[filter_sel_], D2D1::RectF(filter.left + 12, 72, filter.right - 30, 104), f_body_.Get(), kText);
     Text(L"▾", D2D1::RectF(filter.right - 30, 72, filter.right - 8, 104), f_body_.Get(), kMuted,
@@ -751,7 +755,9 @@ void SettingsWindow::DrawMemoryPage() {
         std::wstring content = Utf8ToWide(row.content);
         std::replace(content.begin(), content.end(), L'\n', L' ');
         Text(content, D2D1::RectF(r.left + 12, r.top + 3, r.right - 12, r.top + 23), f_body_.Get(), kText);
-        Text(Utf8ToWide(row.table_name + "  \xC2\xB7  " + row.key_or_role + "  \xC2\xB7  " + row.timestamp),
+        std::string ts = row.timestamp;
+        if (ts.size() >= 16 && ts[10] == 'T') ts = ts.substr(0, 10) + " " + ts.substr(11, 5);
+        Text(Utf8ToWide(row.table_name + "  \xC2\xB7  " + row.key_or_role + "  \xC2\xB7  " + ts),
             D2D1::RectF(r.left + 12, r.top + 23, r.right - 12, r.bottom - 2), f_small_.Get(), kMuted);
         hits_.push_back({ r, [this, i]() { mem_sel_ = i; }, nullptr });
     }
@@ -773,7 +779,8 @@ void SettingsWindow::DrawMemoryPage() {
     });
     Button(Rect(right - 366, by, 150, 34), L"Delete selected", false, mem_sel_ >= 0, [this]() {
         if (MessageBoxW(hwnd_, L"Are you sure you want to delete the selected entry?", L"Confirm Delete",
-                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES || mem_sel_ < 0) {
+                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES ||
+                mem_sel_ < 0 || mem_sel_ >= static_cast<int>(mem_rows_.size())) {
             return;
         }
         if (!db_.DeleteMemoryRow(mem_rows_[mem_sel_].table_name, mem_rows_[mem_sel_].id)) {

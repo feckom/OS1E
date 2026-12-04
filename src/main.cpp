@@ -750,7 +750,7 @@ private:
                 return 0;
             }
             const bool toggle = action == Action::Help || action == Action::Debug || action == Action::Captions ||
-                action == Action::Fullscreen || action == Action::SoundMute || action == Action::Camera;
+                action == Action::Fullscreen || action == Action::SoundMute || action == Action::MuteMic || action == Action::Camera;
             // While typing, letters belong to the pill; shortcuts need Ctrl.
             if (TextMode()) {
                 const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;

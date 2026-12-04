@@ -52,6 +52,11 @@ bool Database::Open(const std::string& db_path) {
 void Database::StartSession() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!db_ || !session_id_.empty()) return;
+    // Remove stale zero-turn sessions from previous runs and close any unclosed sessions that have turns.
+    Step("DELETE FROM sessions WHERE summary IS NULL AND NOT EXISTS "
+         "(SELECT 1 FROM episodes e WHERE e.session_id = sessions.session_id);", {}, nullptr);
+    Step("UPDATE sessions SET ended_at = COALESCE((SELECT max(created_at) FROM episodes e "
+         "WHERE e.session_id = sessions.session_id), started_at) WHERE ended_at IS NULL;", {}, nullptr);
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db_, "INSERT INTO sessions (session_id) VALUES (lower(hex(randomblob(16)))) "
                                 "RETURNING session_id;", -1, &stmt, nullptr) == SQLITE_OK) {
@@ -66,7 +71,10 @@ void Database::StartSession() {
 void Database::EndSession() {
     const std::string id = SessionId();
     if (id.empty()) return;
-    Query("UPDATE sessions SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE session_id = ?;", { id });
+    // Drop empty zero-turn sessions; otherwise stamp the end time.
+    Run("DELETE FROM sessions WHERE session_id = ? AND summary IS NULL AND NOT EXISTS "
+        "(SELECT 1 FROM episodes e WHERE e.session_id = sessions.session_id);", { id });
+    Run("UPDATE sessions SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE session_id = ?;", { id });
     std::lock_guard<std::mutex> lock(mutex_);
     session_id_.clear();
 }
@@ -271,7 +279,8 @@ std::vector<MemoryRow> Database::SearchMemory(const std::string& filter_table, c
 
     if (filter_table == "all" || filter_table == "sessions") {
         const std::string base = "SELECT session_id, started_at, 'session', "
-            "COALESCE(summary, CASE WHEN ended_at IS NULL THEN 'Not ended' ELSE 'Ended ' || ended_at END), '' FROM sessions ";
+            "COALESCE(summary, CASE WHEN ended_at IS NULL THEN 'Active session' "
+            "ELSE 'Ended ' || substr(ended_at, 1, 10) || ' ' || substr(ended_at, 12, 5) END), '' FROM sessions ";
         const std::string sql = base + (query.empty() ? "" : "WHERE started_at LIKE ? OR COALESCE(summary,'') LIKE ? ")
             + "ORDER BY started_at DESC LIMIT 100;";
         run_query(sql.c_str(), "sessions");
