@@ -762,6 +762,14 @@ private:
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
+    void ToggleOnTop() {
+        if (!SetWindowPos(hwnd_, always_on_top_ ? HWND_NOTOPMOST : HWND_TOPMOST, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) return;
+        always_on_top_ = !always_on_top_;
+        if (!db_.SetSetting("window.always_on_top", always_on_top_ ? "1" : "0")) ShowStatus("The setting could not be saved");
+        else ShowStatus(always_on_top_ ? "Always on top" : "Not on top");
+    }
+
     void ToggleFullscreen() {
         if (!fullscreen_) {
             MONITORINFO mi{ sizeof(mi) };
@@ -1045,6 +1053,7 @@ private:
         case DynamicIsland::Camera: Perform(Action::Camera); break;
         case DynamicIsland::TextInput: SetManualText(!manual_text_); island_.Close(); break;
         case DynamicIsland::Captions: ToggleCaptions(); break;
+        case DynamicIsland::Pin: ToggleOnTop(); break;
         case DynamicIsland::Fullscreen: ToggleFullscreen(); break;
         case DynamicIsland::Memory: island_.Close(); settings_win_->Show(hwnd_, 2); break;
         case DynamicIsland::Settings: island_.Close(); settings_win_->Show(hwnd_, 0); break;
@@ -1279,6 +1288,7 @@ private:
         if (island_.Visible()) {
             DynamicIsland::State state;
             state.mic_muted = audio_.IsMicMuted();
+            state.on_top = always_on_top_;
             state.camera_off = brain_.Tools().CameraOff();
             state.sound_muted = audio_.GetOutputVolume() <= 0.001f;
             state.text_input = TextMode();

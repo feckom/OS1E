@@ -14,14 +14,14 @@ namespace os1e {
 
 class DynamicIsland {
 public:
-    enum Item { Mic, Sound, Camera, TextInput, Captions, Fullscreen, Memory, Settings, Exit, ItemCount };
+    enum Item { Mic, Sound, Camera, TextInput, Captions, Pin, Fullscreen, Memory, Settings, Exit, ItemCount };
     static constexpr float kTop = 11.0f, kHeight = 38.0f, kCell = 40.0f, kPad = 8.0f, kDivider = 9.0f;
     static constexpr float kWidth = kCell * ItemCount + kDivider + 2 * kPad;
     static constexpr float kTrigger = 24.0f;                  // top strip that opens it
     static constexpr float kOpenSeconds = 0.2f, kGrace = 0.35f, kUnvisited = 4.0f;
 
     struct State { // what the icons reflect
-        bool mic_muted = false, sound_muted = false, camera_off = false, text_input = false, text_input_available = true, captions = false, fullscreen = false;
+        bool mic_muted = false, sound_muted = false, camera_off = false, text_input = false, text_input_available = true, captions = false, on_top = false, fullscreen = false;
     };
 
     // Right-click: stays until the pointer has been on it once (or a few seconds pass).
@@ -132,7 +132,7 @@ public:
             const float cx = CellLeft(width, i) + kCell / 2.0f;
             Icon(target, factory, brush, static_cast<Item>(i), cx, cy, state);
             const bool on = (i == TextInput && state.text_input) || (i == Captions && state.captions) ||
-                (i == Fullscreen && state.fullscreen);
+                (i == Fullscreen && state.fullscreen) || (i == Pin && state.on_top);
             if (on) target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy + 13), 1.6f, 1.6f), brush);
         }
         target->PopAxisAlignedClip();
@@ -197,6 +197,12 @@ private:
             line(-5, 0, -1, 0); line(2, 0, 5, 0);
             line(-5, 3.5f, 1, 3.5f); line(4, 3.5f, 5, 3.5f);
             break;
+        case Pin: // a push pin
+            line(-4, -8, 4, -8);
+            line(-3, -8, -3, -2); line(3, -8, 3, -2);
+            line(-3, -2, -6, 2); line(3, -2, 6, 2); line(-6, 2, 6, 2);
+            line(0, 2, 0, 9);
+            break;
         case Fullscreen: {
             const float far_ = state.fullscreen ? 3.5f : 7.0f, near_ = state.fullscreen ? 7.5f : 3.0f;
             for (float sx : { -1.0f, 1.0f }) {
@@ -238,10 +244,11 @@ private:
                    unsigned ink, unsigned back, const State& state, float e) {
         if (highlight_ <= 0.02f || hovered_ < 0 || !dwrite) return;
         static const wchar_t* names[ItemCount] = { L"Mute microphone (Shift+M)", L"Mute sound (M)", L"Disable camera (C)", L"Type or attach image (I)", L"Captions (T)",
-            L"Fullscreen (F)", L"Memory Explorer", L"Settings", L"Exit OS1E" };
+            L"Always on top", L"Fullscreen (F)", L"Memory Explorer", L"Settings", L"Exit OS1E" };
         const wchar_t* text = hovered_ == Mic && state.mic_muted ? L"Unmute microphone (Shift+M)"
             : hovered_ == Sound && state.sound_muted ? L"Unmute sound (M)"
-            : hovered_ == Camera && state.camera_off ? L"Enable camera (C)" : names[hovered_];
+            : hovered_ == Camera && state.camera_off ? L"Enable camera (C)"
+            : hovered_ == Pin && state.on_top ? L"Unpin from top" : names[hovered_];
         if (!format_) {
             if (FAILED(dwrite->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
                     DWRITE_FONT_STRETCH_NORMAL, 11.5f, L"en-us", &format_))) return;

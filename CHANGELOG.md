@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.28] - 2026-12-04
+### Added
+- Always-on-top pin in the icon bar, remembered between runs.
+
 ## [0.2.27] - 2026-12-04
 ### Added
 - Camera privacy toggle (`C` and the icon bar); while off the webcam is never opened.
@@ -265,3 +269,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 08:43] v0.2.25 (Changed) feat: automatic time-of-day colour theme; remove theme voice commands
 - [2026-12-04 08:57] v0.2.26 (Changed) feat: animated icon bar with inverted colours, sound mute on M, double-click fullscreen
 - [2026-12-04 09:01] v0.2.27 (Added) feat: camera privacy toggle on C and in the icon bar
+- [2026-12-04 09:05] v0.2.28 (Added) feat: always-on-top pin in the icon bar
