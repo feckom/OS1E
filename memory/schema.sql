@@ -163,6 +163,7 @@ INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('vad.trailing_silence_ms', '500'),
     ('tts.voice_id', 'af_sky'),
     ('tts.speed', '1.0'),
+    ('tts.expressive', '0'),
     ('identity.mode', 'auto_from_voice'),
     ('identity.custom_name', ''),
     ('vision.enabled', '1'),

@@ -650,6 +650,9 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
     const bool think = db_.GetSettingInt("llm.think_mode", 0) != 0;
     const auto start = std::chrono::steady_clock::now();
     std::string reply, pending;
+    // Quotes, track names and descriptions are said exactly; model prose may be shaped for the voice.
+    bool verbatim = false;
+    const bool expressive = db_.GetSettingInt("tts.expressive", 0) != 0;
     bool spoke = false;
     bool looped = false;                // the model started saying the same thing again
     std::set<std::string> sentences;    // of this turn
@@ -673,9 +676,10 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             status_.state = "speaking";
             Debug("LLM", "timing: first sentence after " + std::to_string(status_.first_sentence_ms) + " ms");
         }
+        const bool first = !spoke;
         spoke = true;
-        reply += (reply.empty() ? "" : " ") + sentence;
-        Say(sentence, generation);
+        reply += (reply.empty() ? "" : " ") + sentence; // memory keeps the model's own words
+        Say(expressive && !verbatim ? expressive_.Shape(sentence, first) : sentence, generation);
     };
     // The model may ask for tools; run them and let it continue, a few rounds at most.
     int status = 0;
@@ -886,6 +890,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
         // the model has claimed failure after a successful start.
         if (quote.empty() && calls.size() == 1) quote = started;
         if (!started_view.empty() && calls.size() == 1) {
+            verbatim = true;
             pending = started_view;
             // Sentence by sentence, so that the voice gets pieces of a usual length.
             for (size_t at; (at = pending.find(". ")) != std::string::npos;) flush(at + 1);
@@ -894,6 +899,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             break;
         }
         if (!quote.empty()) {
+            verbatim = true;
             pending = quote;
             flush(pending.size());
             status = 200;

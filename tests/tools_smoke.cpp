@@ -3,6 +3,7 @@
 #pragma comment(lib, "ws2_32.lib")
 #include "../src/server_process.h"
 #include "../src/log.h"
+#include "../src/expressive.h"
 #include "../src/zip.h"
 #include <fstream>
 #include <map>
@@ -564,6 +565,22 @@ int main() {
             f.DeleteMemoryRow("facts", id);
             Check(one("SELECT count(*) FROM fact_history;") == "0" && one("SELECT count(*) FROM fact_meta;") == "0",
                 "deleting a fact deletes its history");
+        }
+        {
+            ExpressiveSpeech voice;
+            const std::string long_one = "The sky looks blue because air scatters short wavelengths of sunlight more than long ones.";
+            int marked = 0;
+            for (int i = 0; i < 12; ++i) marked += voice.Shape(long_one, true) != long_one;
+            Check(marked == 2, "discourse markers are rare");
+            Check(voice.Shape("However the rain stopped - and the sun is out.", false) ==
+                "However, the rain stopped, and the sun is out.", "punctuation pauses");
+            ExpressiveSpeech fresh;
+            bool untouched = true;
+            for (const char* text : { "The file is in C:\\Users and the command is dir.", "It is 15:42 and the date is set.",
+                     "Press the button to open the settings of the app - then wait.", "Toto je veta po slovensky - bez zmien." }) {
+                for (int i = 0; i < 7; ++i) untouched = untouched && fresh.Shape(text, true) == text;
+            }
+            Check(untouched, "technical and non-English text is left alone");
         }
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");

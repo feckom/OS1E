@@ -216,6 +216,7 @@ void SettingsWindow::LoadState() {
     turns_ = static_cast<float>(db_.GetSettingInt("llm.history_turns", 14));
     retention_ = static_cast<float>(db_.GetSettingInt("memory.retention_days", 0));
     auto_facts_ = db_.GetSettingInt("memory.auto_facts", 1) != 0;
+    expressive_ = db_.GetSettingInt("tts.expressive", 0) != 0;
     cues_ = db_.GetSettingInt("audio.cues", 0) != 0;
     ambient_dim_ = db_.GetSettingInt("ambient.dim", 1) != 0;
     ambient_quotes_ = db_.GetSettingInt("ambient.quotes", 0) != 0;
@@ -823,37 +824,42 @@ void SettingsWindow::DrawAudioPage() {
     });
 
     Card(428, 310, L"Voice & identity");
-    Label(468, L"Kokoro voice");
-    Select(3, 468, std::vector<std::wstring>(std::begin(kVoiceNames), std::end(kVoiceNames)), voice_sel_,
+    Label(466, L"Kokoro voice");
+    Select(3, 466, std::vector<std::wstring>(std::begin(kVoiceNames), std::end(kVoiceNames)), voice_sel_,
         [this](int i) {
             voice_sel_ = i;
             db_.SetSetting("tts.voice_id", kVoiceIds[i]);
         }, 130.0f);
-    Button(Rect(width_ - 166, 468, 120, 32), speech_.IsSpeaking() ? L"Stop" : L"Test Voice", true, true, [this]() {
+    Button(Rect(width_ - 166, 466, 120, 32), speech_.IsSpeaking() ? L"Stop" : L"Test Voice", true, true, [this]() {
         if (speech_.IsSpeaking()) speech_.Stop();
         else PlaySample();
     });
-    Label(508, L"Assistant name", L"Leave blank to follow the voice");
-    Field(edt_name_, D2D1::RectF(field_x, 508, width_ - 46.0f, 540));
-    Label(550, L"Echo cancellation & barge-in");
-    Toggle(550, aec_, [this]() {
+    Label(500, L"Assistant name", L"Leave blank to follow the voice");
+    Field(edt_name_, D2D1::RectF(field_x, 500, width_ - 46.0f, 532));
+    Label(534, L"Echo cancellation & barge-in");
+    Toggle(534, aec_, [this]() {
         aec_ = !aec_;
         db_.SetSetting("audio.aec_enabled", aec_ ? "1" : "0");
     });
-    Label(588, L"Speech speed");
-    Slider(588, speed_, 0.5f, 1.5f, Format(L"%.2fx", speed_), [this](float v) { speed_ = v; });
-    Label(626, L"Captions (T)");
-    Toggle(626, captions_, [this]() {
+    Label(568, L"Speech speed");
+    Slider(568, speed_, 0.5f, 1.5f, Format(L"%.2fx", speed_), [this](float v) { speed_ = v; });
+    Label(602, L"Captions (T)");
+    Toggle(602, captions_, [this]() {
         captions_ = !captions_;
         db_.SetSetting("ui.captions", captions_ ? "1" : "0");
         speech_.SetCaptions(captions_);
     });
-    Label(664, L"Soft audio cues & volume");
-    Slider(664, cue_volume_, 0.0f, 1.0f, Format(L"%.0f%%", cue_volume_ * 100.0),
+    Label(636, L"Soft audio cues & volume");
+    Slider(636, cue_volume_, 0.0f, 1.0f, Format(L"%.0f%%", cue_volume_ * 100.0),
         [this](float v) { cue_volume_ = v; }, 62.0f);
-    Toggle(664, cues_, [this]() {
+    Toggle(636, cues_, [this]() {
         cues_ = !cues_;
         db_.SetSetting("audio.cues", cues_ ? "1" : "0");
+    });
+    Label(670, L"Expressive speech", L"Gentle pauses, now and then a \"Well,\"");
+    Toggle(670, expressive_, [this]() {
+        expressive_ = !expressive_;
+        db_.SetSetting("tts.expressive", expressive_ ? "1" : "0");
     });
 }
 

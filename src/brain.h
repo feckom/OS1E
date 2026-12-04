@@ -1,5 +1,6 @@
 #pragma once
 
+#include "expressive.h"
 #include "db.h"
 #include "server_process.h"
 #include "tools.h"
@@ -97,6 +98,7 @@ private:
     unsigned next_call_id_ = 0; // for tool calls the model sent without an id
     bool session_used_ = false;
     bool asked_name_ = false, awaiting_name_ = false; // once per run
+    ExpressiveSpeech expressive_;                     // worker thread only
     // A deletion waiting for "yes". Anything else, or no answer in time, keeps the data.
     enum class Pending { None, Last, Topic };
     Pending pending_ = Pending::None;
