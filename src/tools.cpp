@@ -322,6 +322,10 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
     } else if (name == "music_control") {
         if (music) result.ok = music(Arg(args, "action"), Arg(args, "query"), result.output);
         else result.output = "Music playback is not available.";
+    } else if (name == "set_captions") { // the same setting the T key writes; the window follows it
+        const bool on = Arg(args, "state") == "on";
+        if (!db_.SetSetting("ui.captions", on ? "1" : "0")) result = { false, "Captions could not be changed." };
+        else result = { true, on ? "Captions on." : "Captions off." };
     } else if (name == "set_theme") {
         const std::string theme = Arg(args, "theme");
         if (theme != Palettes()[PaletteIndex(theme)].id) result = { false, "Themes are default, night, focus and calm." };

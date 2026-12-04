@@ -37,9 +37,9 @@ inline int PaletteIndex(const std::string& id) {
 }
 
 struct Command {
-    enum Kind { None, Note, Reminder, Quiet, Theme, Music, Clock };
+    enum Kind { None, Note, Reminder, Quiet, Theme, Music, Clock, Captions };
     Kind kind = None;
-    std::string text; // note or reminder text, theme id, music action, or time | date | both
+    std::string text; // note or reminder text, theme id, music action, time | date | both, or captions on | off
     int minutes = 0;  // quiet
 };
 
@@ -130,6 +130,20 @@ inline Command ParseCommand(const std::string& utterance) {
             command.text = id;
         }
         return command;
+    }
+
+    static const struct { const char* said; const char* state; } captions[] = {
+        { "turn on captions", "on" }, { "turn on the captions", "on" }, { "turn captions on", "on" },
+        { "show captions", "on" }, { "show the captions", "on" }, { "enable captions", "on" }, { "captions on", "on" },
+        { "turn off captions", "off" }, { "turn off the captions", "off" }, { "turn captions off", "off" },
+        { "hide captions", "off" }, { "hide the captions", "off" }, { "disable captions", "off" },
+        { "captions off", "off" } };
+    for (const auto& c : captions) {
+        if (s == c.said) {
+            command.kind = Command::Captions;
+            command.text = c.state;
+            return command;
+        }
     }
 
     // Plain clock questions, so the answer holds exactly what was asked.

@@ -104,6 +104,11 @@ int main() {
         Check(sung.size() == 1 && sung[0].text == "hello there" && LrcStamp(sung[0].at) == "[00:34.00]", "srt lines");
         Check(BuildLrc(sung).find("instrumental") != std::string::npos && ParseLrc(BuildLrc(sung)).empty(),
             "few words mean instrumental");
+        Check(ParseCommand("Turn on captions.").text == "on" && ParseCommand("Please hide captions").text == "off" &&
+              ParseCommand("Why do films hide captions?").kind == Command::None, "caption phrases");
+        Check(tools.Execute("set_captions", "{\"state\":\"on\"}").ok && db.GetSettingInt("ui.captions", 0) == 1 &&
+              tools.Execute("set_captions", "{\"state\":\"off\"}").ok && db.GetSettingInt("ui.captions", 1) == 0,
+            "captions command writes the T setting");
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");
         const auto rise = ListeningCueWav(true, 1.0f), fall = ListeningCueWav(false, 1.0f);

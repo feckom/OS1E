@@ -451,6 +451,9 @@ bool Brain::HandleCommand(const std::string& utterance) {
         tool = "get_current_datetime";
         arguments = "{\"part\":\"" + command.text + "\"}";
         confirmation = "It is ";
+    } else if (command.kind == Command::Captions) {
+        tool = "set_captions";
+        arguments = "{\"state\":\"" + command.text + "\"}";
     } else if (command.kind == Command::Theme) {
         tool = "set_theme";
         arguments = "{\"theme\":\"" + command.text + "\"}";

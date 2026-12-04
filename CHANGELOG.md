@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.17] - 2026-12-04
+### Added
+- "Turn on/off captions" and "Show/hide captions" by voice or text.
+
 ## [0.2.16] - 2026-12-04
 ### Changed
 - Distinct warm listening cues: rising (250 ms) at the start, falling (500 ms) when capture closes.
@@ -194,3 +198,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 07:18] v0.2.14 (Added) feat: themes, ambient idle, quiet timer, notes, music toggles, cues, backup, time/date only
 - [2026-12-04 07:37] v0.2.15 (Added) feat: arrow-key seek and volume, local lrc lyrics with Whisper
 - [2026-12-04 07:41] v0.2.16 (Changed) feat: distinct warm start and end listening cues
+- [2026-12-04 07:47] v0.2.17 (Added) feat: voice and text command to toggle captions

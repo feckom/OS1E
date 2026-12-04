@@ -10,7 +10,7 @@ Local English voice assistant for Windows 11 (NVIDIA GPU with 8 GB VRAM or more)
 
 Commands (voice or typed): "Note: ...", "Remind me to ..." (stored as tasks; no alarm is raised),
 "Quiet for 20 minutes", "Switch to night mode" / "Focus mode" / "Calm mood" / "Default theme",
-"Shuffle on|off", "Repeat one on|off". The right-click menu has shuffle, repeat one and **Back Up Memory**,
+"Shuffle on|off", "Repeat one on|off", "Show captions" / "Hide captions" (same as `T`, lyrics included). The right-click menu has shuffle, repeat one and **Back Up Memory**,
 which copies the database and quotes to `memory/snapshots/`. Forgetting something does not remove it from
 older snapshots. Idle dimming, idle quotes (off by default), themes and audio cues (off by default) are in
 Settings; cues play on the Windows default output device.
