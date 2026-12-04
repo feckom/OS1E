@@ -371,10 +371,11 @@ public:
     }
 
     void UpdateAmbience(float dt, bool input) {
-        // The end cue marks the close of capture, before transcription finishes.
-        const bool heard = voice_mode_ && listener_.GetStatus().state == "hearing speech";
-        if (heard != was_heard_) Cue(heard, true);
-        was_heard_ = heard;
+        // One cue, when capture closes on a real utterance: never while the user is talking.
+        // `segments` counts exactly those; coughs too short to transcribe do not count.
+        const Listener::Status capture = listener_.GetStatus();
+        if (voice_mode_ && capture.segments > segments_cued_ && capture.state != "hearing speech") Cue(false, true);
+        segments_cued_ = capture.segments;
 
         POINT at{};
         GetCursorPos(&at);
@@ -1234,7 +1235,8 @@ private:
     float wave_time_ = 0.0f, breath_phase_ = 0.0f;
     int theme_ = 0;
     bool cues_ = false, ambient_dim_ = true, ambient_quotes_ = false;
-    bool was_heard_ = false, ambient_speaking_ = false;
+    bool ambient_speaking_ = false;
+    int segments_cued_ = 0;
     float idle_for_ = 0.0f, idle_after_ = 300.0f, dim_ = 0.0f;
     float since_quote_ = 0.0f, quote_every_ = 1800.0f, ambient_left_ = 0.0f;
     std::string ambient_text_, status_text_;

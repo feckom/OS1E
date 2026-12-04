@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.20] - 2026-12-04
+### Fixed
+- The listening cue plays only when speech capture ends, never at its start.
+
 ## [0.2.19] - 2026-12-04
 ### Fixed
 - What you said always shows before its reply, for at least 1.3 seconds.
@@ -213,3 +217,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 07:47] v0.2.17 (Added) feat: voice and text command to toggle captions
 - [2026-12-04 07:54] v0.2.18 (Added) feat: natural commands, heard captions, non-speech reactions, routed audio cues with volume
 - [2026-12-04 07:58] v0.2.19 (Fixed) fix: caption order between user input and reply
+- [2026-12-04 08:02] v0.2.20 (Fixed) fix: listening cue plays only when capture ends
