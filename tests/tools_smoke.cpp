@@ -106,6 +106,14 @@ int main() {
             "few words mean instrumental");
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");
+        const auto rise = ListeningCueWav(true, 1.0f), fall = ListeningCueWav(false, 1.0f);
+        auto sample = [](const std::vector<uint8_t>& w, size_t i) {
+            return static_cast<int16_t>(w[44 + 2 * i] | (w[45 + 2 * i] << 8));
+        };
+        int peak = 0;
+        for (size_t i = 0; i < (fall.size() - 44) / 2; ++i) peak = (std::max)(peak, std::abs(static_cast<int>(sample(fall, i))));
+        Check(rise.size() == 44 + 5512 * 2 && fall.size() == 44 + 11025 * 2 && peak > 500 && peak < 8000 &&
+              sample(fall, 0) == 0 && std::abs(static_cast<int>(sample(fall, 11024))) < 20, "listening cues: 250 and 500 ms, soft");
     }
     Check(Utf8Prefix("a\xC3\xA9z", 2) == "a", "utf-8 safe truncation");
     Check(tools.Execute("memory_manage_task", "{\"action\":\"add\",\"content\":\"feed cat\"}").ok &&

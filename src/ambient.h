@@ -196,4 +196,36 @@ inline std::vector<uint8_t> CueWav(float from_hz, float to_hz, float level) {
     return wav;
 }
 
+// Listening cues: two warm notes (sine with a little fifth and octave), each entering with a
+// Hann fade and ringing out. Start rises (250 ms), end falls (500 ms).
+inline std::vector<uint8_t> ListeningCueWav(bool start, float level) {
+    constexpr uint32_t rate = 22050;
+    const uint32_t samples = rate * (start ? 250 : 500) / 1000;
+    const float total = static_cast<float>(samples) / rate;
+    std::vector<uint8_t> wav = CueWav(0.0f, 0.0f, 0.0f); // reuse the header
+    wav.resize(44 + samples * 2);
+    auto put = [&](size_t at, uint32_t value, int bytes) {
+        for (int i = 0; i < bytes; ++i) wav[at + i] = static_cast<uint8_t>(value >> (8 * i));
+    };
+    put(4, 36 + samples * 2, 4);
+    put(40, samples * 2, 4);
+    const float notes[2] = { start ? 330.0f : 440.0f, start ? 440.0f : 330.0f };
+    const float second = total * 0.34f; // when the second note enters
+    auto hann = [](float u) { return u >= 1.0f ? 1.0f : 0.5f - 0.5f * std::cos(3.14159265f * u); };
+    for (uint32_t i = 0; i < samples; ++i) {
+        const float t = static_cast<float>(i) / rate;
+        float value = 0.0f;
+        for (int n = 0; n < 2; ++n) {
+            const float since = t - n * second;
+            if (since < 0.0f) continue;
+            const float envelope = hann(since / 0.02f) * std::exp(-since / (total * 0.28f));
+            const float w = 6.2831853f * notes[n] * since;
+            value += envelope * (std::sin(w) + 0.12f * std::sin(1.5f * w) + 0.18f * std::sin(2.0f * w));
+        }
+        value *= hann((total - t) / 0.04f); // ends in silence, without a click
+        put(44 + i * 2, static_cast<uint16_t>(static_cast<int16_t>(value * level * 1800.0f)), 2);
+    }
+    return wav;
+}
+
 } // namespace os1e

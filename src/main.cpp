@@ -273,11 +273,12 @@ public:
     }
 
     // Rising tone for "on", falling for "off". Silent when off, at 0 volume or while quiet.
-    void Cue(bool on) {
+    void Cue(bool on, bool listening = false) {
         const float volume = audio_.GetOutputVolume();
         if (!cues_ || volume <= 0.001f || brain_.QuietSeconds()) return;
         PlaySoundW(nullptr, nullptr, 0); // the buffer must not be in use while it changes
-        cue_ = CueWav(on ? 520.0f : 700.0f, on ? 700.0f : 520.0f, volume);
+        cue_ = listening ? ListeningCueWav(on, volume)
+            : CueWav(on ? 520.0f : 700.0f, on ? 700.0f : 520.0f, volume);
         PlaySoundW(reinterpret_cast<LPCWSTR>(cue_.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
     }
 
@@ -313,8 +314,9 @@ public:
     void UserDidSomething() { idle_for_ = 0.0f; ambient_text_.clear(); }
 
     void UpdateAmbience(float dt, bool input) {
-        const bool heard = voice_mode_ && listener_.UserActive();
-        if (heard != was_heard_) Cue(heard);
+        // The end cue marks the close of capture, before transcription finishes.
+        const bool heard = voice_mode_ && listener_.GetStatus().state == "hearing speech";
+        if (heard != was_heard_) Cue(heard, true);
         was_heard_ = heard;
 
         POINT at{};
