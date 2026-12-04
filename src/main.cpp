@@ -30,7 +30,9 @@ enum MenuIds {
     IDM_MUTE_MIC = 3002,
     IDM_STOP_SPEAKING = 3003,
     IDM_ALWAYS_ON_TOP = 3004,
-    IDM_EXIT = 3005
+    IDM_EXIT = 3005,
+    IDM_FULLSCREEN = 3006,
+    IDM_DEBUG = 3007
 };
 
 class MainApp {
@@ -116,6 +118,8 @@ public:
             QueryPerformanceCounter(&now);
             float dt = static_cast<float>(now.QuadPart - last.QuadPart) / static_cast<float>(freq.QuadPart);
             last = now;
+            if (dt > 0.0f) fps_ += (1.0f / dt - fps_) * 0.05f;
+            debug_age_ += dt;
             if (dt > 0.05f) dt = 0.05f;
 
             UpdateAnimation(dt);
@@ -142,8 +146,10 @@ private:
         switch (msg) {
         case WM_NCHITTEST: {
             LRESULT hit = DefWindowProcW(hwnd, msg, wParam, lParam);
+            if (fullscreen_) return hit; // nothing to drag
             return (hit == HTCLIENT) ? HTCAPTION : hit;
         }
+        case WM_NCRBUTTONUP:
         case WM_RBUTTONUP: {
             POINT pt;
             GetCursorPos(&pt);
@@ -155,6 +161,11 @@ private:
                 barge_in_.store(true);
                 state_.store(AssistantState::INTERRUPTED);
                 audio_.OutputRingBuffer().clear();
+            } else if (wParam == 'F' && !(lParam & (1 << 30))) { // ignore key auto-repeat
+                ToggleFullscreen();
+            } else if (wParam == 'D' && !(lParam & (1 << 30))) {
+                show_debug_ = !show_debug_;
+                debug_age_ = 1.0f; // refresh immediately
             } else if (wParam == 'M') {
                 audio_.SetMicMuted(!audio_.IsMicMuted());
             }
@@ -178,6 +189,13 @@ private:
                     0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
                 db_.SetSetting("window.always_on_top", always_on_top_ ? "1" : "0");
                 break;
+            case IDM_FULLSCREEN:
+                ToggleFullscreen();
+                break;
+            case IDM_DEBUG:
+                show_debug_ = !show_debug_;
+                debug_age_ = 1.0f;
+                break;
             case IDM_EXIT:
                 PostQuitMessage(0);
                 break;
@@ -198,6 +216,56 @@ private:
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
+    void ToggleFullscreen() {
+        if (!fullscreen_) {
+            MONITORINFO mi{ sizeof(mi) };
+            if (!GetWindowRect(hwnd_, &windowed_rect_) ||
+                !GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi)) return;
+            fullscreen_ = true;
+            const RECT& r = mi.rcMonitor;
+            SetWindowPos(hwnd_, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                SWP_NOZORDER | SWP_FRAMECHANGED);
+        } else {
+            fullscreen_ = false;
+            const RECT& r = windowed_rect_;
+            SetWindowPos(hwnd_, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                SWP_NOZORDER | SWP_FRAMECHANGED);
+        }
+    }
+
+    void DrawDebugOverlay() {
+        // Slow-changing values are refreshed twice a second.
+        if (debug_age_ >= 0.5f) {
+            debug_age_ = 0.0f;
+            const GpuTelemetry now = QueryGpuTelemetry(
+                static_cast<uint64_t>(db_.GetSettingInt("gpu.min_vram_mb", 8192)));
+            const std::string name = db_.GetActiveAssistantName();
+            RECT rc;
+            GetClientRect(hwnd_, &rc);
+            wchar_t buf[512];
+            swprintf_s(buf, L"%.0f FPS  (%.1f ms)\nWindow %ldx%ld px, %u DPI%ls\nGPU %ls\n"
+                L"VRAM available %llu / %llu MB\nRequired models %ls\nAssistant %hs",
+                fps_, fps_ > 0.0f ? 1000.0f / fps_ : 0.0f, rc.right, rc.bottom, GetDpiForWindow(hwnd_),
+                fullscreen_ ? L", fullscreen" : L"", now.adapter_name.c_str(),
+                static_cast<unsigned long long>(now.free_vram_mb),
+                static_cast<unsigned long long>(now.total_vram_mb),
+                SettingsWindow::AreRequiredModelsPresent() ? L"present" : L"MISSING", name.c_str());
+            debug_static_ = buf;
+        }
+        wchar_t live[160];
+        swprintf_s(live, L"\nMic RMS %.4f%ls\nOutput level %.3f",
+            audio_.GetMicRmsLevel(), audio_.IsMicMuted() ? L" (muted)" : L"", out_amp_);
+        const std::wstring text = debug_static_ + live;
+
+        ComPtr<ID2D1SolidColorBrush> panel, ink;
+        rt_->CreateSolidColorBrush(D2D1::ColorF(0.07f, 0.075f, 0.086f, 0.80f), panel.GetAddressOf());
+        rt_->CreateSolidColorBrush(D2D1::ColorF(0.953f, 0.875f, 0.824f, 1.0f), ink.GetAddressOf());
+        if (!version_font_ || !panel || !ink) return;
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(10, 10, 310, 152), 8, 8), panel.Get());
+        rt_->DrawText(text.c_str(), static_cast<UINT32>(text.size()), version_font_.Get(),
+            D2D1::RectF(20, 18, 302, 148), ink.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+
     void ShowContextMenu(POINT pt) {
         HMENU menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING, IDM_SETTINGS, L"Settings & Memory Explorer...");
@@ -205,6 +273,8 @@ private:
         AppendMenuW(menu, MF_STRING | (audio_.IsMicMuted() ? MF_CHECKED : 0), IDM_MUTE_MIC, L"Mute Microphone (M)");
         AppendMenuW(menu, MF_STRING, IDM_STOP_SPEAKING, L"Stop Speaking / Barge-In (Esc)");
         AppendMenuW(menu, MF_STRING | (always_on_top_ ? MF_CHECKED : 0), IDM_ALWAYS_ON_TOP, L"Always on Top");
+        AppendMenuW(menu, MF_STRING | (fullscreen_ ? MF_CHECKED : 0), IDM_FULLSCREEN, L"Fullscreen (F)");
+        AppendMenuW(menu, MF_STRING | (show_debug_ ? MF_CHECKED : 0), IDM_DEBUG, L"Debug Info (D)");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, IDM_EXIT, L"Exit OS1E");
 
@@ -335,6 +405,8 @@ private:
                 D2D1::RectF(12.0f, h - 24.0f, 220.0f, h - 6.0f), text_brush.Get());
         }
 
+        if (show_debug_) DrawDebugOverlay();
+
         HRESULT hr = rt_->EndDraw();
         if (hr == D2DERR_RECREATE_TARGET) {
             rt_.Reset();
@@ -355,6 +427,12 @@ private:
     std::atomic<AssistantState> state_{ AssistantState::IDLE };
     std::atomic<bool> barge_in_{ false };
     bool always_on_top_ = true;
+    bool fullscreen_ = false;
+    RECT windowed_rect_{};
+    bool show_debug_ = false;
+    float fps_ = 0.0f;
+    float debug_age_ = 0.0f;
+    std::wstring debug_static_;
 
     float time_sec_ = 0.0f;
     float mic_amp_ = 0.0f;
