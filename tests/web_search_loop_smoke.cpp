@@ -80,6 +80,22 @@ static void TestContinue() {
     Check(!merged, "a stopped request is not continued");
 }
 
+static void TestToolsBlock() {
+    const std::string raw = "<tools> {\"name\": \"lookcamera\"} </tools> The image is red.";
+    bool whole = true;
+    for (size_t step : { size_t(1), size_t(5), raw.size() }) {
+        ThinkFilter filter;
+        std::string out;
+        bool drop = false;
+        for (size_t i = 0; i < raw.size(); i += step) out += filter.Feed(raw.substr(i, step), drop);
+        out += filter.Finish();
+        whole = whole && out == " The image is red.";
+    }
+    Check(IsBareToolName("look_camera") && IsBareToolName(" web_search().") && !IsBareToolName("Look at the camera.") &&
+        !IsBareToolName("red"), "a bare tool name is recognised");
+    Check(whole && StripModelTags(raw) == " The image is red.", "an echoed <tools> block is never spoken");
+}
+
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     CreateDirectoryA(".cache\\web_search_test", nullptr);
@@ -88,6 +104,7 @@ int main() {
     }
     CopyFileA("memory\\schema.sql", ".cache\\web_search_test\\schema.sql", FALSE);
 
+    TestToolsBlock();
     TestContinue();
     for (const char* f : { "t.db", "t.db-wal", "t.db-shm" }) {
         DeleteFileA((std::string(".cache\\web_search_test\\") + f).c_str());

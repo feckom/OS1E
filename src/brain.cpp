@@ -7,8 +7,12 @@
 #include <cctype>
 #include <cstring>
 #include <ctime>
+#include <fstream>
+#include <random>
 #include <set>
 #include <sstream>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace os1e {
 
@@ -22,6 +26,85 @@ std::string Lower(std::string s) {
 std::string Trim(const std::string& s) {
     const size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
     return a == std::string::npos ? "" : s.substr(a, b - a + 1);
+}
+
+const char* CurrentDayPhase() {
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    const int h = st.wHour;
+    if (h >= 5 && h < 12) return "morning";
+    if (h >= 12 && h < 17) return "afternoon";
+    if (h >= 17 && h < 22) return "evening";
+    return "night";
+}
+
+bool IsPureGreeting(const std::string& utterance) {
+    std::string s = Lower(Trim(utterance));
+    while (!s.empty() && (s.back() == '.' || s.back() == '!' || s.back() == '?' || s.back() == ',')) {
+        s.pop_back();
+    }
+    s = Trim(s);
+    static const char* greetings[] = {
+        "hello", "hi", "hey", "hey there", "hello there", "hi there",
+        "good morning", "good afternoon", "good evening", "morning", "afternoon", "evening"
+    };
+    for (const char* g : greetings) {
+        if (s == g) return true;
+    }
+    return false;
+}
+
+std::string NextTimeGreeting() {
+    const std::string phase = CurrentDayPhase();
+    std::vector<std::string> options;
+    std::ifstream in("memory/greetings.md");
+    if (in) {
+        std::string line, current_section;
+        while (std::getline(in, line)) {
+            const std::string t = Trim(line);
+            if (t.rfind("## ", 0) == 0) {
+                std::string sec = Lower(Trim(t.substr(3)));
+                const size_t space = sec.find_first_of(" \t(");
+                if (space != std::string::npos) sec = sec.substr(0, space);
+                current_section = sec;
+            } else if (current_section == phase && t.rfind("- ", 0) == 0) {
+                const std::string text = Trim(t.substr(2));
+                if (!text.empty()) options.push_back(text);
+            }
+        }
+    }
+    if (options.empty()) {
+        if (phase == "morning") return "Good morning! How are you feeling today?";
+        if (phase == "afternoon") return "Good afternoon! How's your day going so far?";
+        if (phase == "evening") return "Good evening! How was your day?";
+        return "Hey, still up? How's your night going?";
+    }
+
+    struct PhaseState {
+        std::unordered_set<std::string> used;
+        std::string last;
+    };
+    static std::mutex g_mutex;
+    static std::unordered_map<std::string, PhaseState> g_state;
+    static std::mt19937 g_rng(std::random_device{}());
+
+    std::lock_guard<std::mutex> lock(g_mutex);
+    PhaseState& state = g_state[phase];
+    std::vector<std::string> available;
+    for (const auto& opt : options) {
+        if (state.used.find(opt) == state.used.end()) available.push_back(opt);
+    }
+    if (available.empty()) {
+        state.used.clear();
+        for (const auto& opt : options) {
+            if (options.size() == 1 || opt != state.last) available.push_back(opt);
+        }
+    }
+    std::uniform_int_distribution<size_t> dist(0, available.size() - 1);
+    const std::string chosen = available[dist(g_rng)];
+    state.used.insert(chosen);
+    state.last = chosen;
+    return chosen;
 }
 
 // "word" OR "word" ... for FTS5, skipping very short and common words.
@@ -647,6 +730,19 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
         Commit(generation);
         return;
     }
+    if (image.empty() && IsPureGreeting(utterance)) {
+        const std::string reply = NextTimeGreeting();
+        history_.push_back({ "user", utterance, SaveEpisode("user", utterance) });
+        history_.push_back({ "assistant", reply, SaveEpisode("assistant", reply) });
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            status_.replies.push_back(reply);
+            if (status_.replies.size() > 3) status_.replies.pop_front();
+        }
+        Say(reply, generation);
+        Commit(generation);
+        return;
+    }
     if (!ready_.load()) {
         Say("My language model is not available yet.", generation);
         return;
@@ -709,7 +805,8 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
     std::set<std::string> sentences;    // of this turn
     std::string previous;
     auto flush = [&](size_t length) {
-        const std::string sentence = CleanForSpeech(pending.substr(0, length));
+        const std::string raw = pending.substr(0, length);
+        const std::string sentence = IsBareToolName(raw) ? std::string() : CleanForSpeech(raw);
         pending.erase(0, length);
         if (sentence.empty() || looped || generation != generation_.load()) return;
         const std::string key = SpokenKey(sentence);
@@ -1003,6 +1100,12 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
         return;
     }
     flush(pending.size());
+    // The model produced only markup for an attached image: say what was seen instead.
+    if (reply.empty() && !seen.empty() && status == 200) {
+        verbatim = true;
+        pending = "I see: " + seen;
+        flush(pending.size());
+    }
     if (reply.empty() && web_search_failed) {
         reply = "Sorry, I could not look that up right now.";
         Say(reply, generation);

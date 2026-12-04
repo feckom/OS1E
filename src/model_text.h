@@ -23,7 +23,7 @@ inline std::string SpokenKey(const std::string& text) {
 
 // Removes reasoning and tool-call blocks, and any tag left on its own.
 inline std::string StripModelTags(std::string text) {
-    for (const std::string name : { "think", "tool_call" }) {
+    for (const std::string name : { "think", "tool_call", "tools" }) {
         const std::string open = "<" + name + ">", close = "</" + name + ">";
         for (size_t from; (from = text.find(open)) != std::string::npos;) {
             const size_t to = text.find(close, from);
@@ -37,7 +37,7 @@ inline std::string StripModelTags(std::string text) {
     return text;
 }
 
-// Drops <think>...</think> from a reply that arrives in pieces; a tag may be split between them.
+// Drops <think> and <tools> blocks from a reply that arrives in pieces; a tag may be split between them.
 class ThinkFilter {
 public:
     // Returns what may be shown. `drop_earlier`: a stray </think> arrived, so text returned
@@ -48,7 +48,19 @@ public:
         std::string out;
         for (;;) {
             const size_t open = held_.find("<think>"), close = held_.find("</think>");
-            if (inside_) {
+            const size_t list = held_.find("<tools>"), list_end = held_.find("</tools>");
+            if (in_list_) { // an echoed tool definition, never meant to be heard
+                if (list_end == std::string::npos) {
+                    if (held_.size() > 8) held_.erase(0, held_.size() - 8);
+                    return out;
+                }
+                held_.erase(0, list_end + 8);
+                in_list_ = false;
+            } else if (!inside_ && list < open && list < close) {
+                out += held_.substr(0, list);
+                held_.erase(0, list + 7);
+                in_list_ = true;
+            } else if (inside_) {
                 if (close == std::string::npos) {
                     if (held_.size() > 8) held_.erase(0, held_.size() - 8); // keep a split closing tag
                     return out;
@@ -69,7 +81,7 @@ public:
         }
         // Hold back an ending that could be the start of a tag.
         size_t keep = 0;
-        for (const std::string tag : { "<think>", "</think>" }) {
+        for (const std::string tag : { "<think>", "</think>", "<tools>" }) {
             for (size_t n = (std::min)(held_.size(), tag.size() - 1); n > keep; --n) {
                 if (held_.compare(held_.size() - n, n, tag, 0, n) == 0) keep = n;
             }
@@ -78,12 +90,21 @@ public:
         held_.erase(0, held_.size() - keep);
         return out;
     }
-    std::string Finish() { return inside_ ? std::string() : held_; }
+    std::string Finish() { return inside_ || in_list_ ? std::string() : held_; }
 
 private:
     std::string held_;
-    bool inside_ = false;
+    bool inside_ = false, in_list_ = false;
 };
+
+// A "sentence" that is only a tool's name, such as look_camera: written instead of calling it.
+inline bool IsBareToolName(const std::string& text) {
+    const size_t from = text.find_first_not_of(" \r\n\t"), to = text.find_last_not_of(" \r\n\t.()");
+    if (from == std::string::npos || to == std::string::npos || to < from) return false;
+    const std::string word = text.substr(from, to + 1 - from);
+    return word.find('_') != std::string::npos &&
+        word.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") == std::string::npos;
+}
 
 // A plain "what do you see", with nothing particular asked about.
 inline bool IsGenericLook(const std::string& question) {

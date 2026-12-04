@@ -3,6 +3,11 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.58] - 2026-12-04
+### Fixed
+- An echoed `<tools>` block in a model reply is no longer read aloud; if nothing else is left for an
+  attached image, the description is spoken. A reply that is only a tool name is dropped the same way.
+
 ## [0.2.57] - 2026-12-04
 ### Changed
 - The mic line hides about a second into OS1E's speech and returns as soon as you speak.
@@ -418,3 +423,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 19:51] v0.2.55 (Changed) feat: terracotta only, dim after 90 s at night
 - [2026-12-04 20:10] v0.2.56 (Changed) feat: longer pause and joining of continued speech
 - [2026-12-04 20:25] v0.2.57 (Changed) feat: hide mic line during speech, cue after replies
+- [2026-12-04 21:18] v0.2.58 (Fixed) fix: never speak echoed tool blocks or bare tool names
