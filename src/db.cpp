@@ -23,7 +23,12 @@ bool Database::Open(const std::string& db_path) {
         return false;
     }
     sqlite3_busy_timeout(db_, 3000);
-    sqlite3_exec(db_, "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;", nullptr, nullptr, nullptr);
+    bool ok = true;
+    if (sqlite3_exec(db_, "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;",
+            nullptr, nullptr, nullptr) != SQLITE_OK) {
+        Failed("setup");
+        ok = false;
+    }
 
     // The database is not tracked by git, so create it from the schema (idempotent).
     const size_t slash = db_path.find_last_of("/\\");
@@ -36,7 +41,6 @@ bool Database::Open(const std::string& db_path) {
         if (loaded) schema.assign(static_cast<const char*>(LockResource(loaded)), SizeofResource(nullptr, found));
     }
     if (schema.compare(0, 3, "\xEF\xBB\xBF") == 0) schema.erase(0, 3);
-    bool ok = true;
     if (!schema.empty() && sqlite3_exec(db_, schema.c_str(), nullptr, nullptr, nullptr) != SQLITE_OK) {
         Failed("schema");
         ok = false;
@@ -51,6 +55,14 @@ bool Database::Open(const std::string& db_path) {
                 {}, &rows) && !rows.empty() && rows[0][0] == "1") {
             ok = Step("INSERT INTO " + fts + "(" + fts + ") VALUES ('rebuild');", {}, nullptr) && ok;
         }
+    }
+    // Without a schema only an existing or an in-memory scratch database is usable.
+    std::vector<std::vector<std::string>> tables;
+    if (schema.empty() && db_path != ":memory:" &&
+        (!Step("SELECT 1 FROM sqlite_master WHERE name = 'settings';", {}, &tables) || tables.empty())) {
+        error_ = "schema.sql is missing, so the database could not be created";
+        Debug("ERR", "database " + error_);
+        return false;
     }
     if (!schema.empty()) { // a scratch database (":memory:" in tools and tests) may have no tables
         ok = Step("INSERT INTO sessions_fts(session_id, summary) SELECT session_id, summary FROM sessions "

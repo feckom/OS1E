@@ -495,6 +495,13 @@ int main() {
             wiki.fetch = [](const wchar_t*, const std::string&, int) { return std::string("not json"); };
             Check(!wiki.Execute("web_search", args).ok, "unreadable fallback is a failure");
         }
+        {
+            CreateDirectoryA(".cache\\no_schema", nullptr);
+            DeleteFileA(".cache\\no_schema\\t.db");
+            Database bare;
+            Check(!bare.Open(".cache/no_schema/t.db") && Has(bare.LastError(), "schema.sql is missing"),
+                "a database without any schema is reported");
+        }
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");
         const auto rise = ListeningCueWav(true, 1.0f), fall = ListeningCueWav(false, 1.0f);

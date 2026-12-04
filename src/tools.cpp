@@ -596,6 +596,10 @@ ToolResult BuiltinTools::WebSearch(const std::string& query) {
     const std::string html = Get(L"html.duckduckgo.com", "/html/?q=" + UrlEncode(query));
     const std::string results = ParseSearchResults(html); // none from a failure or a challenge page
     if (!results.empty()) return { true, header + results };
+    if (!html.empty()) { // distinct from a failed request, to notice a changed page layout
+        Debug("TOOL", "web search: nothing readable in a " + std::to_string(html.size()) +
+            " byte page (no hits, a challenge, or changed HTML)");
+    }
     Debug("TOOL", "web search: falling back to Wikipedia");
     const std::string pages = SearchWikipedia(query);
     if (!pages.empty()) {

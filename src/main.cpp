@@ -139,7 +139,7 @@ public:
         brain_.Tools().can_look = [this](const std::string& source) {
             if (!db_.GetSettingInt("vision.enabled", 1)) return false;
             return source == "screen" ||
-                (db_.GetSetting("vision.device_id", "auto") != "none" && !ListCameras().empty());
+                (db_.GetSetting("vision.device_id", "auto") != "none" && HasCamera());
         };
         brain_.Tools().capture = [this](const std::string& source, std::wstring& path, std::string& error) {
             CreateDirectoryW(L".cache", nullptr);
@@ -607,6 +607,17 @@ public:
     }
 
     void StopReply() { CancelActiveTurn(); }
+
+    // Asked for every model round, and listing devices is not free: remembered for 10 s.
+    bool HasCamera() {
+        std::lock_guard<std::mutex> lock(camera_list_mutex_);
+        const ULONGLONG now = GetTickCount64();
+        if (!camera_checked_ || now - camera_checked_ > 10000) {
+            has_camera_ = !ListCameras().empty();
+            camera_checked_ = now;
+        }
+        return has_camera_;
+    }
 
     void LoadVoice() {
         const std::string voice = db_.GetSetting("tts.voice_id", "af_sky");
@@ -1423,6 +1434,9 @@ private:
     TextPill pill_;
     std::mutex preempt_mutex_;
     std::mutex voice_mutex_;
+    std::mutex camera_list_mutex_;
+    ULONGLONG camera_checked_ = 0;
+    bool has_camera_ = false;
     std::string voice_id_ = "af_sky";
     float voice_speed_ = 1.0f;
     std::wstring voice_device_;
