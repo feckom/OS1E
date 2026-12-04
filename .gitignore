@@ -25,3 +25,4 @@ out/
 *.obj
 *.ilk
 *.pdb
+memory/assistant.db

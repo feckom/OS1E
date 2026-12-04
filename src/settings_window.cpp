@@ -1,4 +1,5 @@
 #include "settings_window.h"
+#include "version.h"
 #include <windowsx.h>
 #include <dwmapi.h>
 #include <mfapi.h>
@@ -34,7 +35,7 @@ const char* const kVoiceIds[] = { "af_sky", "af_heart", "bf_emma", "am_michael",
 const wchar_t* const kVoiceNames[] = { L"Sky  (af_sky)", L"Heart  (af_heart)", L"Emma  (bf_emma)",
                                        L"Michael  (am_michael)", L"George  (bm_george)" };
 const char* const kTriggers[] = { "on_demand", "gesture_wake" };
-const char* const kTables[] = { "all", "episodes", "facts", "tasks_reminders", "tool_logs" };
+const char* const kTables[] = { "all", "sessions", "episodes", "facts", "tasks_reminders", "tool_logs" };
 
 struct ModelInfo { const wchar_t* name; const wchar_t* path; bool required; };
 const ModelInfo kModels[] = {
@@ -632,7 +633,7 @@ void SettingsWindow::DrawMemoryPage() {
 
     // The filter reuses Select with a custom left edge.
     const D2D1_RECT_F filter = D2D1::RectF(right - 208, 72, right, 104);
-    const std::vector<std::wstring> filters{ L"Everything", L"Conversations", L"Facts", L"Tasks & reminders", L"Tool logs" };
+    const std::vector<std::wstring> filters{ L"Everything", L"Sessions", L"Conversations", L"Facts", L"Tasks & reminders", L"Tool logs" };
     Fill(filter, !drop_.id && Hovered(filter) ? kHover : kField, 7.0f);
     Text(filters[filter_sel_], D2D1::RectF(filter.left + 12, 72, filter.right - 30, 104), f_body_.Get(), kText);
     Text(L"▾", D2D1::RectF(filter.right - 30, 72, filter.right - 8, 104), f_body_.Get(), kMuted,
@@ -804,7 +805,8 @@ void SettingsWindow::Paint() {
             active ? f_head_.Get() : f_body_.Get(), active ? kText : kMuted);
         hits_.push_back({ r, [this, i]() { SwitchTab(i); }, nullptr });
     }
-    Text(L"Changes save automatically", Rect(24, height_ - 38, 180, 20), f_small_.Get(), kMuted);
+    Text(L"Changes save automatically", Rect(24, height_ - 52, 180, 20), f_small_.Get(), kMuted);
+    Text(OS1E_NAME L" v" OS1E_VERSION, Rect(24, height_ - 32, 180, 20), f_small_.Get(), kText);
 
     Text(kTabs[active_tab_], Rect(kLeft, 18, 400, 36), f_title_.Get(), kText);
     switch (active_tab_) {

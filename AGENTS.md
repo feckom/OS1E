@@ -25,4 +25,5 @@
 
 ## Workflow & Portability Rules
 - Keep all build caches, temporary files, and virtual environments inside .cache/.
-- Update CHANGELOG.md and run scripts/auto_commit.ps1 after every verified milestone.
+- After every verified change, run scripts/auto_commit.ps1 -Message "..." (it bumps VERSION, appends to CHANGELOG.md and commits), then rebuild so the exe shows the new version.
+- memory/assistant.db is personal data and stays out of git; the app creates it from memory/schema.sql.

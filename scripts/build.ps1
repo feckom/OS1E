@@ -17,6 +17,13 @@ if (Test-Path $SqliteDll) {
     Copy-Item -Path $SqliteDll -Destination (Join-Path $BinDir "sqlite3.dll") -Force
 }
 
+$Version = (Get-Content (Join-Path $Root "VERSION") -Raw).Trim()
+Set-Content -Path (Join-Path $CacheBuild "version.h") -Encoding ASCII -Value @(
+    "#pragma once",
+    "#define OS1E_NAME L`"OS1E`"",
+    "#define OS1E_VERSION L`"$Version`""
+)
+
 $SrcFiles = @(
     (Join-Path $Root "src\main.cpp"),
     (Join-Path $Root "src\gpu_info.cpp"),
@@ -29,7 +36,7 @@ $SrcFiles = @(
 $OutExe = Join-Path $BinDir "os1e.exe"
 $ResFile = Join-Path $CacheBuild "os1e.res"
 $ResSrc = Join-Path $Root "res\os1e.rc"
-$Cmd = "`"$VcVars`" && rc.exe /nologo /fo`"$ResFile`" `"$ResSrc`" && cl.exe /nologo /utf-8 /std:c++17 /O2 /EHsc /DUNICODE /D_UNICODE /I`"$SqliteInc`" /Fo`"$CacheBuild\\`" /Fe`"$OutExe`" `"$SrcFiles`" /link `"$SqliteLib`" `"$ResFile`" /SUBSYSTEM:WINDOWS"
+$Cmd = "`"$VcVars`" && rc.exe /nologo /fo`"$ResFile`" `"$ResSrc`" && cl.exe /nologo /utf-8 /std:c++17 /O2 /EHsc /DUNICODE /D_UNICODE /I`"$SqliteInc`" /I`"$CacheBuild`" /Fo`"$CacheBuild\\`" /Fe`"$OutExe`" `"$SrcFiles`" /link `"$SqliteLib`" `"$ResFile`" /SUBSYSTEM:WINDOWS"
 
 cmd.exe /c $Cmd
 if ($LASTEXITCODE -ne 0) {

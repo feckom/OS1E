@@ -29,6 +29,9 @@ public:
     int GetSettingInt(const std::string& key, int default_val = 0);
     float GetSettingFloat(const std::string& key, float default_val = 0.0f);
 
+    // One row in `sessions` per app run; Close() stamps its end time.
+    void StartSession();
+
     // Dynamic voice-linked identity
     std::string GetActiveAssistantName();
     static std::string MapVoiceToName(const std::string& voice_id);
@@ -42,6 +45,7 @@ public:
 private:
     sqlite3* db_ = nullptr;
     std::mutex mutex_;
+    std::string session_id_;
 };
 
 } // namespace os1e

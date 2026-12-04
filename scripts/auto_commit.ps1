@@ -11,21 +11,28 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $RepoRoot
 try {
+    if ([string]::IsNullOrWhiteSpace((git status --porcelain | Out-String))) {
+        Write-Host "No changes to commit." -ForegroundColor Yellow
+        return
+    }
+
+    # Auto versioning: every commit bumps the patch number in VERSION.
+    $VersionFile = Join-Path $RepoRoot "VERSION"
+    $v = [version](Get-Content $VersionFile -Raw).Trim()
+    $Version = "{0}.{1}.{2}" -f $v.Major, $v.Minor, ($v.Build + 1)
+    Set-Content -Path $VersionFile -Value $Version -Encoding ASCII
+
     $Changelog = Join-Path $RepoRoot "CHANGELOG.md"
     $Timestamp = (Get-Date).ToString("yyyy-MM-dd HH:mm")
     if (Test-Path $Changelog) {
-        $Entry = "- [$Timestamp] ($Section) $Message"
+        $Entry = "- [$Timestamp] v$Version ($Section) $Message"
         Add-Content -Path $Changelog -Value $Entry -Encoding UTF8
     }
 
     git add -A
-    $status = git status --porcelain
-    if (-not [string]::IsNullOrWhiteSpace($status)) {
-        git commit -m $Message
-        Write-Host "Committed milestone: $Message" -ForegroundColor Green
-    } else {
-        Write-Host "No changes to commit." -ForegroundColor Yellow
-    }
+    git commit -m $Message
+    if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
+    Write-Host "Committed v${Version}: $Message" -ForegroundColor Green
 } finally {
     Pop-Location
 }

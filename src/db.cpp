@@ -1,5 +1,7 @@
 #include "db.h"
 #include <algorithm>
+#include <fstream>
+#include <iterator>
 
 namespace os1e {
 
@@ -15,12 +17,44 @@ bool Database::Open(const std::string& db_path) {
         return false;
     }
     sqlite3_exec(db_, "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;", nullptr, nullptr, nullptr);
+
+    // The database is not tracked by git, so create it from the schema (idempotent).
+    const size_t slash = db_path.find_last_of("/\\");
+    std::ifstream file((slash == std::string::npos ? "" : db_path.substr(0, slash + 1)) + "schema.sql",
+                       std::ios::binary);
+    std::string schema((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    if (schema.compare(0, 3, "\xEF\xBB\xBF") == 0) schema.erase(0, 3);
+    if (!schema.empty()) sqlite3_exec(db_, schema.c_str(), nullptr, nullptr, nullptr);
     return true;
+}
+
+void Database::StartSession() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!db_ || !session_id_.empty()) return;
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, "INSERT INTO sessions (session_id) VALUES (lower(hex(randomblob(16)))) "
+                                "RETURNING session_id;", -1, &stmt, nullptr) == SQLITE_OK) {
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            session_id_ = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+            sqlite3_step(stmt);
+        }
+        sqlite3_finalize(stmt);
+    }
 }
 
 void Database::Close() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (db_) {
+        if (!session_id_.empty()) {
+            sqlite3_stmt* stmt = nullptr;
+            if (sqlite3_prepare_v2(db_, "UPDATE sessions SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') "
+                                        "WHERE session_id = ?;", -1, &stmt, nullptr) == SQLITE_OK) {
+                sqlite3_bind_text(stmt, 1, session_id_.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_step(stmt);
+                sqlite3_finalize(stmt);
+            }
+            session_id_.clear();
+        }
         sqlite3_close(db_);
         db_ = nullptr;
     }
@@ -120,6 +154,13 @@ std::vector<MemoryRow> Database::SearchMemory(const std::string& filter_table, c
         }
     };
 
+    if (filter_table == "all" || filter_table == "sessions") {
+        const std::string base = "SELECT session_id, started_at, 'session', "
+            "COALESCE(summary, CASE WHEN ended_at IS NULL THEN 'Not ended' ELSE 'Ended ' || ended_at END), '' FROM sessions ";
+        const std::string sql = base + (query.empty() ? "" : "WHERE started_at LIKE ? OR COALESCE(summary,'') LIKE ? ")
+            + "ORDER BY started_at DESC LIMIT 100;";
+        run_query(sql.c_str(), "sessions");
+    }
     if (filter_table == "all" || filter_table == "episodes") {
         const char* sql = query.empty()
             ? "SELECT CAST(id AS TEXT), created_at, role, transcript, COALESCE(vision_summary, '') FROM episodes ORDER BY id DESC LIMIT 100;"

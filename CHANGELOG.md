@@ -15,3 +15,4 @@ All notable changes to **OS1E (OS1 Emulator)** will be documented in this file.
 - [2026-12-04 04:49] (Added) chore: add build.bat and run.bat convenience launchers
 - [2026-12-04 04:54] (Changed) feat: redesign settings window in Direct2D and fix model provisioning
 - [2026-12-04 04:56] (Added) feat: add app icon matching the output analyzer wave
+- [2026-12-04 04:57] v0.2.1 (Added) feat: record app sessions, auto-version commits, show name and version

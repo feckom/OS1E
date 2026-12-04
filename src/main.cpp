@@ -3,9 +3,11 @@
 #include "db.h"
 #include "audio_wasapi.h"
 #include "settings_window.h"
+#include "version.h"
 
 #include <windows.h>
 #include <d2d1.h>
+#include <dwrite.h>
 #include <dwmapi.h>
 #include <wrl/client.h>
 #include <cmath>
@@ -14,6 +16,7 @@
 #include <memory>
 
 #pragma comment(lib, "d2d1.lib")
+#pragma comment(lib, "dwrite.lib")
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
@@ -38,6 +41,7 @@ public:
 
         // Resolve portable paths relative to executable or CWD
         db_.Open("memory/assistant.db");
+        db_.StartSession();
 
         int w_dips = db_.GetSettingInt("window.width", 760);
         int h_dips = db_.GetSettingInt("window.height", 440);
@@ -55,6 +59,12 @@ public:
 
         if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory_.GetAddressOf()))) {
             return false;
+        }
+
+        if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                reinterpret_cast<IUnknown**>(dwrite_.GetAddressOf())))) {
+            dwrite_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL, 11.0f, L"en-us", version_font_.GetAddressOf());
         }
 
         WNDCLASSEXW wc{};
@@ -316,6 +326,15 @@ private:
             rt_->DrawGeometry(mic_path.Get(), mic_brush.Get(), 1.8f);
         }
 
+        // 5. App name and version, bottom-left corner
+        ComPtr<ID2D1SolidColorBrush> text_brush;
+        rt_->CreateSolidColorBrush(D2D1::ColorF(0.953f, 0.875f, 0.824f, 0.65f), text_brush.GetAddressOf());
+        if (version_font_ && text_brush) {
+            const wchar_t* label = OS1E_NAME L" v" OS1E_VERSION;
+            rt_->DrawText(label, static_cast<UINT32>(wcslen(label)), version_font_.Get(),
+                D2D1::RectF(12.0f, h - 24.0f, 220.0f, h - 6.0f), text_brush.Get());
+        }
+
         HRESULT hr = rt_->EndDraw();
         if (hr == D2DERR_RECREATE_TARGET) {
             rt_.Reset();
@@ -324,6 +343,8 @@ private:
 
     HWND hwnd_ = nullptr;
     ComPtr<ID2D1Factory> factory_;
+    ComPtr<IDWriteFactory> dwrite_;
+    ComPtr<IDWriteTextFormat> version_font_;
     ComPtr<ID2D1HwndRenderTarget> rt_;
 
     Database db_;
