@@ -1,0 +1,26 @@
+﻿# Local cache, venvs, temp files
+.cache/
+*.tmp
+*.log
+
+# Heavy binaries, CUDA/runtime DLLs, and model weights
+bin/*.exe
+bin/*.dll
+models/llm/*
+models/vad/*
+models/whisper/*
+models/visual/*
+!models/**/.gitkeep
+!bin/.gitkeep
+
+# SQLite runtime / journal files
+memory/*.db-wal
+memory/*.db-shm
+memory/*.db-journal
+
+# Build artifacts
+build/
+out/
+*.obj
+*.ilk
+*.pdb

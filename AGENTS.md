@@ -1,0 +1,28 @@
+﻿# OS1E (OS1 Emulator) — Project Memory & Architecture
+
+## Identity & Dynamic Persona
+- **Platform**: OS1E (OS1 Emulator) — Native C++ / Win32 + Direct2D + DWM application for Windows 11.
+- **Dynamic Assistant Name**: Automatically maps active Kokoro voice ID (f_heart -> Heart, f_sky -> Sky, f_emma -> Emma, m_michael -> Michael, m_george -> George) unless overridden by user custom name in settings/acts.
+
+## Hardware & Camera-Optional Policy
+- **GPU Requirement**: NVIDIA GPU with >= 8 GB VRAM (CUDA acceleration for llama.cpp, whisper.cpp, and ONNX Runtime). Check VRAM at startup and report status in Settings.
+- **Camera-Optional**: Must run cleanly with zero cameras connected or when vision is disabled in Settings. Unload VisionPsy2 and omit capture_and_analyze_image tool when no camera is active.
+
+## Hyper-Modern Rectangular UI
+- **Main Window**: Sleek widescreen rectangular borderless Win32 window (760x440 default DIPs, DWM shadow, 1px hairline border, draggable via HTCAPTION) on a warm terracotta background (#B84326 / #C4492B).
+- **Dual Wave Analyzers**:
+  - Top: Output analyzer driven by Kokoro TTS ring buffer.
+  - Bottom: Mic analyzer driven by WASAPI capture + Silero VAD.
+- **Right-Click Settings & Memory Explorer**: Opens custom dark UI (#121316) for Audio/Devices/Volume/AEC, Optional Camera, SQLite3 Memory Explorer (search, granular & bulk delete + VACUUM), and Advanced/Hardware telemetry.
+
+## Local Pipeline & Tools (English Voice Pipeline)
+- **VAD**: Silero VAD (models/vad/)
+- **STT**: CUDA Whisper (models/whisper/)
+- **LLM**: CUDA Qwen3-4B GGUF (models/llm/, default /no_think, plain spoken text without Markdown/emojis)
+- **Vision**: Optional VisionPsy2 GGUF + mmproj (models/visual/) invoked on-demand
+- **TTS**: Kokoro TTS streaming sentence-by-sentence with instant arge-in
+- **Built-in Tools**: get_current_datetime, get_weather (Open-Meteo), web_search, capture_and_analyze_image (conditional), memory_upsert_fact, memory_manage_task
+
+## Workflow & Portability Rules
+- Keep all build caches, temporary files, and virtual environments inside .cache/.
+- Update CHANGELOG.md and run scripts/auto_commit.ps1 after every verified milestone.

@@ -1,0 +1,11 @@
+﻿# Changelog
+
+All notable changes to **OS1E (OS1 Emulator)** will be documented in this file.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-04
+### Added
+- Initialized portable OS1E workspace (in/, models/, memory/, scripts/, src/, .cache/).
+- Configured SQLite3 schema (settings, sessions, episodes, acts, 	asks_reminders, 	ool_logs) with default rectangular UI, voice-linked persona identity, AEC, and camera-optional settings.
+- Added automated changelog and local .git commit helper (scripts/auto_commit.ps1).
