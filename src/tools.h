@@ -29,6 +29,9 @@ public:
 
     // Set by the brain: stay quiet for this many minutes.
     std::function<void(int minutes)> quiet;
+    // Set by the app: mute or restore OS1E's output, dim the screen until the next interaction.
+    std::function<void(bool)> mute;
+    std::function<void()> dim;
 
     // Vision hooks, set by the app and the brain. source: "camera" or "screen".
     std::function<bool(const std::string& source)> can_look;

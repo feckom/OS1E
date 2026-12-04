@@ -10,9 +10,8 @@
 #include "capture.h"
 #include "echo.h"
 #include "ambient.h"
+#include "cue_player.h"
 #include "lyrics.h"
-#include <mmsystem.h>
-#pragma comment(lib, "winmm.lib")
 #include "vision.h"
 #include "text_pill.h"
 #include <mmdeviceapi.h>
@@ -172,8 +171,12 @@ public:
             return !typing_.load() && !listener_.UserActive() && !brain_.IsBusy() &&
                 (!speech_.IsSpeaking() || speech_.IsSilentPacing());
         }, L"music");
+        brain_.Tools().mute = [this](bool on) { SetMuted(on); };
+        brain_.Tools().dim = [this] { dim_request_.store(true); };
         brain_.Tools().music = [this](const std::string& action, const std::string& query, std::string& out) {
-            return music_.Control(action, query, out);
+            const bool ok = music_.Control(action, query, out);
+            if (ok && action == "status") PostNote(shown_title_, out); // also readable when muted
+            return ok;
         };
         brain_.Start([this](const std::string& sentence) {
             const std::string id = db_.GetSetting("audio.output_device_id", "default");
@@ -264,8 +267,10 @@ public:
         theme_ = PaletteIndex(db_.GetSetting("ui.theme", "default"));
         pill_.SetInk(Palettes()[theme_].ink);
         cues_ = db_.GetSettingInt("audio.cues", 0) != 0;
+        cue_volume_ = db_.GetSettingFloat("audio.cue_volume", 0.7f);
         ambient_dim_ = db_.GetSettingInt("ambient.dim", 1) != 0;
         ambient_quotes_ = db_.GetSettingInt("ambient.quotes", 0) != 0;
+        music_volume_.store((std::max)(0.0f, (std::min)(1.0f, db_.GetSettingFloat("music.volume", 1.0f))));
         lyrics_generate_ = db_.GetSettingInt("lyrics.generate", 1) != 0;
         lyrics_.SetGenerate(lyrics_generate_);
         idle_after_ = 60.0f * (std::max)(1, db_.GetSettingInt("ambient.idle_minutes", 5));
@@ -274,12 +279,12 @@ public:
 
     // Rising tone for "on", falling for "off". Silent when off, at 0 volume or while quiet.
     void Cue(bool on, bool listening = false) {
-        const float volume = audio_.GetOutputVolume();
-        if (!cues_ || volume <= 0.001f || brain_.QuietSeconds()) return;
-        PlaySoundW(nullptr, nullptr, 0); // the buffer must not be in use while it changes
-        cue_ = listening ? ListeningCueWav(on, volume)
-            : CueWav(on ? 520.0f : 700.0f, on ? 700.0f : 520.0f, volume);
-        PlaySoundW(reinterpret_cast<LPCWSTR>(cue_.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+        // Its own volume; the output volume only matters as master mute.
+        const float volume = cue_volume_;
+        if (!cues_ || volume <= 0.001f || audio_.GetOutputVolume() <= 0.001f || brain_.QuietSeconds()) return;
+        // On the chosen speaker, which is also the echo canceller's reference.
+        cue_player_.Play(listening ? ListeningCueWav(on, volume)
+            : CueWav(on ? 520.0f : 700.0f, on ? 700.0f : 520.0f, volume), output_device_);
     }
 
     // A short status line shown even with captions off; it also wakes the quiet screen.
@@ -311,7 +316,56 @@ public:
         return true;
     }
 
+    // Handed from worker threads to the UI thread.
+    void PostNote(std::string& slot, const std::string& text) {
+        std::lock_guard<std::mutex> lock(note_mutex_);
+        slot = text;
+    }
+
+    void TakeNotes(float dt) {
+        std::string heard, sound, title;
+        {
+            std::lock_guard<std::mutex> lock(note_mutex_);
+            heard.swap(heard_text_);
+            sound.swap(heard_sound_);
+            title.swap(shown_title_);
+        }
+        heard_left_ -= dt;
+        laugh_left_ = (std::max)(0.0f, laugh_left_ - dt);
+        soft_left_ = (std::max)(0.0f, soft_left_ - dt);
+        cough_wait_ -= dt;
+        if (!heard.empty()) {
+            heard_line_ = "\xE2\x80\xBA " + Utf8Prefix(heard, 160); // "›"
+            heard_left_ = 4.0f;
+        }
+        if (heard_left_ <= 0.0f) heard_line_.clear();
+        if (!title.empty()) ShowStatus(title);
+        if (sound == "laughter") laugh_left_ = 1.6f;
+        else if (sound == "sigh" || sound == "gasp") soft_left_ = 2.5f;
+        else if (!sound.empty() && cough_wait_ <= 0.0f && !brain_.QuietSeconds() && !brain_.IsBusy() &&
+                 !speech_.IsSpeaking() && audio_.GetOutputVolume() > 0.001f) {
+            cough_wait_ = 12.0f * 60.0f; // only now and then
+            const std::string id = db_.GetSetting("audio.output_device_id", "default");
+            speech_.Speak(sound == "sneeze" ? "Bless you." : "You okay?", db_.GetSetting("tts.voice_id", "af_sky"),
+                db_.GetSettingFloat("tts.speed", 1.0f), std::wstring(id.begin(), id.end()));
+        }
+    }
+
     void UserDidSomething() { idle_for_ = 0.0f; ambient_text_.clear(); }
+    void Wake() {
+        UserDidSomething();
+        force_dim_ = false;
+    }
+
+    // OS1E's own output, not the Windows volume. Called on the brain thread.
+    void SetMuted(bool on) {
+        const float now = audio_.GetOutputVolume();
+        if (on && now > 0.001f) db_.SetSetting("audio.volume_before_mute", std::to_string(now));
+        else if (on || now > 0.001f) return;
+        const float volume = on ? 0.0f : db_.GetSettingFloat("audio.volume_before_mute", 0.85f);
+        audio_.SetOutputVolume(volume);
+        db_.SetSetting("audio.output_volume", std::to_string(volume));
+    }
 
     void UpdateAmbience(float dt, bool input) {
         // The end cue marks the close of capture, before transcription finishes.
@@ -321,7 +375,15 @@ public:
 
         POINT at{};
         GetCursorPos(&at);
-        if ((at.x != ambient_mouse_.x || at.y != ambient_mouse_.y) && WindowFromPoint(at) == hwnd_) UserDidSomething();
+        if ((at.x != ambient_mouse_.x || at.y != ambient_mouse_.y) && WindowFromPoint(at) == hwnd_) Wake();
+        // A forced dim ignores the exchange that asked for it; the next one ends it.
+        if (dim_request_.exchange(false)) {
+            force_dim_ = true;
+            dim_settled_ = false;
+        }
+        const bool exchanging = (voice_mode_ && listener_.UserActive()) || brain_.IsBusy();
+        if (!exchanging && !speech_.IsSpeaking()) dim_settled_ = true;
+        else if (dim_settled_ && exchanging) force_dim_ = false;
         ambient_mouse_ = at;
         // A quote of our own must not count as activity.
         if (ambient_speaking_ && !speech_.IsSpeaking() && ambient_left_ <= 0.0f) ambient_speaking_ = false;
@@ -329,8 +391,8 @@ public:
         else idle_for_ += dt;
 
         const bool idle = idle_for_ >= idle_after_;
-        const float target = idle && ambient_dim_ ? 1.0f : 0.0f;
-        dim_ += (target - dim_) * (std::min)(1.0f, dt * (target > dim_ ? 0.5f : 12.0f));
+        const float target = force_dim_ || (idle && ambient_dim_) ? 1.0f : 0.0f;
+        dim_ += (target - dim_) * (std::min)(1.0f, dt * (target > dim_ ? (force_dim_ ? 3.0f : 0.5f) : 12.0f));
 
         status_left_ -= dt;
         if (status_left_ <= 0.0f) status_text_.clear();
@@ -411,9 +473,13 @@ public:
                 return std::sqrt(sum / 128.0f);
             },
             [this] { StopReply(); },
-            [this](const std::string& text) { brain_.Submit(text); },
+            [this](const std::string& text) {
+                PostNote(heard_text_, text);
+                brain_.Submit(text);
+            },
             [this] { return music_.OutputRms(); },
-            [this] { return echo_.Active(); } },
+            [this] { return echo_.Active(); },
+            [this](const std::string& sound) { PostNote(heard_sound_, sound); } },
             db_.GetSettingFloat("vad.threshold", 0.5f), db_.GetSettingInt("vad.trailing_silence_ms", 500));
     }
 
@@ -568,7 +634,7 @@ private:
             UpdateInputMode();
             return 0;
         case WM_KEYDOWN:
-            UserDidSomething();
+            Wake();
             if (MusicKey(wParam)) return 0;
             // While typing, letters belong to the pill; shortcuts need Ctrl.
             if (TextMode()) {
@@ -929,13 +995,14 @@ private:
             visual_source_ = L"idle";
         }
         out_amp_ += (target_out - out_amp_) * (std::min)(1.0f, dt * 14.0f);
+        TakeNotes(dt);
         UpdateAmbience(dt, input);
         std::wstring track;
         double position = 0.0;
         if (!music_.Current(track, position)) track.clear();
         lyric_ = lyrics_.Line(track, position);
         // Idle: the same waves, moving more slowly with a deeper, calmer breath.
-        wave_time_ += dt * (1.0f - 0.7f * dim_);
+        wave_time_ += dt * (1.0f - 0.7f * dim_) * (soft_left_ > 0.0f ? 0.35f : 1.0f);
         breath_phase_ += dt * (1.6f - 0.8f * dim_);
 
         // Undisturbed music: the mic line and version label fade away. Any exchange brings them
@@ -1014,7 +1081,9 @@ private:
         // 3. Top Analyzer (Output / Assistant Voice) — multi-loop sinusoidal infinity signature
         const float out_cx = w * 0.5f;
         const float out_cy = h * 0.40f;
-        const float breath = 0.18f + (0.05f + 0.05f * dim_) * std::sin(breath_phase_) + out_amp_ * 0.85f;
+        const float breath = 0.18f + (0.05f + 0.05f * dim_) * std::sin(breath_phase_) + out_amp_ * 0.85f +
+            // A brief ripple for laughter.
+            (laugh_left_ > 0.0f ? 0.16f * (laugh_left_ / 1.6f) * std::sin(laugh_left_ * 18.0f) : 0.0f);
 
         for (int layer = 0; layer < 3; ++layer) {
             float alpha = (layer == 0) ? 0.92f : (layer == 1 ? 0.38f : 0.16f);
@@ -1074,6 +1143,8 @@ private:
 
         // The overlay keeps clear of a caption strip and the pill, which are drawn above it.
         std::string words = speech_.Captions() ? speech_.Caption() : std::string();
+        // What was heard, until the reply starts.
+        if (speech_.Captions() && !heard_line_.empty() && !speech_.IsSpeaking()) words = heard_line_;
         if (words.empty() && speech_.Captions()) words = lyric_;
         if (words.empty()) words = ambient_text_;
         if (!status_text_.empty()) words = status_text_;
@@ -1165,7 +1236,13 @@ private:
     std::string ambient_text_, status_text_;
     float status_left_ = 0.0f;
     std::atomic<float> music_volume_{ 1.0f }; // on top of the output volume
-    std::vector<uint8_t> cue_;
+    CuePlayer cue_player_;
+    float cue_volume_ = 0.7f;
+    std::mutex note_mutex_;
+    std::string heard_text_, heard_sound_, shown_title_, heard_line_;
+    float heard_left_ = 0.0f, laugh_left_ = 0.0f, soft_left_ = 0.0f, cough_wait_ = 0.0f;
+    std::atomic<bool> dim_request_{ false };
+    bool force_dim_ = false, dim_settled_ = false; // "go dark": until the next interaction
     POINT ambient_mouse_{};
     BuiltinTools quotes_{ db_ }; // own instance: the brain's runs on another thread
     float mic_amp_ = 0.0f;

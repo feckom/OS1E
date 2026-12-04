@@ -1,4 +1,5 @@
 #include "listener.h"
+#include "ambient.h"
 #include <onnxruntime_cxx_api.h>
 #include <algorithm>
 #include <chrono>
@@ -273,6 +274,9 @@ void Listener::WorkerProc() {
             }
         }
         if (!text.empty() && hooks_.heard && running_.load()) hooks_.heard(text);
+        // A transcript that is only a tag never reaches the language model.
+        const std::string sound = text.empty() && code == 200 ? NonSpeech(response) : "";
+        if (!sound.empty() && hooks_.sound && running_.load()) hooks_.sound(sound);
         Log("transcript (" + std::to_string(ms) + " ms, HTTP " + std::to_string(code) + "): " + text);
     }
 }

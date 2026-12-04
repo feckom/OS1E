@@ -326,6 +326,44 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
         const bool on = Arg(args, "state") == "on";
         if (!db_.SetSetting("ui.captions", on ? "1" : "0")) result = { false, "Captions could not be changed." };
         else result = { true, on ? "Captions on." : "Captions off." };
+    } else if (name == "set_audio_cues") {
+        const bool on = Arg(args, "state") == "on";
+        if (!db_.SetSetting("audio.cues", on ? "1" : "0")) result = { false, "Audio cues could not be changed." };
+        else result = { true, on ? "Audio cues on." : "Audio cues off." };
+    } else if (name == "cue_volume") {
+        const std::string level = Arg(args, "level");
+        const int now = static_cast<int>(db_.GetSettingFloat("audio.cue_volume", 0.7f) * 100.0f + 0.5f);
+        const int wanted = level == "up" ? now + 15 : level == "down" ? now - 15 : std::atoi(level.c_str());
+        const int percent = (std::max)(0, (std::min)(100, wanted));
+        if (!db_.SetSetting("audio.cue_volume", std::to_string(percent / 100.0f))) result = { false, "The volume could not be changed." };
+        else result = { true, "Cue volume " + std::to_string(percent) + " percent." };
+    } else if (name == "music_volume") { // "up", "down" or a percentage; the window follows the setting
+        const std::string level = Arg(args, "level");
+        const int now = static_cast<int>(db_.GetSettingFloat("music.volume", 1.0f) * 100.0f + 0.5f);
+        const int wanted = level == "up" ? now + 10 : level == "down" ? now - 10 : std::atoi(level.c_str());
+        const int percent = (std::max)(0, (std::min)(100, wanted));
+        if (!db_.SetSetting("music.volume", std::to_string(percent / 100.0f))) result = { false, "The volume could not be changed." };
+        else result = { true, "Music volume " + std::to_string(percent) + " percent." };
+    } else if (name == "read_tasks") {
+        const auto rows = db_.Query("SELECT content FROM tasks_reminders WHERE status = 'open' AND content NOT LIKE 'Note: %' "
+            "ORDER BY id DESC LIMIT 5;");
+        std::string list;
+        for (const auto& r : rows) list += (list.empty() ? "" : "; ") + r[0];
+        result = { true, rows.empty() ? "You have no open tasks." : "Your open tasks: " + list + "." };
+    } else if (name == "read_note") {
+        const auto rows = db_.Query("SELECT substr(content, 7) FROM tasks_reminders WHERE content LIKE 'Note: %' "
+            "ORDER BY id DESC LIMIT 1;");
+        result = { true, rows.empty() ? "You have no notes." : "Your last note: " + rows[0][0] + "." };
+    } else if (name == "back_up_memory") {
+        const std::string folder = db_.Snapshot();
+        result = { !folder.empty(), folder.empty() ? "The backup failed." : "Memory backed up." };
+    } else if (name == "set_mute") {
+        const bool on = Arg(args, "state") == "on";
+        if (mute) mute(on);
+        result = { static_cast<bool>(mute), on ? "Muted." : "Sound restored." };
+    } else if (name == "dim_screen") {
+        if (dim) dim();
+        result = { static_cast<bool>(dim), "Okay." };
     } else if (name == "set_theme") {
         const std::string theme = Arg(args, "theme");
         if (theme != Palettes()[PaletteIndex(theme)].id) result = { false, "Themes are default, night, focus and calm." };

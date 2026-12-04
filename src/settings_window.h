@@ -83,7 +83,7 @@ private:
     void Select(int id, float y, const std::vector<std::wstring>& items, int selected,
                 std::function<void(int)> pick, float right_inset = 0.0f);
     void Slider(float y, float value, float lo, float hi, const std::wstring& readout,
-                std::function<void(float)> set);
+                std::function<void(float)> set, float right_inset = 0.0f);
     void Field(HWND edit, const D2D1_RECT_F& r);
 
     Database& db_;
@@ -114,6 +114,7 @@ private:
     std::vector<AudioDeviceInfo> in_devices_, out_devices_;
     std::vector<std::wstring> cameras_;
     int in_sel_ = 0, out_sel_ = 0, voice_sel_ = 0, cam_sel_ = 0, trigger_sel_ = 0, filter_sel_ = 0;
+    float cue_volume_ = 0.7f;
     float vad_ = 0.5f, gain_ = 1.0f, volume_ = 0.85f, speed_ = 1.0f, turns_ = 14.0f, retention_ = 0.0f, mic_level_ = 0.0f;
     bool aec_ = true, vision_ = true, think_ = false, autocommit_ = true, auto_facts_ = true, greet_ = false;
     bool cues_ = false, ambient_dim_ = true, ambient_quotes_ = false;

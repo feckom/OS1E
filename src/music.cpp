@@ -214,7 +214,7 @@ bool MusicPlayer::Control(const std::string& action, const std::string& query, s
         if (!count) out = "empty: there are no audio files in the music folder.";
         else if (!playing_) out = "Nothing is playing. " + std::to_string(count) + " tracks are available.";
         else out = (paused_ ? "Paused: " : "Playing: ") + playlist_[index_].name;
-    } else if (action != "next" && action != "pause" && action != "resume" && action != "stop") {
+    } else if (action != "next" && action != "previous" && action != "restart" && action != "pause" && action != "resume" && action != "stop") {
         out = "Unknown music action.";
         return false;
     } else if (!playing_) {
@@ -224,6 +224,11 @@ bool MusicPlayer::Control(const std::string& action, const std::string& query, s
         index_ = (index_ + 1) % playlist_.size();
         paused_ = false;
         ++change_;
+        out = "Playing " + playlist_[index_].name;
+    } else if (action == "previous" || action == "restart") {
+        if (action == "previous") index_ = (index_ + playlist_.size() - 1) % playlist_.size();
+        paused_ = false;
+        ++change_; // reopens the file from the start
         out = "Playing " + playlist_[index_].name;
     } else if (action == "stop") {
         playing_ = paused_ = false;

@@ -109,6 +109,32 @@ int main() {
         Check(tools.Execute("set_captions", "{\"state\":\"on\"}").ok && db.GetSettingInt("ui.captions", 0) == 1 &&
               tools.Execute("set_captions", "{\"state\":\"off\"}").ok && db.GetSettingInt("ui.captions", 1) == 0,
             "captions command writes the T setting");
+        const struct { const char* said; Command::Kind kind; const char* text; } phrases[] = {
+            { "Turn off audio cues", Command::Cues, "off" }, { "What's playing?", Command::Music, "status" },
+            { "Skip", Command::Music, "next" }, { "Previous track.", Command::Music, "previous" },
+            { "Restart song", Command::Music, "restart" }, { "Louder!", Command::Volume, "up" },
+            { "Music volume 40%", Command::Volume, "40" }, { "Repeat off", Command::Music, "repeat_off" },
+            { "Read my reminders", Command::Tasks, "" }, { "Done with the laundry", Command::Done, "laundry" },
+            { "Read my last note", Command::LastNote, "" }, { "Back up memory", Command::Backup, "" },
+            { "Go dark", Command::Dim, "" }, { "Unmute", Command::Mute, "off" },
+            { "Louder cues", Command::CueVolume, "up" }, { "Cue volume 55 percent", Command::CueVolume, "55" },
+            { "Skip the intro story", Command::None, "" } };
+        bool all = true;
+        for (const auto& p : phrases) {
+            const Command c = ParseCommand(p.said);
+            if (c.kind != p.kind || c.text != p.text) { printf("  phrase: %s\n", p.said); all = false; }
+        }
+        Check(all, "natural command phrases");
+        db.SetSetting("music.volume", "0.95");
+        Check(tools.Execute("music_volume", "{\"level\":\"up\"}").output == "Music volume 100 percent." &&
+              tools.Execute("music_volume", "{\"level\":\"30\"}").ok && db.GetSettingFloat("music.volume", 0) == 0.3f,
+            "music volume steps and clamps");
+        tools.Execute("memory_manage_task", "{\"action\":\"add\",\"content\":\"Note: green door\"}");
+        Check(tools.Execute("read_note", "{}").output == "Your last note: green door." &&
+              tools.Execute("read_tasks", "{}").output.find("green door") == std::string::npos, "notes read apart from tasks");
+        Check(NonSpeech(" [cough]") == "cough" && NonSpeech("(Laughter)") == "laughter" && NonSpeech("*sighs*") == "sigh" &&
+              NonSpeech("[sneezing]") == "sneeze" && NonSpeech("[BLANK_AUDIO]").empty() && NonSpeech("I have a cough").empty(),
+            "non-speech tags");
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");
         const auto rise = ListeningCueWav(true, 1.0f), fall = ListeningCueWav(false, 1.0f);
@@ -117,7 +143,7 @@ int main() {
         };
         int peak = 0;
         for (size_t i = 0; i < (fall.size() - 44) / 2; ++i) peak = (std::max)(peak, std::abs(static_cast<int>(sample(fall, i))));
-        Check(rise.size() == 44 + 5512 * 2 && fall.size() == 44 + 11025 * 2 && peak > 500 && peak < 8000 &&
+        Check(rise.size() == 44 + 5512 * 2 && fall.size() == 44 + 11025 * 2 && peak > 4000 && peak < 24000 &&
               sample(fall, 0) == 0 && std::abs(static_cast<int>(sample(fall, 11024))) < 20, "listening cues: 250 and 500 ms, soft");
     }
     Check(Utf8Prefix("a\xC3\xA9z", 2) == "a", "utf-8 safe truncation");

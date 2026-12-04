@@ -28,7 +28,7 @@ public:
     void Shutdown();
     void Restart() { reopen_.store(true); } // reopen the output after sleep
 
-    // action: play | next | pause | resume | stop | status | shuffle_on/off | repeat_on/off. Returns false with a reason in out.
+    // action: play | next | pause | resume | stop | status | previous | restart | shuffle_on/off | repeat_on/off. Returns false with a reason in out.
     bool Control(const std::string& action, const std::string& query, std::string& out);
     // Moves within the current track, clamped to it. False when nothing can be sought.
     bool Seek(double seconds, double& position, double& duration);

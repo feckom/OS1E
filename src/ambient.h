@@ -37,9 +37,9 @@ inline int PaletteIndex(const std::string& id) {
 }
 
 struct Command {
-    enum Kind { None, Note, Reminder, Quiet, Theme, Music, Clock, Captions };
+    enum Kind { None, Note, Reminder, Quiet, Theme, Music, Clock, Captions, Cues, Volume, Tasks, Done, LastNote, Backup, Dim, Mute, CueVolume };
     Kind kind = None;
-    std::string text; // note or reminder text, theme id, music action, time | date | both, or captions on | off
+    std::string text; // note or reminder text, theme id, music action, time | date | both, on | off (captions, cues, mute), volume up | down | percent, or task text
     int minutes = 0;  // quiet
 };
 
@@ -97,6 +97,72 @@ inline Command ParseCommand(const std::string& utterance) {
     }
     s = Trimmed(plain);
     if (s.size() > 7 && s.compare(s.size() - 7, 7, " please") == 0) s.erase(s.size() - 7);
+
+    // Whole phrases only.
+    static const struct { const char* said; Command::Kind kind; const char* text; } fixed[] = {
+        { "turn on audio cues", Command::Cues, "on" }, { "turn audio cues on", Command::Cues, "on" },
+        { "turn off audio cues", Command::Cues, "off" }, { "turn audio cues off", Command::Cues, "off" },
+        { "louder cues", Command::CueVolume, "up" }, { "softer cues", Command::CueVolume, "down" },
+        { "what's playing", Command::Music, "status" }, { "what is playing", Command::Music, "status" },
+        { "what song is this", Command::Music, "status" },
+        { "next track", Command::Music, "next" }, { "next song", Command::Music, "next" },
+        { "skip", Command::Music, "next" }, { "previous track", Command::Music, "previous" },
+        { "previous song", Command::Music, "previous" }, { "restart song", Command::Music, "restart" },
+        { "restart the song", Command::Music, "restart" },
+        { "repeat on", Command::Music, "repeat_on" }, { "repeat off", Command::Music, "repeat_off" },
+        { "repeat one", Command::Music, "repeat_on" },
+        { "louder", Command::Volume, "up" }, { "softer", Command::Volume, "down" },
+        { "what are my tasks", Command::Tasks, "" }, { "what tasks do i have", Command::Tasks, "" },
+        { "what are my reminders", Command::Tasks, "" }, { "read my reminders", Command::Tasks, "" },
+        { "read my tasks", Command::Tasks, "" }, { "read my last note", Command::LastNote, "" },
+        { "back up memory", Command::Backup, "" }, { "backup memory", Command::Backup, "" },
+        { "back up your memory", Command::Backup, "" }, { "dim screen", Command::Dim, "" },
+        { "dim the screen", Command::Dim, "" }, { "go dark", Command::Dim, "" },
+        { "mute", Command::Mute, "on" }, { "unmute", Command::Mute, "off" } };
+    for (const auto& f : fixed) {
+        if (s == f.said) {
+            command.kind = f.kind;
+            command.text = f.text;
+            return command;
+        }
+    }
+    std::string cue = s;
+    if (Strip(cue, "cue volume ") || Strip(cue, "set cue volume to ")) {
+        Strip(cue, "to ");
+        for (const char* tail : { " percent", "%" }) {
+            const size_t n = std::strlen(tail);
+            if (cue.size() > n && cue.compare(cue.size() - n, n, tail) == 0) cue.erase(cue.size() - n);
+        }
+        if (!cue.empty() && cue.size() <= 3 && cue.find_first_not_of("0123456789") == std::string::npos) {
+            command.kind = Command::CueVolume;
+            command.text = std::to_string((std::min)(100, std::atoi(cue.c_str())));
+        }
+        return command;
+    }
+    std::string value = s;
+    if (Strip(value, "music volume ") || Strip(value, "set music volume to ") || Strip(value, "set the music volume to ")) {
+        Strip(value, "to ");
+        for (const char* tail : { " percent", "%" }) {
+            const size_t n = std::strlen(tail);
+            if (value.size() > n && value.compare(value.size() - n, n, tail) == 0) value.erase(value.size() - n);
+        }
+        if (!value.empty() && value.size() <= 3 && value.find_first_not_of("0123456789") == std::string::npos) {
+            command.kind = Command::Volume;
+            command.text = std::to_string((std::min)(100, std::atoi(value.c_str())));
+        }
+        return command;
+    }
+    value = s;
+    if (Strip(value, "done with ") || Strip(value, "complete ")) {
+        Strip(value, "the task ");
+        Strip(value, "the ");
+        Strip(value, "my ");
+        if (value.size() >= 3) { // carried out only if an open task matches
+            command.kind = Command::Done;
+            command.text = value;
+        }
+        return command;
+    }
 
     std::string rest = s;
     Strip(rest, "be ");
@@ -204,10 +270,31 @@ inline std::vector<uint8_t> CueWav(float from_hz, float to_hz, float level) {
     for (uint32_t i = 0; i < samples; ++i) {
         const float u = static_cast<float>(i) / samples, envelope = std::sin(u * 3.14159265f);
         phase += 6.2831853f * (from_hz + (to_hz - from_hz) * u) / rate;
-        const auto value = static_cast<int16_t>(std::sin(phase) * envelope * envelope * level * 3000.0f);
+        const auto value = static_cast<int16_t>(std::sin(phase) * envelope * envelope * level * 9000.0f);
         put(44 + i * 2, static_cast<uint16_t>(value), 2);
     }
     return wav;
+}
+
+// What Whisper writes for a sound that is not speech, e.g. "[cough]" or "(laughs)":
+// "cough", "sneeze", "laughter", "sigh", "gasp" or empty.
+inline std::string NonSpeech(const std::string& transcript) {
+    std::string inside;
+    int depth = 0;
+    bool starred = false;
+    for (char c : transcript) {
+        if (c == '[' || c == '(') ++depth;
+        else if ((c == ']' || c == ')') && depth) { --depth; inside += ' '; }
+        else if (c == '*') { starred = !starred; inside += ' '; }
+        else if (depth || starred) inside += c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
+    }
+    static const struct { const char* word; const char* kind; } sounds[] = { { "cough", "cough" },
+        { "sneez", "sneeze" }, { "laugh", "laughter" }, { "chuckl", "laughter" }, { "sigh", "sigh" },
+        { "gasp", "gasp" } };
+    for (const auto& sound : sounds) {
+        if (inside.find(sound.word) != std::string::npos) return sound.kind;
+    }
+    return "";
 }
 
 // Listening cues: two warm notes (sine with a little fifth and octave), each entering with a
@@ -237,7 +324,7 @@ inline std::vector<uint8_t> ListeningCueWav(bool start, float level) {
             value += envelope * (std::sin(w) + 0.12f * std::sin(1.5f * w) + 0.18f * std::sin(2.0f * w));
         }
         value *= hann((total - t) / 0.04f); // ends in silence, without a click
-        put(44 + i * 2, static_cast<uint16_t>(static_cast<int16_t>(value * level * 1800.0f)), 2);
+        put(44 + i * 2, static_cast<uint16_t>(static_cast<int16_t>(value * level * 9000.0f)), 2);
     }
     return wav;
 }

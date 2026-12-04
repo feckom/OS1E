@@ -23,6 +23,9 @@ static void WriteTone(const char* path) {
     for (unsigned i = 0; i < samples; ++i) u16(static_cast<unsigned short>(static_cast<short>(16000 * std::sin(i * 0.0576))));
 }
 
+#include "../src/ambient.h"
+#include "../src/cue_player.h"
+
 int main() {
     CreateDirectoryA(".cache\\music_test", nullptr);
     DeleteFileA(".cache\\music_test\\calm_test_tone.wav");
@@ -50,6 +53,17 @@ int main() {
     Check(player.Seek(-100.0, at, length) && at == 0.0, "seek clamps to the start");
     Check(player.Control("pause", "", out) && player.StatusText().rfind("paused", 0) == 0, "pause");
     Check(player.Control("resume", "", out) && player.Control("next", "", out), "resume and next");
+    Check(player.Control("previous", "", out) && player.Control("restart", "", out) && out.rfind("Playing", 0) == 0,
+        "previous and restart");
+    {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        os1e::CuePlayer cue;
+        cue.Play(os1e::ListeningCueWav(true, 0.05f), L"default");
+        Check(cue.Wait(), "cue plays on the output device");
+        cue.Play(os1e::ListeningCueWav(false, 0.05f), L"no-such-device");
+        Check(cue.Wait(), "unknown device falls back to default");
+        CoUninitialize();
+    }
     Check(player.Control("stop", "", out) && player.StatusText().rfind("stopped", 0) == 0, "stop");
     Check(player.Control("shuffle_off", "", out) && !player.ShuffleOn() && player.Control("repeat_on", "", out) &&
           player.RepeatOne(), "shuffle and repeat toggles");

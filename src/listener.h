@@ -23,6 +23,7 @@ public:
         std::function<void(const std::string&)> heard; // finished transcript
         std::function<float()> music_rms;        // level of the music stream
         std::function<bool()> echo_cancelled;
+        std::function<void(const std::string&)> sound; // cough, sneeze, laughter, sigh, gasp
     };
     struct Status {
         std::string state = "starting";

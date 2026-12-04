@@ -12,8 +12,15 @@ Commands (voice or typed): "Note: ...", "Remind me to ..." (stored as tasks; no 
 "Quiet for 20 minutes", "Switch to night mode" / "Focus mode" / "Calm mood" / "Default theme",
 "Shuffle on|off", "Repeat one on|off", "Show captions" / "Hide captions" (same as `T`, lyrics included). The right-click menu has shuffle, repeat one and **Back Up Memory**,
 which copies the database and quotes to `memory/snapshots/`. Forgetting something does not remove it from
-older snapshots. Idle dimming, idle quotes (off by default), themes and audio cues (off by default) are in
-Settings; cues play on the Windows default output device.
+older snapshots.
+More phrases: "Turn on|off audio cues", "What's playing", "Next track" / "Skip", "Previous track",
+"Restart song", "Louder" / "Softer" / "Music volume 40%", "Repeat on|off", "What are my tasks",
+"Done with <task>", "Read my last note", "Back up memory", "Dim screen" / "Go dark", "Mute" / "Unmute"
+(OS1E's output, not the Windows volume), "Louder cues" / "Softer cues" / "Cue volume 60%". They must be said
+on their own. With captions on, what you said shows briefly before the reply. A cough or sneeze that Whisper
+tags may get "You okay?" or "Bless you." (at most every 12 minutes); laughter ripples the wave and a sigh
+slows it. Idle dimming, idle quotes (off by default), themes and audio cues (off by default) are in
+Settings; cues play on the speaker chosen in Settings.
 While music plays and you are not typing, Left/Right seek 5 seconds and Up/Down change the music volume.
 Timed lyrics come from `<track>.lrc` next to the audio file and show when captions are on. At startup, and when
 a track plays, missing files are generated one by one with Whisper while nobody is talking (right-click

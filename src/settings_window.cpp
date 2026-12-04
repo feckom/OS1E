@@ -229,12 +229,18 @@ void SettingsWindow::SaveSliders() {
     db_.SetSetting("vad.threshold", WideToUtf8(Format(L"%.2f", vad_)));
     db_.SetSetting("audio.input_gain", WideToUtf8(Format(L"%.2f", gain_)));
     db_.SetSetting("audio.output_volume", WideToUtf8(Format(L"%.2f", volume_)));
+    db_.SetSetting("audio.cue_volume", WideToUtf8(Format(L"%.2f", cue_volume_)));
     db_.SetSetting("tts.speed", WideToUtf8(Format(L"%.2f", speed_)));
     db_.SetSetting("llm.history_turns", std::to_string(static_cast<int>(turns_ + 0.5f)));
     db_.SetSetting("memory.retention_days", std::to_string(static_cast<int>(retention_ + 0.5f)));
 }
 
 void SettingsWindow::LoadLabels() {
+    volume_ = audio_.GetOutputVolume(); // "mute" changes it from outside
+    if (!dragging_) {
+        cue_volume_ = db_.GetSettingFloat("audio.cue_volume", 0.7f);
+        cues_ = db_.GetSettingInt("audio.cues", 0) != 0;
+    }
     assistant_name_ = Utf8ToWide(db_.GetActiveAssistantName());
     author_ = Utf8ToWide(db_.GetSetting("app.author", ""));
     captions_ = db_.GetSettingInt("ui.captions", 0) != 0; // T changes it from the main window
@@ -510,14 +516,14 @@ void SettingsWindow::Select(int id, float y, const std::vector<std::wstring>& it
 }
 
 void SettingsWindow::Slider(float y, float value, float lo, float hi, const std::wstring& readout,
-                            std::function<void(float)> set) {
-    const float x0 = kLeft + 18 + kLabelW + 8, x1 = width_ - 116.0f, cy = y + 16;
+                            std::function<void(float)> set, float right_inset) {
+    const float x0 = kLeft + 18 + kLabelW + 8, x1 = width_ - 116.0f - right_inset, cy = y + 16;
     const float t = (std::max)(0.0f, (std::min)(1.0f, (value - lo) / (hi - lo)));
     Fill(D2D1::RectF(x0, cy - 2, x1, cy + 2), kHover, 2.0f);
     Fill(D2D1::RectF(x0, cy - 2, x0 + (x1 - x0) * t, cy + 2), kAccent, 2.0f);
     brush_->SetColor(D2D1::ColorF(kText));
     rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x0 + (x1 - x0) * t, cy), 7.0f, 7.0f), brush_.Get());
-    Text(readout, D2D1::RectF(x1 + 10, y, width_ - 46.0f, y + 32), f_body_.Get(), kMuted,
+    Text(readout, D2D1::RectF(x1 + 10, y, width_ - 46.0f - right_inset, y + 32), f_body_.Get(), kMuted,
         DWRITE_TEXT_ALIGNMENT_TRAILING);
     hits_.push_back({ D2D1::RectF(x0 - 8, y, x1 + 8, y + 32), nullptr, [x0, x1, lo, hi, set](float mx) {
         const float u = (std::max)(0.0f, (std::min)(1.0f, (mx - x0) / (x1 - x0)));
@@ -626,7 +632,9 @@ void SettingsWindow::DrawAudioPage() {
         db_.SetSetting("ui.captions", captions_ ? "1" : "0");
         speech_.SetCaptions(captions_);
     });
-    Label(702, L"Soft audio cues");
+    Label(702, L"Soft audio cues & volume");
+    Slider(702, cue_volume_, 0.0f, 1.0f, Format(L"%.0f%%", cue_volume_ * 100.0),
+        [this](float v) { cue_volume_ = v; }, 62.0f);
     Toggle(702, cues_, [this]() {
         cues_ = !cues_;
         db_.SetSetting("audio.cues", cues_ ? "1" : "0");

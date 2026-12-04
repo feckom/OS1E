@@ -3,6 +3,14 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.18] - 2026-12-04
+### Added
+- Voice and text commands for audio cues, track control, music volume, tasks, notes, backup, dim and mute.
+- Audio cue volume slider and commands; heard text in the caption line; gentle reactions to non-speech sounds.
+
+### Fixed
+- Audio cues play on the selected output device and are louder.
+
 ## [0.2.17] - 2026-12-04
 ### Added
 - "Turn on/off captions" and "Show/hide captions" by voice or text.
@@ -199,3 +207,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 07:37] v0.2.15 (Added) feat: arrow-key seek and volume, local lrc lyrics with Whisper
 - [2026-12-04 07:41] v0.2.16 (Changed) feat: distinct warm start and end listening cues
 - [2026-12-04 07:47] v0.2.17 (Added) feat: voice and text command to toggle captions
+- [2026-12-04 07:54] v0.2.18 (Added) feat: natural commands, heard captions, non-speech reactions, routed audio cues with volume

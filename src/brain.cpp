@@ -437,6 +437,11 @@ const char* Brain::RequiredTool(const std::string& said) {
 bool Brain::HandleCommand(const std::string& utterance) {
     const Command command = ParseCommand(utterance);
     if (command.kind == Command::None) return false;
+    // "Done with ..." is ordinary talk unless it names an open task.
+    if (command.kind == Command::Done && db_.Query("SELECT 1 FROM tasks_reminders WHERE status = 'open' "
+            "AND content LIKE ?1 ESCAPE '\\';", { LikeContains(command.text) }).empty()) {
+        return false;
+    }
     const unsigned generation = generation_.load();
     std::string tool, arguments, confirmation;
     if (command.kind == Command::Note || command.kind == Command::Reminder) {
@@ -451,6 +456,34 @@ bool Brain::HandleCommand(const std::string& utterance) {
         tool = "get_current_datetime";
         arguments = "{\"part\":\"" + command.text + "\"}";
         confirmation = "It is ";
+    } else if (command.kind == Command::Cues) {
+        tool = "set_audio_cues";
+        arguments = "{\"state\":\"" + command.text + "\"}";
+    } else if (command.kind == Command::CueVolume) {
+        tool = "cue_volume";
+        arguments = "{\"level\":\"" + command.text + "\"}";
+    } else if (command.kind == Command::Volume) {
+        tool = "music_volume";
+        arguments = "{\"level\":\"" + command.text + "\"}";
+    } else if (command.kind == Command::Tasks) {
+        tool = "read_tasks";
+        arguments = "{}";
+    } else if (command.kind == Command::LastNote) {
+        tool = "read_note";
+        arguments = "{}";
+    } else if (command.kind == Command::Backup) {
+        tool = "back_up_memory";
+        arguments = "{}";
+    } else if (command.kind == Command::Dim) {
+        tool = "dim_screen";
+        arguments = "{}";
+    } else if (command.kind == Command::Mute) {
+        tool = "set_mute";
+        arguments = "{\"state\":\"" + command.text + "\"}";
+    } else if (command.kind == Command::Done) {
+        tool = "memory_manage_task";
+        arguments = db_.Json("SELECT json_object('action','update','content',?1,'status','done');", { command.text });
+        confirmation = "Marked as done.";
     } else if (command.kind == Command::Captions) {
         tool = "set_captions";
         arguments = "{\"state\":\"" + command.text + "\"}";
