@@ -3,6 +3,11 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.13] - 2026-12-04
+### Changed
+- In fullscreen the pointer now hides only after 2.5 s without mouse use and returns on movement, typing,
+  menus, other windows or leaving fullscreen.
+
 ## [0.2.12] - 2026-12-04
 ### Changed
 - The mouse pointer is hidden over the window in fullscreen; it shows while the right-click menu is open.
@@ -163,3 +168,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 06:43] v0.2.10 (Fixed) fix: v0.2.7 audit findings, full-window debug overlay, portable archive script
 - [2026-12-04 06:58] v0.2.11 (Changed) feat: hide mic line and version label during undisturbed music
 - [2026-12-04 07:03] v0.2.12 (Changed) feat: hide the mouse pointer in fullscreen
+- [2026-12-04 07:06] v0.2.13 (Changed) feat: fullscreen pointer hides only when the mouse is idle

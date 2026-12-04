@@ -276,6 +276,7 @@ public:
     void SetManualText(bool on) {
         if (on == manual_text_ || (on && !voice_mode_)) return;
         manual_text_ = on;
+        ShowPointer();
         if (on) {
             muted_before_ = audio_.IsMicMuted();
             audio_.SetMicMuted(true);
@@ -364,6 +365,7 @@ public:
             if (dt > 0.05f) dt = 0.05f;
 
             UpdateAnimation(dt);
+            UpdatePointer();
             Render();
             Sleep(1);
         }
@@ -385,12 +387,11 @@ private:
 
     LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         switch (msg) {
-        case WM_SETCURSOR:
-            // No pointer over the fullscreen view; the context menu needs one.
-            if (fullscreen_ && !menu_open_ && LOWORD(lParam) == HTCLIENT) {
-                SetCursor(nullptr);
-                return TRUE;
-            }
+        case WM_ACTIVATE:
+            if (LOWORD(wParam) == WA_INACTIVE) ShowPointer();
+            break;
+        case WM_KILLFOCUS:
+            ShowPointer();
             break;
         case WM_NCHITTEST: {
             LRESULT hit = DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -539,6 +540,7 @@ private:
             if (wParam) Shutdown(); // Windows is logging off or shutting down
             return 0;
         case WM_DESTROY:
+            SetPointerHidden(false);
             Shutdown();
             PostQuitMessage(0);
             return 0;
@@ -563,13 +565,35 @@ private:
             SetWindowPos(hwnd_, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
                 SWP_NOZORDER | SWP_FRAMECHANGED);
         }
-        RefreshCursor(); // apply without waiting for the mouse to move
+        ShowPointer();
     }
 
-    // Windows asks for the cursor shape again only after mouse input.
-    void RefreshCursor() {
-        POINT at;
-        if (GetCursorPos(&at) && WindowFromPoint(at) == hwnd_) SetCursorPos(at.x, at.y);
+    // The only place that touches Windows' cursor display counter: one hide, one show.
+    void SetPointerHidden(bool hidden) {
+        if (hidden == cursor_hidden_) return;
+        cursor_hidden_ = hidden;
+        ShowCursor(hidden ? FALSE : TRUE);
+    }
+    void ShowPointer() { // and restart the idle time
+        mouse_used_at_ = GetTickCount64();
+        SetPointerHidden(false);
+    }
+
+    // Fullscreen only: hidden after 2.5 s without mouse movement or buttons. The position is
+    // polled every frame, which also covers moves over areas Windows reports as caption.
+    void UpdatePointer() {
+        POINT at{};
+        GetCursorPos(&at);
+        const bool used = at.x != mouse_at_.x || at.y != mouse_at_.y ||
+            ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_MBUTTON)) & 0x8000);
+        mouse_at_ = at;
+        // Not while typing, nor while another window (Settings, a dialog) is in front or under the pointer.
+        if (used || !fullscreen_ || manual_text_ || !pill_.Empty() || GetForegroundWindow() != hwnd_ ||
+            WindowFromPoint(at) != hwnd_) {
+            ShowPointer();
+        } else if (GetTickCount64() - mouse_used_at_ >= 2500) {
+            SetPointerHidden(true);
+        }
     }
 
     // Where the overlay's content may end: above the input pill, version label and caption strip.
@@ -720,11 +744,8 @@ private:
         AppendMenuW(menu, MF_STRING, IDM_EXIT, L"Exit OS1E");
 
         SetForegroundWindow(hwnd_);
-        menu_open_ = true;
-        SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512))); // IDC_ARROW
+        ShowPointer(); // the menu loop runs no frames, so it stays visible until closed
         TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
-        menu_open_ = false;
-        RefreshCursor();
         DestroyMenu(menu);
     }
 
@@ -960,7 +981,9 @@ private:
     std::unique_ptr<SettingsWindow> settings_win_;
 
     bool always_on_top_ = true;
-    bool fullscreen_ = false, menu_open_ = false;
+    bool fullscreen_ = false, cursor_hidden_ = false;
+    POINT mouse_at_{};
+    ULONGLONG mouse_used_at_ = 0;
     RECT windowed_rect_{};
     bool show_debug_ = false;
     float fps_ = 0.0f;
