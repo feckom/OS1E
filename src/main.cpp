@@ -80,6 +80,9 @@ public:
         DwmExtendFrameIntoClientArea(hwnd_, &margins);
 
         CreateDeviceResources();
+        if (!SettingsWindow::AreRequiredModelsPresent()) {
+            settings_win_->Show(hwnd_, 3);
+        }
         return true;
     }
 

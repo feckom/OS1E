@@ -37,6 +37,7 @@ enum ControlIds {
     ID_MEM_DEL_SEL = 1031,
     ID_MEM_CLEAR_ALL = 1032,
     ID_SAVE_ADV = 1040,
+    ID_DOWNLOAD_MODELS = 1041,
     ID_TIMER_MIC_METER = 2001
 };
 
@@ -60,7 +61,22 @@ SettingsWindow::~SettingsWindow() {
     if (font_bold_) DeleteObject(font_bold_);
 }
 
-void SettingsWindow::Show(HWND parent) {
+static bool HasFileMatching(const wchar_t* pattern) {
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    FindClose(h);
+    return true;
+}
+
+bool SettingsWindow::AreRequiredModelsPresent() {
+    return HasFileMatching(L"models\\llm\\*.gguf") &&
+           HasFileMatching(L"models\\vad\\*.onnx") &&
+           HasFileMatching(L"models\\whisper\\*.bin") &&
+           HasFileMatching(L"models\\tts\\*.onnx");
+}
+
+void SettingsWindow::Show(HWND parent, int initial_tab) {
     parent_ = parent;
     if (!hwnd_) {
         INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_LISTVIEW_CLASSES | ICC_PROGRESS_CLASS };
@@ -85,6 +101,7 @@ void SettingsWindow::Show(HWND parent) {
     }
     LoadSettingsToUI();
     RefreshMemoryList();
+    if (initial_tab >= 0 && initial_tab < 4) SwitchTab(initial_tab);
     ShowWindow(hwnd_, SW_SHOW);
     SetForegroundWindow(hwnd_);
     SetTimer(hwnd_, ID_TIMER_MIC_METER, 50, nullptr);
@@ -158,6 +175,29 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             }
         } else if (id == ID_SAVE_ADV) {
             SaveAdvancedSettings();
+        } else if (id == ID_DOWNLOAD_MODELS) {
+            SetWindowTextW(lbl_model_status_, L"Downloading missing models via scripts/download_models.ps1...");
+            EnableWindow(btn_download_models_, FALSE);
+            HWND hStatus = lbl_model_status_;
+            HWND hBtn = btn_download_models_;
+            std::thread([hStatus, hBtn]() {
+                STARTUPINFOW si{ sizeof(si) };
+                PROCESS_INFORMATION pi{};
+                WCHAR cmd[] = L"powershell.exe -ExecutionPolicy Bypass -File scripts\\download_models.ps1";
+                if (CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+                    WaitForSingleObject(pi.hProcess, INFINITE);
+                    DWORD code = 1;
+                    GetExitCodeProcess(pi.hProcess, &code);
+                    CloseHandle(pi.hProcess);
+                    CloseHandle(pi.hThread);
+                    SetWindowTextW(hStatus, code == 0
+                        ? L"Models provisioned successfully! Ready for inference."
+                        : L"Model download finished with errors. Check scripts/download_models.ps1.");
+                } else {
+                    SetWindowTextW(hStatus, L"Failed to launch PowerShell downloader.");
+                }
+                EnableWindow(hBtn, TRUE);
+            }).detach();
         }
         return 0;
     }
@@ -242,22 +282,25 @@ void SettingsWindow::CreateControls(HWND hwnd) {
         195, 422, 220, 32, hwnd, reinterpret_cast<HMENU>(ID_MEM_CLEAR_ALL), hInst, nullptr);
 
     // --- Tab 3: Advanced & Hardware ---
-    lbl_gpu_info_ = CreateWindowW(L"STATIC", L"GPU Telemetry...", WS_CHILD, 20, 70, 650, 60, hwnd, nullptr, hInst, nullptr);
+    lbl_gpu_info_ = CreateWindowW(L"STATIC", L"GPU Telemetry...", WS_CHILD, 20, 70, 650, 50, hwnd, nullptr, hInst, nullptr);
+    lbl_model_status_ = CreateWindowW(L"STATIC", L"Checking required models...", WS_CHILD, 20, 125, 430, 36, hwnd, nullptr, hInst, nullptr);
+    btn_download_models_ = CreateWindowW(L"BUTTON", L"Download Missing Models", WS_CHILD | BS_PUSHBUTTON,
+        460, 125, 210, 32, hwnd, reinterpret_cast<HMENU>(ID_DOWNLOAD_MODELS), hInst, nullptr);
     chk_think_ = CreateWindowW(L"BUTTON", L"Enable Qwen3 /think Mode (off = /no_think fast spoken)", WS_CHILD | BS_AUTOCHECKBOX,
-        20, 145, 460, 24, hwnd, nullptr, hInst, nullptr);
-    lbl_weather_ = CreateWindowW(L"STATIC", L"Default Weather Location:", WS_CHILD, 20, 185, 200, 20, hwnd, nullptr, hInst, nullptr);
-    edt_weather_ = CreateWindowW(L"EDIT", L"Your City", WS_CHILD | WS_BORDER | ES_AUTOHSCROLL, 230, 182, 280, 24, hwnd, nullptr, hInst, nullptr);
+        20, 175, 460, 24, hwnd, nullptr, hInst, nullptr);
+    lbl_weather_ = CreateWindowW(L"STATIC", L"Default Weather Location:", WS_CHILD, 20, 215, 200, 20, hwnd, nullptr, hInst, nullptr);
+    edt_weather_ = CreateWindowW(L"EDIT", L"Your City", WS_CHILD | WS_BORDER | ES_AUTOHSCROLL, 230, 212, 280, 24, hwnd, nullptr, hInst, nullptr);
     chk_autocommit_ = CreateWindowW(L"BUTTON", L"Enable Automated Git & CHANGELOG Milestone Commits", WS_CHILD | BS_AUTOCHECKBOX,
-        20, 225, 460, 24, hwnd, nullptr, hInst, nullptr);
+        20, 255, 460, 24, hwnd, nullptr, hInst, nullptr);
     btn_save_adv_ = CreateWindowW(L"BUTTON", L"Save Advanced Settings", WS_CHILD | BS_PUSHBUTTON,
-        20, 275, 200, 34, hwnd, reinterpret_cast<HMENU>(ID_SAVE_ADV), hInst, nullptr);
+        20, 305, 200, 34, hwnd, reinterpret_cast<HMENU>(ID_SAVE_ADV), hInst, nullptr);
 
     HWND all_ctrls[] = {
         lbl_in_dev_, cmb_in_dev_, lbl_mic_lvl_, prg_mic_lvl_, lbl_vad_, edt_vad_, lbl_out_dev_, cmb_out_dev_,
         lbl_voice_, cmb_voice_, lbl_name_, edt_name_, chk_aec_, btn_save_audio_,
         chk_vision_, lbl_cam_, cmb_cam_, lbl_vmode_, cmb_vmode_, lbl_cam_status_, btn_save_vision_,
         edt_search_, cmb_mem_tbl_, btn_search_, lst_memory_, btn_del_sel_, btn_clear_all_,
-        lbl_gpu_info_, chk_think_, lbl_weather_, edt_weather_, chk_autocommit_, btn_save_adv_
+        lbl_gpu_info_, lbl_model_status_, btn_download_models_, chk_think_, lbl_weather_, edt_weather_, chk_autocommit_, btn_save_adv_
     };
     for (HWND c : all_ctrls) SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(font_regular_), TRUE);
 }
@@ -278,7 +321,8 @@ void SettingsWindow::SwitchTab(int tab_index) {
     show(edt_search_, t2); show(cmb_mem_tbl_, t2); show(btn_search_, t2);
     show(lst_memory_, t2); show(btn_del_sel_, t2); show(btn_clear_all_, t2);
 
-    show(lbl_gpu_info_, t3); show(chk_think_, t3); show(lbl_weather_, t3);
+    show(lbl_gpu_info_, t3); show(lbl_model_status_, t3); show(btn_download_models_, t3);
+    show(chk_think_, t3); show(lbl_weather_, t3);
     show(edt_weather_, t3); show(chk_autocommit_, t3); show(btn_save_adv_, t3);
 }
 
@@ -335,6 +379,9 @@ void SettingsWindow::LoadSettingsToUI() {
     std::wstring gpu_txt = L"GPU: " + gpu_.adapter_name + L"\n" + gpu_.status_message +
         L" (Free: " + std::to_wstring(gpu_.free_vram_mb) + L" MB / Total: " + std::to_wstring(gpu_.total_vram_mb) + L" MB)";
     SetWindowTextW(lbl_gpu_info_, gpu_txt.c_str());
+    SetWindowTextW(lbl_model_status_, AreRequiredModelsPresent()
+        ? L"Models: All required models (LLM, VAD, Whisper, TTS) are present."
+        : L"Models: Some required models are missing. Click 'Download Missing Models'.");
     SendMessageW(chk_think_, BM_SETCHECK, db_.GetSettingInt("llm.think_mode", 0) ? BST_CHECKED : BST_UNCHECKED, 0);
     SetWindowTextW(edt_weather_, Utf8ToWide(db_.GetSetting("weather.default_location", "Your City")).c_str());
     SendMessageW(chk_autocommit_, BM_SETCHECK, db_.GetSettingInt("git.auto_commit", 1) ? BST_CHECKED : BST_UNCHECKED, 0);

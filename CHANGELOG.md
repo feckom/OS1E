@@ -11,3 +11,4 @@ All notable changes to **OS1E (OS1 Emulator)** will be documented in this file.
 - Added automated changelog and local .git commit helper (scripts/auto_commit.ps1).
 - [2026-12-04 04:46] (Added) feat: implement Win32 + Direct2D rectangular UI, DXGI GPU check, WASAPI mic capture, and Settings & Memory Explorer
 - [2026-12-04 04:47] (Added) feat: add WASAPI barge-in, built-in tools (datetime, Open-Meteo weather, DuckDuckGo search, memory/tasks, optional camera vision)
+- [2026-12-04 04:49] (Added) feat: add resumable model provisioning script and in-app startup/settings model verification

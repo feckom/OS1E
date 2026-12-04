@@ -12,9 +12,10 @@ public:
     SettingsWindow(Database& db, WasapiAudioEngine& audio, const GpuTelemetry& gpu);
     ~SettingsWindow();
 
-    void Show(HWND parent);
+    void Show(HWND parent, int initial_tab = -1);
     void Hide();
     bool IsVisible() const;
+    static bool AreRequiredModelsPresent();
 
 private:
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -69,6 +70,8 @@ private:
 
     // Tab 3: Advanced & Hardware
     HWND lbl_gpu_info_ = nullptr;
+    HWND lbl_model_status_ = nullptr;
+    HWND btn_download_models_ = nullptr;
     HWND chk_think_ = nullptr;
     HWND lbl_weather_ = nullptr, edt_weather_ = nullptr;
     HWND chk_autocommit_ = nullptr;
