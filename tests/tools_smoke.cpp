@@ -1,5 +1,6 @@
 #include "../src/island.h"
 #include "../src/log.h"
+#include "../src/text_select.h"
 #include <thread>
 #include "../src/startup_morph.h"
 #include "../src/server_process.h"
@@ -386,6 +387,44 @@ int main() {
             Check(SessionLog::Instance().Size() == before + 1 &&
                   !SessionLog::Instance().Filter(L"[tool] get_current_datetime").empty() &&
                   db.SearchMemory("all", "[TOOL]").empty(), "tool calls reach the log, which is not stored");
+        }
+        {
+            const std::vector<TextLine> lines{ { 10, L"first line here" }, { 12, L"the whole middle" }, { 13, L"" },
+                { 20, L"last one, partly" }, { 21, L"not selected" } };
+            const std::wstring expected = L"line here\r\nthe whole middle\r\n\r\nlast";
+            Check(SelectedText(lines, { 10, 6 }, { 20, 4 }) == expected &&
+                  SelectedText(lines, { 20, 4 }, { 10, 6 }) == expected, "selection across lines, either direction");
+            Check(SelectedText(lines, { 12, 4 }, { 12, 9 }) == L"whole" && SelectedText(lines, { 12, 4 }, { 12, 4 }).empty() &&
+                  SelectedText(lines, { 11, 0 }, { 12, 999 }) == L"the whole middle",
+                "selection inside a line, empty, and past the ends");
+            size_t from = 0, to = 0;
+            WordAt(L"get_weather ok, 12 ms", 5, from, to);
+            const bool word = from == 0 && to == 11;
+            WordAt(L"get_weather ok, 12 ms", 99, from, to);
+            Check(word && from == 19 && to == 21, "double-click word");
+
+            // The clipboard is used only when it holds nothing but text, which is put back.
+            const int formats = CountClipboardFormats();
+            if (formats == 0 || IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+                auto read = [] {
+                    std::wstring text;
+                    if (!OpenClipboard(nullptr)) return text;
+                    if (HANDLE data = GetClipboardData(CF_UNICODETEXT)) {
+                        if (const void* p = GlobalLock(data)) {
+                            text = static_cast<const wchar_t*>(p);
+                            GlobalUnlock(data);
+                        }
+                    }
+                    CloseClipboard();
+                    return text;
+                };
+                const std::wstring before = read();
+                Check(CopyToClipboard(nullptr, SelectedText(lines, { 10, 6 }, { 20, 4 })) && read() == expected,
+                    "copy puts the exact block on the clipboard");
+                if (!before.empty()) CopyToClipboard(nullptr, before);
+            } else {
+                printf("skip clipboard round trip: the clipboard holds something other than text\n");
+            }
         }
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");

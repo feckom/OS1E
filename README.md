@@ -81,5 +81,6 @@ A muted microphone is closed, not just ignored. While sound is muted, replies ap
 
 ## Debug log
 
-Settings > Memory, filter **Debug log**: events of this run, kept in memory only. Click, Shift+click or
-Ctrl+A to select, Ctrl+C or double-click to copy. "Forget" and "Clear all" empty it too.
+Settings > Memory, filter **Debug log**: events of this run, kept in memory only. In any Memory view,
+drag to select text across lines (Shift+click extends, double-click picks a word, Ctrl+A all) and copy
+with Ctrl+C. "Forget" and "Clear all" empty it too.

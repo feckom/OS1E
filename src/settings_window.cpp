@@ -267,14 +267,16 @@ void SettingsWindow::SaveEdits() {
 void SettingsWindow::SwitchTab(int tab) {
     active_tab_ = tab;
     drop_.id = 0;
+    selecting_ = false;
+    ClearSelection();
     if (tab == 2) RefreshMemoryList();
     SetFocus(hwnd_);
     Redraw();
 }
 
 void SettingsWindow::RefreshMemoryList() {
+    ClearSelection();
     if (ShowingLog()) {
-        log_sel_.clear();
         log_scroll_ = 1 << 30; // newest at the bottom
         RefreshLog();
         return;
@@ -297,87 +299,123 @@ void SettingsWindow::RefreshLog() {
     Redraw();
 }
 
-void SettingsWindow::ClickLogLine(int index) {
-    if (index < 0 || index >= static_cast<int>(log_rows_.size())) return;
-    const unsigned long long id = log_rows_[index].id;
-    log_sel_.clear();
-    if (GetKeyState(VK_SHIFT) & 0x8000) { // from the anchor to here; ids grow downwards
-        const unsigned long long from = (std::min)(log_anchor_ ? log_anchor_ : id, id);
-        const unsigned long long to = (std::max)(log_anchor_ ? log_anchor_ : id, id);
-        for (const LogEntry& entry : log_rows_) {
-            if (entry.id >= from && entry.id <= to) log_sel_.insert(entry.id);
+// A memory entry is two lines (content, then table, role and time); a log entry is one.
+std::vector<TextLine> SettingsWindow::AllLines() const {
+    std::vector<TextLine> lines;
+    if (ShowingLog()) {
+        for (const LogEntry& entry : log_rows_) lines.push_back({ entry.id, entry.line });
+        return lines;
+    }
+    for (size_t i = 0; i < mem_rows_.size(); ++i) {
+        const MemoryRow& row = mem_rows_[i];
+        std::wstring content = Utf8ToWide(row.content);
+        std::replace(content.begin(), content.end(), L'\n', L' ');
+        content.erase(std::remove(content.begin(), content.end(), L'\r'), content.end());
+        std::string ts = row.timestamp;
+        if (ts.size() >= 16 && ts[10] == 'T') ts = ts.substr(0, 10) + " " + ts.substr(11, 5);
+        lines.push_back({ i * 2, content });
+        lines.push_back({ i * 2 + 1, Utf8ToWide(row.table_name + "  \xC2\xB7  " + row.key_or_role + "  \xC2\xB7  " + ts) });
+    }
+    return lines;
+}
+
+void SettingsWindow::DrawLine(unsigned long long key, const std::wstring& text, const D2D1_RECT_F& r,
+                              IDWriteTextFormat* format, UINT32 rgb, const std::wstring& query) {
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    if (FAILED(dwrite_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format, r.right - r.left,
+            r.bottom - r.top, &layout))) return;
+    auto boxes = [&](size_t from, size_t length, UINT32 colour, float alpha) {
+        DWRITE_HIT_TEST_METRICS box[8]{};
+        UINT32 count = 0;
+        if (!length || FAILED(layout->HitTestTextRange(static_cast<UINT32>(from), static_cast<UINT32>(length), r.left,
+                r.top, box, 8, &count))) return;
+        for (UINT32 i = 0; i < count; ++i) {
+            Fill(Rect(box[i].left, box[i].top, box[i].width, box[i].height), colour, 2.0f, alpha);
         }
-    } else {
-        log_anchor_ = id;
-        log_sel_.insert(id);
+    };
+    rt_->PushAxisAlignedClip(r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> ink;
+    for (const auto& mark : SessionLog::Highlights(text, query)) {
+        // Matched letters in the theme's ink over its background colour.
+        boxes(mark.first, mark.second, mark_back_, 1.0f);
+        if (!ink) rt_->CreateSolidColorBrush(D2D1::ColorF(mark_ink_), &ink);
+        if (ink) layout->SetDrawingEffect(ink.Get(), { static_cast<UINT32>(mark.first), static_cast<UINT32>(mark.second) });
+    }
+    size_t from = 0, to = 0;
+    if (SelectedSpan(key, text.size(), sel_anchor_, sel_caret_, from, to)) boxes(from, to - from, mark_back_, 0.65f);
+    brush_->SetColor(D2D1::ColorF(rgb));
+    rt_->DrawTextLayout(D2D1::Point2F(r.left, r.top), layout.Get(), brush_.Get());
+    rt_->PopAxisAlignedClip();
+    shown_lines_.push_back({ key, text.size(), r, layout });
+}
+
+// The character boundary nearest to a point; above or below the list means its start or end.
+bool SettingsWindow::PositionAt(D2D1_POINT_2F p, TextPos& out) const {
+    const ShownLine* best = nullptr;
+    float distance = 1.0e9f;
+    for (const ShownLine& line : shown_lines_) {
+        const float d = p.y < line.rect.top ? line.rect.top - p.y : p.y > line.rect.bottom ? p.y - line.rect.bottom : 0.0f;
+        if (d < distance) {
+            distance = d;
+            best = &line;
+        }
+    }
+    if (!best) return false;
+    out.line = best->key;
+    if (best == &shown_lines_.front() && p.y < best->rect.top) out.ch = 0;
+    else if (p.y > shown_lines_.back().rect.bottom || p.x >= best->rect.right) out.ch = best->length;
+    else if (p.x <= best->rect.left) out.ch = 0;
+    else {
+        BOOL trailing = FALSE, inside = FALSE;
+        DWRITE_HIT_TEST_METRICS hit{};
+        if (FAILED(best->layout->HitTestPoint(p.x - best->rect.left, (best->rect.bottom - best->rect.top) / 2.0f,
+                &trailing, &inside, &hit))) return false;
+        out.ch = (std::min)(best->length, static_cast<size_t>(hit.textPosition) + (trailing ? hit.length : 0));
+    }
+    return true;
+}
+
+void SettingsWindow::SelectAll() {
+    const std::vector<TextLine> lines = AllLines();
+    if (lines.empty()) return;
+    sel_anchor_ = { lines.front().key, 0 };
+    sel_caret_ = { lines.back().key, lines.back().text.size() };
+}
+
+void SettingsWindow::SelectWord() {
+    TextPos at;
+    if (!PositionAt(mouse_, at)) return;
+    for (const TextLine& line : AllLines()) {
+        if (line.key != at.line) continue;
+        size_t from = 0, to = 0;
+        WordAt(line.text, at.ch, from, to);
+        sel_anchor_ = { at.line, from };
+        sel_caret_ = { at.line, to };
     }
 }
 
-void SettingsWindow::CopyLog(const std::vector<LogEntry>& entries) {
-    const std::wstring text = SessionLog::ClipboardText(entries);
-    if (text.empty() || !OpenClipboard(hwnd_)) return;
-    EmptyClipboard();
-    const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
-    if (HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
-        if (void* to = GlobalLock(memory)) {
-            memcpy(to, text.c_str(), bytes);
-            GlobalUnlock(memory);
-            if (!SetClipboardData(CF_UNICODETEXT, memory)) GlobalFree(memory);
-        } else {
-            GlobalFree(memory);
-        }
-    }
-    CloseClipboard();
-}
+void SettingsWindow::CopySelection() { CopyToClipboard(hwnd_, SelectedText(AllLines(), sel_anchor_, sel_caret_)); }
 
-void SettingsWindow::CopySelectedLog() { // the selection, or everything shown
-    std::vector<LogEntry> chosen;
-    for (const LogEntry& entry : log_rows_) {
-        if (log_sel_.count(entry.id)) chosen.push_back(entry);
-    }
-    CopyLog(chosen.empty() ? log_rows_ : chosen);
+// Follows the pointer; past the top or bottom edge the list scrolls along.
+void SettingsWindow::DragSelection() {
+    int& scroll = ShowingLog() ? log_scroll_ : mem_scroll_;
+    if (mouse_.y < list_rect_.top) --scroll;
+    else if (mouse_.y > list_rect_.bottom) ++scroll;
+    TextPos at;
+    if (PositionAt(mouse_, at)) sel_caret_ = at;
+    Redraw();
 }
 
 void SettingsWindow::DrawLogList(const D2D1_RECT_F& list) {
-    log_top_ = list.top + 4;
     log_visible_ = (std::max)(1, static_cast<int>((list.bottom - list.top - 8) / kLogRow));
     const int count = static_cast<int>(log_rows_.size());
     log_scroll_ = (std::max)(0, (std::min)(log_scroll_, count - log_visible_));
-    log_hover_ = -1;
     if (count == 0) Text(L"No matching log entries", list, f_body_.Get(), kMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
     for (int i = log_scroll_; i < count && i < log_scroll_ + log_visible_; ++i) {
-        const LogEntry& entry = log_rows_[i];
-        const D2D1_RECT_F r = Rect(list.left + 6, log_top_ + (i - log_scroll_) * kLogRow, list.right - list.left - 16, kLogRow);
-        if (Hovered(r) && !drop_.id) log_hover_ = i;
-        if (log_sel_.count(entry.id)) Fill(r, kAccent, 4.0f, 0.35f);
-        else if (log_hover_ == i) Fill(r, kField, 4.0f);
-        const D2D1_RECT_F at = D2D1::RectF(r.left + 8, r.top, r.right - 8, r.bottom);
-        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
-        if (FAILED(dwrite_->CreateTextLayout(entry.line.c_str(), static_cast<UINT32>(entry.line.size()), f_small_.Get(),
-                at.right - at.left, kLogRow, &layout))) continue;
-        rt_->PushAxisAlignedClip(at, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        const auto marks = SessionLog::Highlights(entry.line, log_query_);
-        for (const auto& mark : marks) {
-            DWRITE_HIT_TEST_METRICS box[4]{};
-            UINT32 boxes = 0;
-            if (FAILED(layout->HitTestTextRange(static_cast<UINT32>(mark.first), static_cast<UINT32>(mark.second),
-                    at.left, at.top, box, 4, &boxes))) continue;
-            for (UINT32 b = 0; b < boxes; ++b) {
-                Fill(Rect(box[b].left, box[b].top + 1, box[b].width, box[b].height - 2), mark_back_, 2.0f);
-            }
-        }
-        // Matched letters are drawn in the theme's ink over its background colour.
-        Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> ink;
-        if (SUCCEEDED(rt_->CreateSolidColorBrush(D2D1::ColorF(mark_ink_), &ink))) {
-            for (const auto& mark : marks) {
-                layout->SetDrawingEffect(ink.Get(),
-                    { static_cast<UINT32>(mark.first), static_cast<UINT32>(mark.second) });
-            }
-        }
-        brush_->SetColor(D2D1::ColorF(kText));
-        rt_->DrawTextLayout(D2D1::Point2F(at.left, at.top), layout.Get(), brush_.Get());
-        rt_->PopAxisAlignedClip();
-        hits_.push_back({ r, [this, i]() { ClickLogLine(i); }, nullptr });
+        const D2D1_RECT_F r = Rect(list.left + 6, list.top + 4 + (i - log_scroll_) * kLogRow, list.right - list.left - 16,
+            kLogRow);
+        DrawLine(log_rows_[i].id, log_rows_[i].line, D2D1::RectF(r.left + 8, r.top, r.right - 8, r.bottom), f_small_.Get(),
+            kText, log_query_);
     }
     if (count > log_visible_) {
         const float track = list.bottom - list.top - 12;
@@ -485,6 +523,7 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         const float next = mic_level_ + (target - mic_level_) * (target > mic_level_ ? 0.6f : 0.18f); // fast up, slow down
         mic_level_ = next;
         if (++ticks_ % 20 == 0) LoadLabels();
+        if (selecting_) DragSelection(); // keeps scrolling while held past an edge
         if (active_tab_ == 2 && ShowingLog() && log_version_ != SessionLog::Instance().Version()) RefreshLog();
         // The audio page repaints every tick for the meter and the Test Voice/Stop label.
         if (active_tab_ == 0 || (active_tab_ == 3 && downloading_)) Redraw();
@@ -503,26 +542,38 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     case WM_MOUSEMOVE: {
         mouse_ = point();
         if (dragging_) dragging_(mouse_.x);
+        if (selecting_) DragSelection();
         TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
         TrackMouseEvent(&tme);
         Redraw();
         return 0;
     }
     case WM_MOUSELEAVE:
+        if (selecting_) return 0; // captured: moves keep arriving with the true position
         mouse_ = D2D1::Point2F(-1.0f, -1.0f);
         Redraw();
         return 0;
     case WM_LBUTTONDBLCLK:
         mouse_ = point();
-        if (active_tab_ == 2 && ShowingLog() && !drop_.id && log_hover_ >= 0 &&
-            log_hover_ < static_cast<int>(log_rows_.size())) {
-            CopyLog({ log_rows_[log_hover_] });
+        if (active_tab_ == 2 && !drop_.id && Hovered(list_rect_)) {
+            SelectWord();
+            Redraw();
             return 0;
         }
         [[fallthrough]]; // elsewhere a double click is just another click
     case WM_LBUTTONDOWN: {
         SetFocus(hwnd); // commits any text field being edited
         mouse_ = point();
+        // In the list a press starts a text selection (Shift extends it); a row still gets its click.
+        if (active_tab_ == 2 && !drop_.id && Hovered(list_rect_)) {
+            TextPos at;
+            if (PositionAt(mouse_, at)) {
+                if (!(GetKeyState(VK_SHIFT) & 0x8000)) sel_anchor_ = at; // Shift keeps the anchor
+                sel_caret_ = at;
+                selecting_ = true;
+                SetCapture(hwnd);
+            }
+        }
         // Last registered region is drawn on top, so test in reverse.
         for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
             if (!Hovered(it->rect)) continue;
@@ -541,6 +592,11 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     }
     case WM_LBUTTONUP:
     case WM_CAPTURECHANGED: // also when the drag is taken away (Alt+Tab, a dialog)
+        if (selecting_) {
+            selecting_ = false; // before releasing, which sends WM_CAPTURECHANGED
+            if (msg == WM_LBUTTONUP) ReleaseCapture();
+            Redraw();
+        }
         if (dragging_) {
             dragging_ = nullptr; // before releasing, which sends WM_CAPTURECHANGED again
             if (msg == WM_LBUTTONUP) ReleaseCapture();
@@ -554,12 +610,12 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         }
         return 0;
     case WM_KEYDOWN:
-        if (active_tab_ == 2 && ShowingLog() && (GetKeyState(VK_CONTROL) & 0x8000)) {
+        if (active_tab_ == 2 && (GetKeyState(VK_CONTROL) & 0x8000)) {
             if (wParam == 'A') {
-                for (const LogEntry& entry : log_rows_) log_sel_.insert(entry.id);
+                SelectAll();
                 Redraw();
             }
-            if (wParam == 'C') CopySelectedLog();
+            if (wParam == 'C') CopySelection();
         }
         if (wParam == VK_ESCAPE) {
             if (drop_.id) { drop_.id = 0; Redraw(); }
@@ -864,17 +920,21 @@ void SettingsWindow::DrawMemoryPage() {
     const D2D1_RECT_F list = D2D1::RectF(kLeft, 116, right, height_ - 72.0f);
     Fill(list, kCard, 10.0f);
     Stroke(list, kLine, 10.0f);
+    list_rect_ = list;
 
     if (ShowingLog()) {
         DrawLogList(list);
         const float y = height_ - 58.0f;
         Text(std::to_wstring(log_rows_.size()) + L" of " + std::to_wstring(SessionLog::Instance().Size()) +
                 L" lines  ·  this session only", Rect(kLeft + 2, y, 300, 34), f_small_.Get(), kMuted);
-        Button(Rect(right - 366, y, 150, 34), log_sel_.empty() ? L"Copy all shown" : L"Copy selected", false,
-            !log_rows_.empty(), [this]() { CopySelectedLog(); });
+        Button(Rect(right - 366, y, 150, 34), HasSelection() ? L"Copy selection" : L"Copy all shown", false,
+            !log_rows_.empty(), [this]() {
+                if (HasSelection()) CopySelection();
+                else CopyToClipboard(hwnd_, SessionLog::ClipboardText(log_rows_));
+            });
         Button(Rect(right - 204, y, 204, 34), L"Clear log", true, true, [this]() {
             SessionLog::Instance().Clear();
-            log_sel_.clear();
+            ClearSelection();
             RefreshLog();
         });
         return;
@@ -887,18 +947,15 @@ void SettingsWindow::DrawMemoryPage() {
     if (count == 0) {
         Text(L"Nothing stored yet", list, f_body_.Get(), kMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
+    const std::vector<TextLine> lines = AllLines();
     for (int i = mem_scroll_; i < count && i < mem_scroll_ + visible; ++i) {
-        const MemoryRow& row = mem_rows_[i];
         const D2D1_RECT_F r = Rect(list.left + 6, list.top + 4 + (i - mem_scroll_) * row_h, list.right - list.left - 16, row_h - 2);
         if (i == mem_sel_) Fill(r, kAccent, 7.0f, 0.35f);
         else if (!drop_.id && Hovered(r)) Fill(r, kField, 7.0f);
-        std::wstring content = Utf8ToWide(row.content);
-        std::replace(content.begin(), content.end(), L'\n', L' ');
-        Text(content, D2D1::RectF(r.left + 12, r.top + 3, r.right - 12, r.top + 23), f_body_.Get(), kText);
-        std::string ts = row.timestamp;
-        if (ts.size() >= 16 && ts[10] == 'T') ts = ts.substr(0, 10) + " " + ts.substr(11, 5);
-        Text(Utf8ToWide(row.table_name + "  \xC2\xB7  " + row.key_or_role + "  \xC2\xB7  " + ts),
-            D2D1::RectF(r.left + 12, r.top + 23, r.right - 12, r.bottom - 2), f_small_.Get(), kMuted);
+        DrawLine(i * 2ull, lines[i * 2].text, D2D1::RectF(r.left + 12, r.top + 3, r.right - 12, r.top + 23), f_body_.Get(),
+            kText, L"");
+        DrawLine(i * 2ull + 1, lines[i * 2 + 1].text, D2D1::RectF(r.left + 12, r.top + 23, r.right - 12, r.bottom - 2),
+            f_small_.Get(), kMuted, L"");
         hits_.push_back({ r, [this, i]() { mem_sel_ = i; }, nullptr });
     }
     if (count > visible) {
@@ -908,7 +965,8 @@ void SettingsWindow::DrawMemoryPage() {
     }
 
     const float by = height_ - 58.0f;
-    Text(std::to_wstring(count) + L" item(s)", Rect(kLeft + 2, by, 70, 34), f_small_.Get(), kMuted);
+    if (HasSelection()) Button(Rect(kLeft, by, 84, 34), L"Copy", false, true, [this]() { CopySelection(); });
+    else Text(std::to_wstring(count) + L" item(s)", Rect(kLeft + 2, by, 70, 34), f_small_.Get(), kMuted);
     Button(Rect(right - 560, by, 186, 34), L"Delete 30+ days old", false, true, [this]() {
         if (MessageBoxW(hwnd_, L"Delete entries of the selected type older than 30 days?\n"
                 L"\"Everything\" removes only conversations and tool logs.",
@@ -1071,6 +1129,7 @@ void SettingsWindow::Paint() {
 
     hits_.clear();
     visible_edits_.clear();
+    shown_lines_.clear();
     rt_->BeginDraw();
     rt_->Clear(D2D1::ColorF(kBg));
     width_ = rt_->GetSize().width;

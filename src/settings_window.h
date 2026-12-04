@@ -2,6 +2,7 @@
 
 #include "db.h"
 #include "log.h"
+#include "text_select.h"
 #include "gpu_info.h"
 #include "audio_wasapi.h"
 #include "speech.h"
@@ -12,7 +13,6 @@
 #include <functional>
 #include <mutex>
 #include <thread>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -69,9 +69,17 @@ private:
     void DrawLogList(const D2D1_RECT_F& list);
     bool ShowingLog() const;
     void RefreshLog();
-    void ClickLogLine(int index);
-    void CopyLog(const std::vector<LogEntry>& entries);
-    void CopySelectedLog();
+    // Text selection over the lines of the memory list or the debug log.
+    void DrawLine(unsigned long long key, const std::wstring& text, const D2D1_RECT_F& r, IDWriteTextFormat* format,
+                  UINT32 rgb, const std::wstring& query);
+    std::vector<TextLine> AllLines() const;
+    bool HasSelection() const { return !(sel_anchor_ == sel_caret_); }
+    bool PositionAt(D2D1_POINT_2F point, TextPos& out) const;
+    void ClearSelection() { sel_anchor_ = sel_caret_ = {}; }
+    void SelectAll();
+    void SelectWord();
+    void CopySelection();
+    void DragSelection();
     void DrawModelsPage();
     void DrawAdvancedPage();
     void DrawDropdownOverlay();
@@ -133,11 +141,20 @@ private:
     int mem_scroll_ = 0;
 
     std::vector<LogEntry> log_rows_; // the filtered view of this run's debug log
-    std::set<unsigned long long> log_sel_;
-    unsigned long long log_anchor_ = 0, log_version_ = 0;
+    unsigned long long log_version_ = 0;
     std::wstring log_query_;
-    int log_scroll_ = 0, log_visible_ = 0, log_hover_ = -1;
-    float log_top_ = 0.0f;
+    int log_scroll_ = 0, log_visible_ = 0;
+
+    struct ShownLine { // what was painted, for hit-testing
+        unsigned long long key;
+        size_t length;
+        D2D1_RECT_F rect;
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    };
+    std::vector<ShownLine> shown_lines_;
+    TextPos sel_anchor_, sel_caret_;
+    bool selecting_ = false;
+    D2D1_RECT_F list_rect_{};
     UINT32 mark_back_ = 0xC94E30, mark_ink_ = 0xF3DFD2; // the active theme, for matches
 
     bool downloading_ = false, camera_testing_ = false, captions_ = false;
