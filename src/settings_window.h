@@ -140,8 +140,7 @@ private:
     float cue_volume_ = 0.7f;
     float vad_ = 0.5f, gain_ = 1.0f, volume_ = 0.85f, speed_ = 1.0f, turns_ = 14.0f, retention_ = 0.0f, mic_level_ = 0.0f;
     bool aec_ = true, vision_ = true, think_ = false, autocommit_ = true, auto_facts_ = true, expressive_ = false;
-    bool cues_ = false, ambient_dim_ = true, ambient_quotes_ = false;
-    int theme_sel_ = 0;
+    bool cues_ = false, ambient_dim_ = true, night_dim_ = true, ambient_quotes_ = false;
 
     std::vector<MemoryRow> mem_rows_;
     int mem_sel_ = -1;
@@ -162,7 +161,6 @@ private:
     TextPos sel_anchor_, sel_caret_;
     bool selecting_ = false;
     D2D1_RECT_F list_rect_{};
-    UINT32 mark_back_ = 0xC94E30, mark_ink_ = 0xF3DFD2; // the active theme, for matches
 
     bool downloading_ = false, camera_testing_ = false, captions_ = false;
     std::wstring assistant_name_, author_;

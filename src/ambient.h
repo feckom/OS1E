@@ -1,6 +1,6 @@
 #pragma once
 
-// Colour palettes, plainly worded commands and audio cues. No state, so all of it is testable.
+// The screen colours, plainly worded commands and audio cues. No state, so all of it is testable.
 
 #include "commands.h"
 #include <regex>
@@ -14,37 +14,13 @@
 
 namespace os1e {
 
-// Colours only (0xRRGGBB): background centre and edge, and the ink of waves, captions and text.
-struct Palette {
-    const char* id;
-    const wchar_t* label;
-    uint32_t center, edge, ink;
-};
+// Terracotta (0xRRGGBB): background centre and edge, and the ink of waves, captions and text.
+constexpr uint32_t kScreenCenter = 0xC94E30, kScreenEdge = 0xA8391E, kScreenInk = 0xF3DFD2;
 
-constexpr int kPaletteCount = 4;
-inline const Palette* Palettes() {
-    static const Palette all[kPaletteCount] = {
-        { "default", L"Terracotta", 0xC94E30, 0xA8391E, 0xF3DFD2 },
-        { "night", L"Night / Late", 0x1B2238, 0x0D1120, 0xC3CDEB },
-        { "focus", L"Focus", 0x1F3D38, 0x122522, 0xD3EADD },
-        { "calm", L"Calm", 0x6B5A7E, 0x463A56, 0xEFE4F2 },
-    };
-    return all;
-}
-// The theme to show: a fixed choice, or for "auto" (and anything unknown) the one for this hour:
-// terracotta 06-16, calm 17-20, night 21-05.
-inline const char* ResolveTheme(const std::string& setting, int hour) {
-    for (int i = 0; i < kPaletteCount; ++i) {
-        if (setting == Palettes()[i].id) return Palettes()[i].id;
-    }
-    return hour >= 6 && hour < 17 ? "default" : hour >= 17 && hour < 21 ? "calm" : "night";
-}
-inline bool IsFixedTheme(const std::string& setting) {
-    for (int i = 0; i < kPaletteCount; ++i) {
-        if (setting == Palettes()[i].id) return true;
-    }
-    return false;
-}
+// 20:00 to 05:59: the screen may dim sooner.
+inline bool IsNight(int hour) { return hour >= 20 || hour < 6; }
+constexpr float kNightDimSeconds = 90.0f;
+
 // Whole percent steps for a wheel movement: 5 per notch (120). `rest` keeps what is left over,
 // so touchpads and high-resolution wheels sending small deltas add up exactly.
 inline int WheelPercent(int delta, int& rest) {
@@ -53,13 +29,6 @@ inline int WheelPercent(int delta, int& rest) {
     rest -= percent * 120;
     return percent;
 }
-inline int PaletteIndex(const std::string& id) {
-    for (int i = 0; i < kPaletteCount; ++i) {
-        if (id == Palettes()[i].id) return i;
-    }
-    return 0;
-}
-
 namespace command_detail {
 
 inline bool Strip(std::string& s, const char* lead) {

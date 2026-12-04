@@ -98,11 +98,8 @@ int main() {
               remind.text == "call the bank", "note and reminder phrases");
         Check(ParseCommand("Be quiet for 20 minutes.").minutes == 20 && ParseCommand("quiet for an hour").minutes == 60 &&
               ParseCommand("It was quiet for 20 minutes").kind == Command::None, "quiet phrases");
-        Check(std::string(ResolveTheme("auto", 6)) == "default" && std::string(ResolveTheme("auto", 16)) == "default" &&
-              std::string(ResolveTheme("auto", 17)) == "calm" && std::string(ResolveTheme("auto", 20)) == "calm" &&
-              std::string(ResolveTheme("auto", 21)) == "night" && std::string(ResolveTheme("auto", 5)) == "night" &&
-              std::string(ResolveTheme("focus", 23)) == "focus" && ParseCommand("night mode").kind == Command::None,
-            "theme schedule, fixed choice, no voice command");
+        Check(IsNight(20) && IsNight(23) && IsNight(0) && IsNight(5) && !IsNight(6) && !IsNight(19) &&
+              ParseCommand("night mode").kind == Command::None, "night hours, no voice command");
         Check(ParseCommand("Turn shuffle off").text == "shuffle_off" && ParseCommand("repeat one on").text == "repeat_on",
             "shuffle and repeat phrases");
         db.SetSetting("ui.theme", "focus");

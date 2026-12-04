@@ -219,6 +219,7 @@ void SettingsWindow::LoadState() {
     expressive_ = db_.GetSettingInt("tts.expressive", 0) != 0;
     cues_ = db_.GetSettingInt("audio.cues", 0) != 0;
     ambient_dim_ = db_.GetSettingInt("ambient.dim", 1) != 0;
+    night_dim_ = db_.GetSettingInt("ambient.night_dim", 1) != 0;
     ambient_quotes_ = db_.GetSettingInt("ambient.quotes", 0) != 0;
     LoadLabels();
     aec_ = db_.GetSettingInt("audio.aec_enabled", 1) != 0;
@@ -241,13 +242,6 @@ void SettingsWindow::SaveSliders() {
 }
 
 void SettingsWindow::LoadLabels() {
-    {
-        SYSTEMTIME clock{};
-        GetLocalTime(&clock);
-        const Palette& theme = Palettes()[PaletteIndex(ResolveTheme(db_.GetSetting("ui.theme", "auto"), clock.wHour))];
-        mark_back_ = theme.center;
-        mark_ink_ = theme.ink;
-    }
     volume_ = audio_.GetOutputVolume(); // "mute" changes it from outside
     camera_off_ = db_.GetSettingInt("vision.camera_off", 0) != 0;
     if (!dragging_) {
@@ -257,10 +251,6 @@ void SettingsWindow::LoadLabels() {
     assistant_name_ = Utf8ToWide(db_.GetActiveAssistantName());
     author_ = Utf8ToWide(db_.GetSetting("app.author", ""));
     captions_ = db_.GetSettingInt("ui.captions", 0) != 0; // T changes it from the main window
-    {
-        const std::string theme = db_.GetSetting("ui.theme", "auto"); // entry 0 is Auto
-        theme_sel_ = IsFixedTheme(theme) ? PaletteIndex(theme) + 1 : 0;
-    }
 }
 
 void SettingsWindow::SaveEdits() {
@@ -349,14 +339,14 @@ void SettingsWindow::DrawLine(unsigned long long key, const std::wstring& text, 
     };
     rt_->PushAxisAlignedClip(r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     for (const auto& mark : SessionLog::Highlights(text, query)) {
-        // Matched letters in the theme's ink over its background colour.
-        boxes(mark.first, mark.second, mark_back_, 1.0f);
-        if (!ink_brush_) rt_->CreateSolidColorBrush(D2D1::ColorF(mark_ink_), &ink_brush_);
-        if (ink_brush_) ink_brush_->SetColor(D2D1::ColorF(mark_ink_));
+        // Matched letters in the screen's ink over its background colour.
+        boxes(mark.first, mark.second, kScreenCenter, 1.0f);
+        if (!ink_brush_) rt_->CreateSolidColorBrush(D2D1::ColorF(kScreenInk), &ink_brush_);
+        if (ink_brush_) ink_brush_->SetColor(D2D1::ColorF(kScreenInk));
         if (ink_brush_) layout->SetDrawingEffect(ink_brush_.Get(), { static_cast<UINT32>(mark.first), static_cast<UINT32>(mark.second) });
     }
     size_t from = 0, to = 0;
-    if (SelectedSpan(key, text.size(), sel_anchor_, sel_caret_, from, to)) boxes(from, to - from, mark_back_, 0.65f);
+    if (SelectedSpan(key, text.size(), sel_anchor_, sel_caret_, from, to)) boxes(from, to - from, kScreenCenter, 0.65f);
     brush_->SetColor(D2D1::ColorF(rgb));
     rt_->DrawTextLayout(D2D1::Point2F(r.left, r.top), layout.Get(), brush_.Get());
     rt_->PopAxisAlignedClip();
@@ -1145,17 +1135,15 @@ void SettingsWindow::DrawAdvancedPage() {
     });
 
     Card(590, 146, L"Appearance & ambience");
-    Label(624, L"Colour theme");
-    std::vector<std::wstring> themes{ L"Auto (by time of day)" };
-    for (int i = 0; i < kPaletteCount; ++i) themes.push_back(Palettes()[i].label);
-    Select(21, 624, themes, theme_sel_, [this](int i) {
-        theme_sel_ = i;
-        db_.SetSetting("ui.theme", i > 0 ? Palettes()[i - 1].id : "auto");
-    });
-    Label(662, L"Dim and breathe when idle");
-    Toggle(662, ambient_dim_, [this]() {
+    Label(624, L"Dim and breathe when idle");
+    Toggle(624, ambient_dim_, [this]() {
         ambient_dim_ = !ambient_dim_;
         db_.SetSetting("ambient.dim", ambient_dim_ ? "1" : "0");
+    });
+    Label(662, L"Dim sooner at night", L"20:00-06:00, after 90 s");
+    Toggle(662, night_dim_, [this]() {
+        night_dim_ = !night_dim_;
+        db_.SetSetting("ambient.night_dim", night_dim_ ? "1" : "0");
     });
     Label(700, L"Occasional quotes when idle");
     Toggle(700, ambient_quotes_, [this]() {

@@ -260,20 +260,15 @@ public:
         music_.SetOutputDevice(output_device_);
     }
 
-    D2D1_COLOR_F Ink(float alpha = 1.0f) const { return D2D1::ColorF(Palettes()[theme_].ink, alpha); }
+    D2D1_COLOR_F Ink(float alpha = 1.0f) const { return D2D1::ColorF(kScreenInk, alpha); }
 
     // Settings the window follows; also changed by voice commands and the Settings window.
     void LoadAmbience() {
-        // Rechecked every second, so Auto follows the clock; the same palette redraws identically.
-        const std::string theme = db_.GetSetting("ui.theme", "auto");
-        SYSTEMTIME clock{};
-        GetLocalTime(&clock);
-        theme_auto_ = !IsFixedTheme(theme);
-        theme_ = PaletteIndex(ResolveTheme(theme, clock.wHour));
-        pill_.SetInk(Palettes()[theme_].ink);
+        pill_.SetInk(kScreenInk);
         cues_ = db_.GetSettingInt("audio.cues", 0) != 0;
         cue_volume_ = db_.GetSettingFloat("audio.cue_volume", 0.7f);
         ambient_dim_ = db_.GetSettingInt("ambient.dim", 1) != 0;
+        night_dim_ = db_.GetSettingInt("ambient.night_dim", 1) != 0;
         ambient_quotes_ = db_.GetSettingInt("ambient.quotes", 0) != 0;
         music_volume_.store((std::max)(0.0f, (std::min)(1.0f, db_.GetSettingFloat("music.volume", 1.0f))));
         lyrics_generate_ = db_.GetSettingInt("lyrics.generate", 1) != 0;
@@ -482,7 +477,10 @@ public:
         else idle_for_ += dt;
 
         const bool idle = idle_for_ >= idle_after_;
-        const float target = force_dim_ || (idle && ambient_dim_) ? 1.0f : 0.0f;
+        SYSTEMTIME clock{};
+        GetLocalTime(&clock);
+        const bool night = night_dim_ && IsNight(clock.wHour) && idle_for_ >= kNightDimSeconds;
+        const float target = force_dim_ || (idle && ambient_dim_) || night ? 1.0f : 0.0f;
         dim_ += (target - dim_) * (std::min)(1.0f, dt * (target > dim_ ? (force_dim_ ? 3.0f : 0.5f) : 12.0f));
 
         status_left_ -= dt;
@@ -974,7 +972,7 @@ private:
             L"\nCamera " + (CameraBusy() ? L"capturing" : L"idle") + L"   AEC " + (echo_.Active() ? L"on" : L"off") +
             L"   Visualizer " + visual_source_ + (chrome_ < 0.5f ? L" (quiet screen)" : L"") + L"   Last vision " +
             (thought.vision_source.empty() ? std::wstring(L"none") : widen(thought.vision_source)) +
-            L"\nMusic " + widen(music_.StatusText()) + L"\nLyrics " + widen(lyrics_.Status()) + L"   Theme " + Palettes()[theme_].label + (theme_auto_ ? L" (auto)" : L"") + L"   Idle " +
+            L"\nMusic " + widen(music_.StatusText()) + L"\nLyrics " + widen(lyrics_.Status()) + L"   Idle " +
             std::to_wstring(static_cast<int>(idle_for_)) + L" s" + (idle_for_ >= idle_after_ ? L" (ambient)" : L"") +
             (brain_.QuietSeconds() ? L"   Quiet " + std::to_wstring(brain_.QuietSeconds() / 60) + L" min " +
                 std::to_wstring(brain_.QuietSeconds() % 60) + L" s left" : std::wstring());
@@ -1267,19 +1265,18 @@ private:
         const float h = sz.height;
 
         // 1. Terracotta radial vignette background (#C94E30 center -> #A8391E edges)
-        if (!bg_brush_ || bg_theme_ != theme_ || bg_size_.width != w || bg_size_.height != h) {
+        if (!bg_brush_ || bg_size_.width != w || bg_size_.height != h) {
             bg_brush_.Reset();
             ComPtr<ID2D1GradientStopCollection> stops;
             D2D1_GRADIENT_STOP gstops[2] = {
-                { 0.0f, D2D1::ColorF(Palettes()[theme_].center) },
-                { 1.0f, D2D1::ColorF(Palettes()[theme_].edge) }
+                { 0.0f, D2D1::ColorF(kScreenCenter) },
+                { 1.0f, D2D1::ColorF(kScreenEdge) }
             };
             if (SUCCEEDED(rt_->CreateGradientStopCollection(gstops, 2, stops.GetAddressOf()))) {
                 D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES props = D2D1::RadialGradientBrushProperties(
                     D2D1::Point2F(w * 0.5f, h * 0.45f), D2D1::Point2F(0, 0), w * 0.65f, h * 0.65f);
                 rt_->CreateRadialGradientBrush(props, stops.Get(), bg_brush_.GetAddressOf());
             }
-            bg_theme_ = theme_;
             bg_size_ = D2D1::SizeF(w, h);
         }
         if (bg_brush_) rt_->FillRectangle(D2D1::RectF(0, 0, w, h), bg_brush_.Get());
@@ -1399,7 +1396,7 @@ private:
             state.text_input_available = voice_mode_;
             state.captions = speech_.Captions();
             state.fullscreen = fullscreen_;
-            island_.Draw(rt_.Get(), factory_.Get(), dwrite_.Get(), brush_.Get(), w, Palettes()[theme_].ink, Palettes()[theme_].center, state);
+            island_.Draw(rt_.Get(), factory_.Get(), dwrite_.Get(), brush_.Get(), w, kScreenInk, kScreenCenter, state);
         }
 
         HRESULT hr = rt_->EndDraw();
@@ -1418,8 +1415,7 @@ private:
     ComPtr<IDWriteTextFormat> version_font_;
     ComPtr<ID2D1HwndRenderTarget> rt_;
     ComPtr<ID2D1SolidColorBrush> brush_; // recoloured per use; recreated with rt_
-    ComPtr<ID2D1RadialGradientBrush> bg_brush_; // for bg_theme_ and bg_size_
-    int bg_theme_ = -1;
+    ComPtr<ID2D1RadialGradientBrush> bg_brush_; // for bg_size_
     D2D1_SIZE_F bg_size_{};
     ComPtr<IDWriteTextLayout> caption_layout_;
     std::string caption_text_;
@@ -1474,8 +1470,7 @@ private:
 
     float time_sec_ = 0.0f;
     float wave_time_ = 0.0f, breath_phase_ = 0.0f;
-    int theme_ = 0;
-    bool theme_auto_ = true;
+    bool night_dim_ = true;
     bool cues_ = false, ambient_dim_ = true, ambient_quotes_ = false;
     bool ambient_speaking_ = false;
     int segments_cued_ = 0;
