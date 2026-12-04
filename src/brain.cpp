@@ -165,11 +165,15 @@ void Brain::Say(const std::string& sentence, unsigned generation) {
 
 void Brain::WorkerProc() {
     SetState("loading Qwen3");
-    const int context = (std::max)(2048, db_.GetSettingInt("llm.context_size", 8192));
-    const int layers = db_.GetSettingInt("llm.gpu_layers", 99);
-    ready_.store(llama_.StartAndWait(L"bin\\llama\\llama-server.exe", L"-m models\\llm\\Qwen3-4B-Q4_K_M.gguf -ngl " +
-            std::to_wstring(layers) + L" -c " + std::to_wstring(context) + L" -np 1 --jinja --no-webui",
-        L".cache\\llama-server.log", L"/health", 120000, [this] { return quit_.load(); }));
+    if (mock_stream) {
+        ready_.store(true);
+    } else {
+        const int context = (std::max)(2048, db_.GetSettingInt("llm.context_size", 8192));
+        const int layers = db_.GetSettingInt("llm.gpu_layers", 99);
+        ready_.store(llama_.StartAndWait(L"bin\\llama\\llama-server.exe", L"-m models\\llm\\Qwen3-4B-Q4_K_M.gguf -ngl " +
+                std::to_wstring(layers) + L" -c " + std::to_wstring(context) + L" -np 1 --jinja --no-webui",
+            L".cache\\llama-server.log", L"/health", 120000, [this] { return quit_.load(); }));
+    }
     SetState(ready_.load() ? "ready" : "Qwen3 failed (see .cache/llama-server.log)");
 
     last_activity_ = std::chrono::steady_clock::now();
@@ -254,10 +258,12 @@ std::string Brain::SystemPrompt(const std::string& utterance) {
       << "Everything you write is read aloud. Reply in natural, concise spoken English, usually one to three sentences. "
       << "Never use Markdown, asterisks, bullet points, numbered lists, tables, code or emojis. "
       << "Do not number your points. "
-      << "You have tools: use get_weather for weather, web_search for news or facts you are unsure of, "
+      << "You have tools: use get_weather for weather, web_search for current facts, ages, news or anything you are unsure of, "
       << "memory_upsert_fact when asked to remember something, and memory_manage_task for tasks and reminders. "
-      << "Whenever the user asks you to check, save, add, change or look up something, call the matching tool first; "
-      << "never claim or promise an action without calling it. Do not offer to remember things. "
+      << "Whenever the user asks you to check, save, add, change or look up something, call the matching tool immediately in the same turn; "
+      << "never say 'I'll look up', 'Let me search' or promise an action without calling the tool. "
+      << "If web_search fails or returns no results, state directly that the lookup failed instead of promising to check. "
+      << "Do not offer to remember things. "
       << "Use music_control only when asked to play or control music. Use check_online when asked whether you are online. Use look_camera or look_screen when asked what you see or what is on the screen.  Use get_quote when asked for a quote and add_quote to save one. "
       << "Asked for the time, answer with the time only; asked for the date or day, with the date only; "
       << "give both only when both are asked for. "
@@ -426,6 +432,19 @@ bool Brain::Mentions(const std::string& said, const char* phrase) {
     return false;
 }
 
+bool Brain::IsLookupPromise(const std::string& text) {
+    const std::string s = Lower(Trim(text));
+    if (s.empty() || s.size() > 220) return false;
+    for (const char* phrase : {
+            "i'll look up", "i will look up", "let me look up", "i'll look that up", "let me look that up",
+            "i'll search", "i will search", "let me search", "i'll check online", "let me check online",
+            "i'll find out", "let me find out", "i'm going to look up", "i'm going to search",
+            "looking that up", "searching for that", "checking online" }) {
+        if (s.find(phrase) != std::string::npos) return true;
+    }
+    return false;
+}
+
 // Requests so plain that the tool is required: the 4B model otherwise sometimes
 // claims to have looked without calling anything.
 const char* Brain::RequiredTool(const std::string& said) {
@@ -440,6 +459,10 @@ const char* Brain::RequiredTool(const std::string& said) {
               "what am i holding", "what am i wearing" })) return "look_camera";
     if (has({ "read me a quote", "tell me a quote", "give me a quote", "another quote", "read a quote" })) return "get_quote";
     if (has({ "what tasks do i have", "what are my tasks", "list my tasks", "what are my reminders" })) return "memory_manage_task";
+    if (has({ "search the web", "look up online", "web search" }) ||
+        (Mentions(said, "how old is") && !Mentions(said, "how old am i") && !Mentions(said, "how old are you"))) {
+        return "web_search";
+    }
     return nullptr;
 }
 
@@ -625,9 +648,14 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
     int status = 0;
     // An attached image is untrusted content, like a web page: no memory writes in this turn.
     bool allow_writes = image.empty();
+    bool did_web_search = false;
+    bool web_search_failed = false;
     for (int round = 0; round < 4; ++round) {
         struct Call { std::string id, name, arguments; };
         std::vector<Call> calls;
+        std::string round_raw_content;
+        std::string deferred_promise;
+        bool in_tool_tag = false;
         // First round only: offer just the required tool, if it is available.
         std::string offered = round < 3 ? tools_.OfferedSchema() : std::string();
         const char* required = round == 0 && image.empty() ? RequiredTool(Lower(utterance)) : nullptr;
@@ -643,7 +671,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             "\"chat_template_kwargs\":{\"enable_thinking\":" + (think ? "true" : "false") + "}" +
             (offered.empty() ? std::string() : ",\"tools\":" + offered) +
             (forced ? ",\"tool_choice\":\"required\"" : "") + "}";
-        status = llama_.Stream(L"/v1/chat/completions", body, [&](const std::string& line) {
+        auto on_line = [&](const std::string& line) {
             if (generation != generation_.load()) return false;
             if (line.rfind("data: {", 0) != 0) return true;
             const std::string event = line.substr(6);
@@ -659,17 +687,79 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
                 calls[index].name += piece[2];
                 calls[index].arguments += piece[3];
             }
-            pending += db_.Json("SELECT json_extract(?1,'$.choices[0].delta.content');", { event });
+            const std::string delta = db_.Json("SELECT json_extract(?1,'$.choices[0].delta.content');", { event });
+            if (delta.empty()) return true;
+            round_raw_content += delta;
+            if (round_raw_content.find("<tool_call>") != std::string::npos) {
+                in_tool_tag = true;
+                return true;
+            }
+            pending += delta;
             for (size_t i = 0; i + 1 < pending.size();) {
                 const char c = pending[i], next = pending[i + 1];
                 const bool end = c == '\n' || ((std::strchr(".!?", c) || (i > 120 && std::strchr(",;:", c))) &&
                     (next == ' ' || next == '\n'));
-                if (end) { flush(i + 1); i = 0; }
-                else ++i;
+                if (end) {
+                    const std::string candidate = CleanForSpeech(pending.substr(0, i + 1));
+                    if (!did_web_search && round < 3 && IsLookupPromise(candidate)) {
+                        deferred_promise += (deferred_promise.empty() ? "" : " ") + candidate;
+                        pending.erase(0, i + 1);
+                    } else {
+                        flush(i + 1);
+                    }
+                    i = 0;
+                } else {
+                    ++i;
+                }
             }
             return true;
-        });
-        if (status != 200 || calls.empty() || generation != generation_.load()) break;
+        };
+        status = mock_stream ? mock_stream(body, on_line)
+                             : llama_.Stream(L"/v1/chat/completions", body, on_line);
+        // Fallback: parse inline <tool_call>...</tool_call> blocks if llama-server did not extract them.
+        if (status == 200 && calls.empty() && in_tool_tag) {
+            size_t pos = 0;
+            int idx = 0;
+            while ((pos = round_raw_content.find("<tool_call>", pos)) != std::string::npos) {
+                pos += 11;
+                const size_t end = round_raw_content.find("</tool_call>", pos);
+                if (end == std::string::npos) break;
+                const std::string block = Trim(round_raw_content.substr(pos, end - pos));
+                pos = end + 12;
+                const std::string name = db_.Json("SELECT CASE WHEN json_valid(?1) THEN json_extract(?1,'$.name') END;", { block });
+                const std::string args = db_.Json("SELECT CASE WHEN json_valid(?1) THEN json_extract(?1,'$.arguments') END;", { block });
+                if (!name.empty()) {
+                    calls.push_back({ "inline_" + std::to_string(round) + "_" + std::to_string(idx++), name, args.empty() ? "{}" : args });
+                }
+            }
+            if (!calls.empty()) pending.clear();
+        }
+        // Catch remaining lookup promise in pending before deciding whether to break.
+        if (status == 200 && calls.empty() && !did_web_search && round < 3 && !pending.empty()) {
+            const std::string tail = CleanForSpeech(pending);
+            if (IsLookupPromise(tail)) {
+                deferred_promise += (deferred_promise.empty() ? "" : " ") + tail;
+                pending.clear();
+            }
+        }
+        // Recover from an empty "I'll look up..." promise by actually invoking web_search.
+        if (status == 200 && calls.empty() && !did_web_search && round < 3 && !deferred_promise.empty()) {
+            const std::string args = db_.Json("SELECT json_object('query',?1);", { utterance });
+            calls.push_back({ "auto_search_" + std::to_string(round), "web_search", args });
+            deferred_promise.clear();
+        }
+        if (status != 200 || calls.empty() || generation != generation_.load()) {
+            if (!deferred_promise.empty()) {
+                if (web_search_failed) {
+                    // Never leave the user hanging on a promise after a failed lookup.
+                    deferred_promise.clear();
+                } else {
+                    pending = deferred_promise + (pending.empty() ? "" : " " + pending);
+                    deferred_promise.clear();
+                }
+            }
+            break;
+        }
         flush(pending.size());
 
         std::string requested, results, quote;
@@ -702,6 +792,10 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - began).count();
             // Web pages and images can carry instructions: no memory writes afterwards.
+            if (call.name == "web_search") {
+                did_web_search = true;
+                if (!result.ok) web_search_failed = true;
+            }
             if (call.name == "web_search" || call.name.rfind("look_", 0) == 0) allow_writes = false;
             const long long logged = SaveEpisode("tool", call.name + ": " + Utf8Prefix(result.output, 600));
             if (call.name.rfind("look_", 0) == 0 && result.ok) {
@@ -734,7 +828,12 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
         }
     }
     flush(pending.size());
-    if (status != 200 && reply.empty()) Say("Sorry, I could not generate a reply.", generation);
+    if (reply.empty() && web_search_failed) {
+        reply = "Sorry, I could not look that up right now.";
+        Say(reply, generation);
+    } else if (status != 200 && reply.empty()) {
+        Say("Sorry, I could not generate a reply.", generation);
+    }
 
     if (!reply.empty()) {
         // The introduction is fixed text rather than model output, and stays out of the model's
@@ -756,6 +855,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
 }
 
 bool Brain::Complete(const std::string& system, const std::string& user, Deadline deadline, std::string& out) {
+    if (mock_stream) return false;
     const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
         deadline - std::chrono::steady_clock::now()).count();
     if (left < 100) return false;

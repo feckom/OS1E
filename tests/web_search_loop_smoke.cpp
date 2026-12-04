@@ -1,0 +1,181 @@
+// Offline mock test for the web_search tool-call loop and empty lookup promise recovery.
+#include "brain.h"
+#include <windows.h>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+using namespace os1e;
+
+static int failures = 0;
+static void Check(bool ok, const char* what) {
+    printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++failures;
+}
+
+static bool Has(std::string s, const char* needle) {
+    for (char& c : s) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    return s.find(needle) != std::string::npos;
+}
+
+static std::string Ask(Brain& brain, std::vector<std::string>& said, const std::string& text) {
+    said.clear();
+    brain.Submit(text);
+    for (int i = 0; i < 200 && brain.IsBusy(); ++i) Sleep(25);
+    std::string all;
+    for (const auto& s : said) all += (all.empty() ? "" : " ") + s;
+    printf("  Q: %s\n  A: %s\n", text.c_str(), all.c_str());
+    return all;
+}
+
+static const char* kMockDdgHtml =
+    "<a class=\"result__a\" href=\"https://en.wikipedia.org/wiki/Elon_Musk\">Elon Musk - Wikipedia</a>"
+    "<a class=\"result__snippet\">Elon Reeve Musk (born June 28, 1971) is a businessman. Age 55.</a>";
+
+int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    CreateDirectoryA(".cache\\web_search_test", nullptr);
+    for (const char* f : { "t.db", "t.db-wal", "t.db-shm" }) {
+        DeleteFileA((std::string(".cache\\web_search_test\\") + f).c_str());
+    }
+    CopyFileA("memory\\schema.sql", ".cache\\web_search_test\\schema.sql", FALSE);
+
+    // 1. RequiredTool checks.
+    const char* req_elon = Brain::RequiredTool("how old is elon musk?");
+    Check(req_elon && std::string(req_elon) == "web_search", "RequiredTool maps 'how old is elon musk?' to web_search");
+    Check(Brain::RequiredTool("how old am i?") == nullptr, "RequiredTool does not force web_search for 'how old am i?'");
+    Check(Brain::IsLookupPromise("I'll look up the current age of Elon Musk for you."), "IsLookupPromise detects empty lookup promise");
+    Check(!Brain::IsLookupPromise("Elon Musk is 55 years old."), "IsLookupPromise ignores concrete answers");
+
+    // 2. Empty "I'll look up..." promise recovery -> web_search -> follow-up LLM turn -> concrete answer.
+    {
+        Database db;
+        db.Open(".cache/web_search_test/t.db");
+        db.SetSetting("audio.greet_on_startup", "0");
+        db.Query("INSERT INTO facts (fact_key, fact_value, confidence) VALUES ('user_name', 'Alex', 1.0);");
+        db.StartSession();
+
+        Brain brain(db);
+        int fetch_calls = 0;
+        brain.Tools().fetch = [&](const wchar_t*, const std::string&, int) -> std::string {
+            ++fetch_calls;
+            return kMockDdgHtml;
+        };
+
+        int llm_rounds = 0;
+        bool saw_tool_result_in_followup = false;
+        brain.mock_stream = [&](const std::string& body, const std::function<bool(const std::string&)>& on_line) -> int {
+            ++llm_rounds;
+            if (llm_rounds == 1) {
+                // Simulate Qwen3 emitting an empty promise with NO tool_calls.
+                on_line("data: {\"choices\":[{\"delta\":{\"content\":\"I'll look up the current age of Elon Musk for you.\"}}]}");
+                on_line("data: [DONE]");
+                return 200;
+            }
+            // Follow-up round must receive the web_search tool result.
+            if (body.find("June 28, 1971") != std::string::npos && body.find("\"role\":\"tool\"") != std::string::npos) {
+                saw_tool_result_in_followup = true;
+            }
+            on_line("data: {\"choices\":[{\"delta\":{\"content\":\"Elon Musk is 55 years old, born on June 28, 1971.\"}}]}");
+            on_line("data: [DONE]");
+            return 200;
+        };
+
+        std::vector<std::string> said;
+        brain.Start([&](const std::string& s) { said.push_back(s); });
+        for (int i = 0; i < 100 && !brain.IsReady(); ++i) Sleep(20);
+
+        const std::string reply = Ask(brain, said, "How old is Elon Musk?");
+        const auto status = brain.GetStatus();
+        Check(fetch_calls == 1, "web_search fetch actually invoked");
+        Check(llm_rounds == 2, "follow-up LLM turn executed after web_search");
+        Check(saw_tool_result_in_followup, "web_search result fed back into Qwen3");
+        Check(!status.tools.empty() && status.tools.back().find("web_search ok") != std::string::npos,
+              "web_search logged in Last tool calls");
+        Check(Has(reply, "55") && !Has(reply, "i'll look up"),
+              "concrete answer spoken instead of empty lookup promise");
+        brain.Shutdown();
+    }
+
+    // 3. Inline <tool_call>...</tool_call> fallback parsing.
+    {
+        Database db;
+        db.Open(".cache/web_search_test/t.db");
+        db.StartSession();
+
+        Brain brain(db);
+        int fetch_calls = 0;
+        brain.Tools().fetch = [&](const wchar_t*, const std::string&, int) -> std::string {
+            ++fetch_calls;
+            return kMockDdgHtml;
+        };
+
+        int llm_rounds = 0;
+        brain.mock_stream = [&](const std::string& body, const std::function<bool(const std::string&)>& on_line) -> int {
+            ++llm_rounds;
+            if (llm_rounds == 1) {
+                on_line("data: {\"choices\":[{\"delta\":{\"content\":\"<tool_call>{\\\"name\\\":\\\"web_search\\\",\\\"arguments\\\":{\\\"query\\\":\\\"Elon Musk age\\\"}}</tool_call>\"}}]}");
+                on_line("data: [DONE]");
+                return 200;
+            }
+            (void)body;
+            on_line("data: {\"choices\":[{\"delta\":{\"content\":\"Elon Musk is 55 years old.\"}}]}");
+            on_line("data: [DONE]");
+            return 200;
+        };
+
+        std::vector<std::string> said;
+        brain.Start([&](const std::string& s) { said.push_back(s); });
+        for (int i = 0; i < 100 && !brain.IsReady(); ++i) Sleep(20);
+
+        const std::string reply = Ask(brain, said, "How old is Elon Musk?");
+        const auto status = brain.GetStatus();
+        Check(fetch_calls == 1, "inline <tool_call> invokes web_search");
+        Check(!status.tools.empty() && status.tools.back().find("web_search ok") != std::string::npos,
+              "inline <tool_call> logged in Last tool calls");
+        Check(Has(reply, "55") && reply.find("tool_call") == std::string::npos,
+              "inline <tool_call> speaks concrete answer without raw tags");
+        brain.Shutdown();
+    }
+
+    // 4. Graceful handling when web_search fails / is offline.
+    {
+        Database db;
+        db.Open(".cache/web_search_test/t.db");
+        db.StartSession();
+
+        Brain brain(db);
+        brain.Tools().fetch = [](const wchar_t*, const std::string&, int) -> std::string {
+            return ""; // simulate offline / timeout
+        };
+
+        int llm_rounds = 0;
+        brain.mock_stream = [&](const std::string&, const std::function<bool(const std::string&)>& on_line) -> int {
+            ++llm_rounds;
+            if (llm_rounds == 1) {
+                on_line("data: {\"choices\":[{\"delta\":{\"content\":\"I'll look up the current age of Elon Musk for you.\"}}]}");
+                on_line("data: [DONE]");
+                return 200;
+            }
+            on_line("data: {\"choices\":[{\"delta\":{\"content\":\"Sorry, I couldn't look that up because web search failed.\"}}]}");
+            on_line("data: [DONE]");
+            return 200;
+        };
+
+        std::vector<std::string> said;
+        brain.Start([&](const std::string& s) { said.push_back(s); });
+        for (int i = 0; i < 100 && !brain.IsReady(); ++i) Sleep(20);
+
+        const std::string reply = Ask(brain, said, "How old is Elon Musk?");
+        const auto status = brain.GetStatus();
+        Check(!status.tools.empty() && status.tools.back().find("web_search FAILED") != std::string::npos,
+              "failed web_search logged in Last tool calls");
+        Check(!Has(reply, "i'll look up") && (Has(reply, "couldn't") || Has(reply, "failed") || Has(reply, "could not")),
+              "failed lookup states failure directly instead of hanging on promise");
+        brain.Shutdown();
+    }
+
+    printf(failures ? "FAILED\n" : "PASS\n");
+    return failures ? 1 : 0;
+}

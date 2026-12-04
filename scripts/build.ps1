@@ -84,8 +84,12 @@ if ($Test) {
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\music_smoke.exe`" `"$Root\tests\music_smoke.cpp`" `"$Root\src\music.cpp`" /link $Libs"
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\vision_smoke.exe`" `"$Root\tests\vision_smoke.cpp`" `"$Root\src\echo.cpp`" `"$Root\src\capture.cpp`" /link $Libs"
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\caption_smoke.exe`" `"$Root\tests\caption_smoke.cpp`" `"$Root\src\speech.cpp`" `"$Root\src\audio_wasapi.cpp`" /link $Libs"
+    $WebSearchSrc = (@("tests\web_search_loop_smoke.cpp", "src\brain.cpp", "src\db.cpp",
+        "src\server_process.cpp", "src\vision.cpp", "src\tools.cpp") | ForEach-Object { "`"$Root\$_`"" }) -join " "
+    Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\web_search_loop_smoke.exe`" $WebSearchSrc /link $Libs"
     Push-Location $Root
     try {
+        & "$BinDir\web_search_loop_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "web_search_loop_smoke failed" }
         & "$BinDir\music_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "music_smoke failed" }
         & "$BinDir\vision_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "vision_smoke failed" }
         & "$BinDir\caption_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "caption_smoke failed" }

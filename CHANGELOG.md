@@ -286,3 +286,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 09:16] v0.2.30 (Added) feat: camera, microphone and sound privacy voice commands
 - [2026-12-04 09:24] v0.2.31 (Changed) Fix Memory type filter crash, session cleanup/timestamps, and Shift+M repeat toggle
 - [2026-12-04 09:25] v0.2.32 (Changed) Fix Memory type filter crash, session cleanup/timestamps, and Shift+M repeat toggle
+- [2026-12-04 09:41] v0.2.33 (Changed) Fix empty lookup promises and incomplete web_search tool-call loop

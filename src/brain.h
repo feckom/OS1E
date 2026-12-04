@@ -44,7 +44,10 @@ public:
     // Tool that a plainly worded request (lower case) requires, or nullptr.
     static const char* RequiredTool(const std::string& said);
     static bool Mentions(const std::string& said, const char* phrase); // whole words only
+    static bool IsLookupPromise(const std::string& text);
     BuiltinTools& Tools() { return tools_; } // for hooks set before Start()
+    // Optional offline test hook: replaces llama-server streaming when set.
+    std::function<int(const std::string& body, const std::function<bool(const std::string&)>& on_line)> mock_stream;
     // While quiet, nothing is said unprompted; ends early when the user speaks or types again.
     int QuietSeconds() const {
         const unsigned long long now = GetTickCount64(), until = quiet_until_.load();
