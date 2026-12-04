@@ -1,3 +1,4 @@
+#include "../src/island.h"
 #include <fstream>
 #include <set>
 #include "../src/lyrics.h"
@@ -189,7 +190,7 @@ int main() {
                   tools.Execute("show_overlay", "{\"what\":\"debug_on\"}").ok && asked == "debug_on", "overlay commands");
             Check(parsed, "every registered phrase is understood");
             Check(listed, "help lists every command kind and shortcut");
-            Check(KeyAction('H') == Action::Help && KeyAction(0x20) == Action::Stop && KeyAction(0) == Action::None,
+            Check(KeyAction('H') == Action::Help && KeyAction('M') == Action::SoundMute && KeyAction(0x20) == Action::Stop && KeyAction(0) == Action::None,
                 "keys map to actions");
         }
         std::ofstream(".cache/about_test.md") << "# About\n\n- I am **OS1E**.\nI run `here`.\n";
@@ -213,6 +214,31 @@ int main() {
         bool clean = shipped.size() >= 2;
         for (const std::string& entry : shipped) clean = clean && entry.find("---") == std::string::npos;
         Check(clean, "memory/about.md entries are separate");
+        {
+            DynamicIsland island;
+            const float w = 760.0f;
+            auto run = [&](float seconds, float x, float y, bool button) {
+                for (float t = 0; t < seconds; t += 0.01f) island.Update(0.01f, w, x, y, true, button);
+            };
+            run(0.1f, 380, 200, false);
+            Check(!island.Visible(), "island hidden until asked");
+            run(0.5f, 380, 10, true);
+            Check(!island.IsOpen(), "island stays shut while a button is held (dragging)");
+            run(0.25f, 380, 10, false);
+            const float memory = DynamicIsland::CellLeft(w, DynamicIsland::Memory) + 20;
+            Check(island.IsOpen() && island.Eased() > 0.999f && island.ItemAt(w, memory, 30) == DynamicIsland::Memory,
+                "island opens from the top edge in 200 ms");
+            run(0.3f, 380, 200, false);
+            Check(island.IsOpen(), "island waits during the grace period");
+            run(0.4f, 380, 200, false);
+            Check(!island.Visible(), "island closes after the pointer leaves");
+            island.Open();
+            run(1.0f, 380, 200, false);
+            Check(island.IsOpen(), "right-click keeps it open until visited");
+            island.Close();
+            run(0.3f, 380, 10, false);
+            Check(!island.IsOpen(), "closing is not undone by the same hover");
+        }
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");
         const auto rise = ListeningCueWav(true, 1.0f), fall = ListeningCueWav(false, 1.0f);

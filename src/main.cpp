@@ -11,6 +11,7 @@
 #include "echo.h"
 #include "ambient.h"
 #include "cue_player.h"
+#include "island.h"
 #include "lyrics.h"
 #include "vision.h"
 #include "text_pill.h"
@@ -38,23 +39,6 @@
 using Microsoft::WRL::ComPtr;
 
 namespace os1e {
-
-enum MenuIds {
-    IDM_SETTINGS = 3001,
-    IDM_MUTE_MIC = 3002,
-    IDM_STOP_SPEAKING = 3003,
-    IDM_ALWAYS_ON_TOP = 3004,
-    IDM_EXIT = 3005,
-    IDM_FULLSCREEN = 3006,
-    IDM_DEBUG = 3007,
-    IDM_TEXT_INPUT = 3008,
-    IDM_CAPTIONS = 3009,
-    IDM_SHUFFLE = 3010,
-    IDM_REPEAT_ONE = 3011,
-    IDM_BACKUP = 3012,
-    IDM_LYRICS = 3013,
-    IDM_HELP = 3014
-};
 
 constexpr UINT kMsgDevicesChanged = WM_APP + 10;
 
@@ -202,6 +186,7 @@ public:
         WNDCLASSEXW wc{};
         wc.cbSize = sizeof(wc);
         wc.lpfnWndProc = MainApp::WndProc;
+        wc.style = CS_DBLCLKS;
         wc.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
         wc.hInstance = hInst;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
@@ -384,6 +369,11 @@ public:
         else if (action == Action::Debug) ToggleDebug();
         else if (action == Action::Captions) ToggleCaptions();
         else if (action == Action::Fullscreen) ToggleFullscreen();
+        else if (action == Action::SoundMute) {
+            const bool mute = audio_.GetOutputVolume() > 0.001f;
+            SetMuted(mute);
+            ShowStatus(mute ? "Sound off" : "Sound on");
+        }
         else if (action == Action::MuteMic) {
             audio_.SetMicMuted(!audio_.IsMicMuted());
             quiet_for_ = 0.0f; // show the line, dimmed when muted
@@ -451,12 +441,6 @@ public:
         ambient_speaking_ = true;
         speech_.Speak(quote.output, db_.GetSetting("tts.voice_id", "af_sky"), db_.GetSettingFloat("tts.speed", 1.0f),
             std::wstring(id.begin(), id.end()));
-    }
-
-    void BackUpMemory() {
-        const std::string folder = db_.Snapshot();
-        const std::string text = folder.empty() ? "The backup failed: " + db_.LastError() : "Memory saved to " + folder;
-        MessageBoxA(hwnd_, text.c_str(), "OS1E backup", folder.empty() ? MB_ICONERROR : MB_ICONINFORMATION);
     }
 
     float DipScale() const { return 96.0f / GetDpiForWindow(hwnd_); }
@@ -591,6 +575,7 @@ public:
             if (dt > 0.05f) dt = 0.05f;
 
             UpdateAnimation(dt);
+            UpdateIsland(dt);
             UpdatePointer();
             Render();
             Sleep(1);
@@ -621,6 +606,11 @@ private:
             break;
         case WM_NCHITTEST: {
             LRESULT hit = DefWindowProcW(hwnd, msg, wParam, lParam);
+            if (hit == HTCLIENT && island_.Visible()) { // the capsule is clickable, not a drag handle
+                POINT p{ static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)) };
+                ScreenToClient(hwnd, &p);
+                if (island_.Contains(ViewWidth(), p.x * DipScale(), p.y * DipScale())) return HTCLIENT;
+            }
             if (TextMode() && hit == HTCLIENT) {
                 POINT p{ static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)) };
                 ScreenToClient(hwnd, &p);
@@ -630,15 +620,34 @@ private:
             if (fullscreen_) return hit; // nothing to drag
             return (hit == HTCLIENT) ? HTCAPTION : hit;
         }
-        case WM_NCRBUTTONUP:
-        case WM_RBUTTONUP: {
-            POINT pt;
-            GetCursorPos(&pt);
-            ShowContextMenu(pt);
+        case WM_LBUTTONDOWN:
+            CloseIslandOnOutsideClick();
+            break;
+        case WM_NCLBUTTONDOWN:
+            CloseIslandOnOutsideClick();
+            break;
+        case WM_NCLBUTTONDBLCLK: // the draggable canvas in windowed mode
+            if (wParam != HTCAPTION) break;
+            ToggleFullscreen();
+            return 0;
+        case WM_LBUTTONDBLCLK: {
+            const float x = static_cast<short>(LOWORD(lParam)) * DipScale(), y = static_cast<short>(HIWORD(lParam)) * DipScale();
+            if (!island_.Contains(ViewWidth(), x, y) && !(TextMode() && pill_.Contains(x, y))) ToggleFullscreen();
             return 0;
         }
+        case WM_NCRBUTTONUP:
+        case WM_RBUTTONUP:
+            UserDidSomething();
+            ShowPointer();
+            island_.Open();
+            return 0;
         case WM_LBUTTONUP: {
             const float s = DipScale();
+            const float px = static_cast<short>(LOWORD(lParam)) * s, py = static_cast<short>(HIWORD(lParam)) * s;
+            if (island_.Contains(ViewWidth(), px, py)) {
+                IslandClick(island_.ItemAt(ViewWidth(), px, py));
+                return 0;
+            }
             if (TextMode() && pill_.OnAttachButton(static_cast<short>(LOWORD(lParam)) * s,
                     static_cast<short>(HIWORD(lParam)) * s)) {
                 pill_.Browse(hwnd);
@@ -681,14 +690,19 @@ private:
             Wake();
             if (MusicKey(wParam)) return 0;
         {
-            const Action action = KeyAction(static_cast<int>(wParam));
+            Action action = KeyAction(static_cast<int>(wParam));
+            if (action == Action::SoundMute && (GetKeyState(VK_SHIFT) & 0x8000)) action = Action::MuteMic;
             const bool repeat = (lParam & (1 << 30)) != 0; // toggles must not flicker while held
+            if (wParam == VK_ESCAPE && island_.IsOpen()) {
+                island_.Close();
+                return 0;
+            }
             if (wParam == VK_ESCAPE && show_help_) {
                 show_help_ = false;
                 return 0;
             }
             const bool toggle = action == Action::Help || action == Action::Debug || action == Action::Captions ||
-                action == Action::Fullscreen;
+                action == Action::Fullscreen || action == Action::SoundMute;
             // While typing, letters belong to the pill; shortcuts need Ctrl.
             if (TextMode()) {
                 const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
@@ -709,58 +723,6 @@ private:
         }
         case WM_MOUSEWHEEL:
             if (show_help_) help_scroll_ -= GET_WHEEL_DELTA_WPARAM(wParam) / 120.0f * 40.0f;
-            return 0;
-        case WM_COMMAND:
-            switch (LOWORD(wParam)) {
-            case IDM_SETTINGS:
-                settings_win_->Show(hwnd_);
-                break;
-            case IDM_MUTE_MIC:
-                Perform(Action::MuteMic);
-                break;
-            case IDM_STOP_SPEAKING:
-                StopReply();
-                break;
-            case IDM_ALWAYS_ON_TOP:
-                always_on_top_ = !always_on_top_;
-                SetWindowPos(hwnd_, always_on_top_ ? HWND_TOPMOST : HWND_NOTOPMOST,
-                    0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-                db_.SetSetting("window.always_on_top", always_on_top_ ? "1" : "0");
-                break;
-            case IDM_TEXT_INPUT:
-                SetManualText(!manual_text_);
-                break;
-            case IDM_FULLSCREEN:
-                ToggleFullscreen();
-                break;
-            case IDM_CAPTIONS:
-                ToggleCaptions();
-                break;
-            case IDM_DEBUG:
-                ToggleDebug();
-                break;
-            case IDM_HELP:
-                ToggleHelp();
-                break;
-            case IDM_SHUFFLE:
-            case IDM_REPEAT_ONE: {
-                std::string ignored;
-                if (LOWORD(wParam) == IDM_SHUFFLE) music_.Control(music_.ShuffleOn() ? "shuffle_off" : "shuffle_on", "", ignored);
-                else music_.Control(music_.RepeatOne() ? "repeat_off" : "repeat_on", "", ignored);
-                Cue(true);
-                break;
-            }
-            case IDM_LYRICS:
-                db_.SetSetting("lyrics.generate", lyrics_generate_ ? "0" : "1");
-                LoadAmbience();
-                break;
-            case IDM_BACKUP:
-                BackUpMemory();
-                break;
-            case IDM_EXIT:
-                PostQuitMessage(0);
-                break;
-            }
             return 0;
         case WM_DPICHANGED: {
             const UINT dpi = HIWORD(wParam);
@@ -831,7 +793,7 @@ private:
             ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_MBUTTON)) & 0x8000);
         mouse_at_ = at;
         // Not while typing, nor while another window (Settings, a dialog) is in front or under the pointer.
-        if (used || !fullscreen_ || manual_text_ || !pill_.Empty() || GetForegroundWindow() != hwnd_ ||
+        if (used || !fullscreen_ || manual_text_ || !pill_.Empty() || island_.IsOpen() || GetForegroundWindow() != hwnd_ ||
             WindowFromPoint(at) != hwnd_) {
             ShowPointer();
         } else if (GetTickCount64() - mouse_used_at_ >= 2500) {
@@ -1043,33 +1005,48 @@ private:
         rt_->DrawLine(D2D1::Point2F(16.0f, split - 4.0f), D2D1::Point2F(w - 16.0f, split - 4.0f), brush_.Get(), 1.0f);
     }
 
-    void ShowContextMenu(POINT pt) {
-        HMENU menu = CreatePopupMenu();
-        AppendMenuW(menu, MF_STRING, IDM_SETTINGS, L"Settings & Memory Explorer...");
-        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING | (audio_.IsMicMuted() ? MF_CHECKED : 0), IDM_MUTE_MIC, L"Mute Microphone (M)");
-        AppendMenuW(menu, MF_STRING, IDM_STOP_SPEAKING, L"Stop Speaking / Barge-In (Esc)");
-        AppendMenuW(menu, MF_STRING | (always_on_top_ ? MF_CHECKED : 0), IDM_ALWAYS_ON_TOP, L"Always on Top");
-        // Greyed out without a mic: the pill is then always shown.
-        AppendMenuW(menu, MF_STRING | (TextMode() ? MF_CHECKED : 0) | (voice_mode_ ? 0 : MF_GRAYED),
-            IDM_TEXT_INPUT, L"Keyboard && Image Input (I)");
-        AppendMenuW(menu, MF_STRING | (fullscreen_ ? MF_CHECKED : 0), IDM_FULLSCREEN, L"Fullscreen (F)");
-        AppendMenuW(menu, MF_STRING | (speech_.Captions() ? MF_CHECKED : 0), IDM_CAPTIONS, L"Captions (T)");
-        AppendMenuW(menu, MF_STRING | (show_debug_ ? MF_CHECKED : 0), IDM_DEBUG, L"Debug Info (D)");
-        AppendMenuW(menu, MF_STRING | (show_help_ ? MF_CHECKED : 0), IDM_HELP, L"Help (H)");
-        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING | (music_.ShuffleOn() ? MF_CHECKED : 0), IDM_SHUFFLE, L"Music Shuffle");
-        AppendMenuW(menu, MF_STRING | (music_.RepeatOne() ? MF_CHECKED : 0), IDM_REPEAT_ONE, L"Music Repeat One");
-        AppendMenuW(menu, MF_STRING | (lyrics_generate_ ? MF_CHECKED : 0), IDM_LYRICS, L"Generate Missing Lyrics");
-        AppendMenuW(menu, MF_STRING, IDM_BACKUP, L"Back Up Memory");
-        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, IDM_EXIT, L"Exit OS1E");
+    // Pointer in DIPs; false when it is over another window.
+    bool PointerDips(float& x, float& y) const {
+        POINT p{};
+        GetCursorPos(&p);
+        const bool inside = WindowFromPoint(p) == hwnd_;
+        ScreenToClient(hwnd_, &p);
+        x = p.x * DipScale();
+        y = p.y * DipScale();
+        return inside;
+    }
+    float ViewWidth() const {
+        RECT rc{};
+        GetClientRect(hwnd_, &rc);
+        return rc.right * DipScale();
+    }
 
-        SetForegroundWindow(hwnd_);
+    void UpdateIsland(float dt) {
+        float x = 0.0f, y = 0.0f;
+        const bool inside = PointerDips(x, y);
+        const bool button = ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000) != 0;
+        island_.Update(dt, ViewWidth(), x, y, inside, button);
+    }
+
+    void IslandClick(int item) {
         UserDidSomething();
-        ShowPointer(); // the menu loop runs no frames, so it stays visible until closed
-        TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
-        DestroyMenu(menu);
+        switch (item) {
+        case DynamicIsland::Mic: Perform(Action::MuteMic); break;
+        case DynamicIsland::Sound: Perform(Action::SoundMute); break;
+        case DynamicIsland::TextInput: SetManualText(!manual_text_); island_.Close(); break;
+        case DynamicIsland::Captions: ToggleCaptions(); break;
+        case DynamicIsland::Fullscreen: ToggleFullscreen(); break;
+        case DynamicIsland::Memory: island_.Close(); settings_win_->Show(hwnd_, 2); break;
+        case DynamicIsland::Settings: island_.Close(); settings_win_->Show(hwnd_, 0); break;
+        case DynamicIsland::Exit: PostQuitMessage(0); break;
+        }
+    }
+
+    // A click elsewhere closes the island; the click itself (dragging included) goes on.
+    void CloseIslandOnOutsideClick() {
+        float x = 0.0f, y = 0.0f;
+        PointerDips(x, y);
+        if (island_.IsOpen() && !island_.Contains(ViewWidth(), x, y)) island_.Close();
     }
 
     HRESULT CreateDeviceResources() {
@@ -1289,6 +1266,17 @@ private:
             rt_->FillRectangle(D2D1::RectF(0, 0, w, h), brush_.Get());
         }
 
+        if (island_.Visible()) {
+            DynamicIsland::State state;
+            state.mic_muted = audio_.IsMicMuted();
+            state.sound_muted = audio_.GetOutputVolume() <= 0.001f;
+            state.text_input = TextMode();
+            state.text_input_available = voice_mode_;
+            state.captions = speech_.Captions();
+            state.fullscreen = fullscreen_;
+            island_.Draw(rt_.Get(), factory_.Get(), dwrite_.Get(), brush_.Get(), w, Palettes()[theme_].ink, Palettes()[theme_].center, state);
+        }
+
         HRESULT hr = rt_->EndDraw();
         if (hr == D2DERR_RECREATE_TARGET) {
             rt_.Reset();
@@ -1321,6 +1309,7 @@ private:
     bool lyrics_generate_ = true;
     std::string lyric_;
     TextPill pill_;
+    DynamicIsland island_;
     DeviceWatcher* watcher_ = nullptr;
     bool voice_mode_ = true, mode_known_ = false;
     bool manual_text_ = false, muted_before_ = false;

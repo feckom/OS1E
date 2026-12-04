@@ -10,8 +10,7 @@ Local English voice assistant for Windows 11 (NVIDIA GPU with 8 GB VRAM or more)
 
 Commands (voice or typed): "Note: ...", "Remind me to ..." (stored as tasks; no alarm is raised),
 "Quiet for 20 minutes",
-"Shuffle on|off", "Repeat one on|off", "Show captions" / "Hide captions" (same as `T`, lyrics included). The right-click menu has shuffle, repeat one and **Back Up Memory**,
-which copies the database and quotes to `memory/snapshots/`. Forgetting something does not remove it from
+"Shuffle on|off", "Repeat one on|off", "Show captions" / "Hide captions" (same as `T`, lyrics included). "Back up memory" copies the database and quotes to `memory/snapshots/`. Forgetting something does not remove it from
 older snapshots.
 Press `H` (Ctrl+H while typing) for the full list of shortcuts and commands; it comes from `src/commands.h`.
 The theme is **Auto** by default: terracotta 06:00-16:59, calm 17:00-20:59, night 21:00-05:59. A fixed
@@ -28,8 +27,8 @@ slows it. Idle dimming, idle quotes (off by default), the colour theme and audio
 Settings; cues play on the speaker chosen in Settings.
 While music plays and you are not typing, Left/Right seek 5 seconds and Up/Down change the music volume.
 Timed lyrics come from `<track>.lrc` next to the audio file and show when captions are on. At startup, and when
-a track plays, missing files are generated one by one with Whisper while nobody is talking (right-click
-**Generate Missing Lyrics** to turn off). Work is written to `.lrc.tmp` and renamed when complete; an
+a track plays, missing files are generated one by one with Whisper while nobody is talking (setting
+`lyrics.generate` = 0 turns it off). Work is written to `.lrc.tmp` and renamed when complete; an
 interrupted track starts over next time. Existing non-empty `.lrc` files are never replaced. The model is
 English only and singing is hard for it, so expect mistakes; a track with almost no words gets an
 "instrumental" marker. Delete the `.lrc` to generate it again.
@@ -53,7 +52,7 @@ Models, memory and music are found from the location of `os1e.exe`, so **Start i
 | T | Captions: replies as text, one sentence at a time |
 | Esc / Space | Stop speech |
 
-While typing, use Ctrl+F, Ctrl+D and Ctrl+T. With output volume at 0%, captions advance by reading time. Right-click opens the menu and Settings.
+While typing, use Ctrl+F, Ctrl+D and Ctrl+T. With output volume at 0%, captions advance by reading time. Right-click opens the icon bar (see below).
 
 ## Camera and screen
 
@@ -64,3 +63,10 @@ description is kept in memory. Turn this off with **Enable vision** in Settings.
 ## Personal data (never committed)
 
 `memory/assistant.db`, `memory/quotes.md`, `music/`, `.cache/`
+
+## Icon bar
+
+Right-click, or move the pointer to the top edge, for the icon bar: microphone, typing, captions,
+sound, fullscreen, Memory Explorer, Settings and exit. `Esc` or a click elsewhere closes it.
+
+`M` mutes OS1E sound and `Shift+M` the microphone. Double-click the window to toggle fullscreen.

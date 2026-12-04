@@ -3,6 +3,18 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.26] - 2026-12-04
+### Changed
+- An animated top icon bar replaces the right-click menu.
+
+### Removed
+- Menu entries for stop speaking, always on top, debug, help, shuffle, repeat one, lyrics generation and backup
+  (keys and commands still cover most of them).
+
+### Added
+- Sound mute in the icon bar and on `M` (microphone mute moved to `Shift+M`); double-click toggles fullscreen.
+- The icon bar uses inverted theme colours.
+
 ## [0.2.25] - 2026-12-04
 ### Changed
 - The colour theme follows the time of day by default; a fixed theme can be chosen in Settings.
@@ -247,3 +259,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 08:23] v0.2.23 (Fixed) fix: split about.md entries correctly and never repeat the last one
 - [2026-12-04 08:36] v0.2.24 (Changed) feat: hide mic line and version label while the mic is idle
 - [2026-12-04 08:43] v0.2.25 (Changed) feat: automatic time-of-day colour theme; remove theme voice commands
+- [2026-12-04 08:57] v0.2.26 (Changed) feat: animated icon bar with inverted colours, sound mute on M, double-click fullscreen
