@@ -393,11 +393,18 @@ void Brain::ForgetLast() {
     while (drop > 0 && history_[drop - 1].role != "user") --drop;
     if (drop == 0) return;
     --drop;
-    const std::string first = std::to_string(history_[drop].episode), session = db_.SessionId();
-    bool ok = db_.Run("DELETE FROM facts WHERE source_episode_id >= ?;", { first });
-    ok = db_.Run("DELETE FROM tool_logs WHERE session_id = ?1 AND created_at >= "
-        "(SELECT created_at FROM episodes WHERE id = ?2);", { session, first }) && ok;
-    ok = db_.Run("DELETE FROM episodes WHERE session_id = ?1 AND id >= ?2;", { session, first }) && ok;
+    // An episode that failed to save has id 0, and ">= 0" would match everything. Delete from the
+    // first row of this exchange that was really stored; if none was, there is nothing to delete.
+    long long episode = 0;
+    for (size_t i = drop; i < history_.size() && episode <= 0; ++i) episode = history_[i].episode;
+    bool ok = true;
+    if (episode > 0) {
+        const std::string first = std::to_string(episode), session = db_.SessionId();
+        ok = db_.Run("DELETE FROM facts WHERE source_episode_id >= ?;", { first });
+        ok = db_.Run("DELETE FROM tool_logs WHERE session_id = ?1 AND created_at >= "
+            "(SELECT created_at FROM episodes WHERE id = ?2);", { session, first }) && ok;
+        ok = db_.Run("DELETE FROM episodes WHERE session_id = ?1 AND id >= ?2;", { session, first }) && ok;
+    }
     if (!ok) {
         Say("Sorry, I could not delete that.", generation_.load());
         return;
@@ -761,6 +768,9 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             break;
         }
         flush(pending.size());
+        for (Call& call : calls) { // the reply to a tool call must name it
+            if (call.id.empty()) call.id = "call_" + std::to_string(next_call_id_++);
+        }
 
         std::string requested, results, quote;
         for (const Call& call : calls) {

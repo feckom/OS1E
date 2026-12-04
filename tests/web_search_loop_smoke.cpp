@@ -176,6 +176,45 @@ int main() {
         brain.Shutdown();
     }
 
+    // 5. A tool call without an id gets one; "forget that" after a failed save deletes nothing older.
+    {
+        Database db;
+        db.Open(".cache/web_search_test/t.db");
+        db.StartSession();
+        Brain brain(db);
+        brain.Tools().fetch = [](const wchar_t*, const std::string&, int) -> std::string { return kMockDdgHtml; };
+        int llm_rounds = 0;
+        bool named = false;
+        brain.mock_stream = [&](const std::string& body, const std::function<bool(const std::string&)>& on_line) -> int {
+            if (++llm_rounds == 1) {
+                on_line("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"web_search\",\"arguments\":\"{\\\"query\\\":\\\"x\\\"}\"}}]}}]}");
+                return 200;
+            }
+            named = named || (body.find("\"tool_call_id\":\"call_0\"") != std::string::npos &&
+                body.find("\"tool_call_id\":\"\"") == std::string::npos);
+            on_line("data: {\"choices\":[{\"delta\":{\"content\":\"Done.\"}}]}");
+            return 200;
+        };
+        std::vector<std::string> said;
+        brain.Start([&](const std::string& s) { said.push_back(s); });
+        for (int i = 0; i < 100 && !brain.IsReady(); ++i) Sleep(20);
+        Ask(brain, said, "How old is Elon Musk?");
+        Check(named, "tool call without id gets a fallback id");
+
+        const auto stored = db.Query("SELECT min(id) FROM episodes;");
+        db.Query("INSERT INTO facts (fact_key, fact_value, source_episode_id) VALUES ('keep_me', 'yes', ?);", { stored[0][0] });
+        db.Query("CREATE TRIGGER refuse_save BEFORE INSERT ON episodes BEGIN SELECT RAISE(ABORT, 'full'); END;");
+        Ask(brain, said, "Tell me something.");
+        db.Query("DROP TRIGGER refuse_save;");
+        Ask(brain, said, "Forget that.");
+        const std::string reply = Ask(brain, said, "Yes");
+        Check(Has(reply, "forgotten") &&
+              db.Query("SELECT count(*) FROM facts WHERE fact_key = 'keep_me';")[0][0] == "1" &&
+              db.Query("SELECT count(*) FROM episodes WHERE id = ?;", { stored[0][0] })[0][0] == "1",
+            "forget after a failed save keeps older memory");
+        brain.Shutdown();
+    }
+
     printf(failures ? "FAILED\n" : "PASS\n");
     return failures ? 1 : 0;
 }

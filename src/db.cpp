@@ -251,7 +251,7 @@ std::vector<MemoryRow> Database::SearchMemory(const std::string& filter_table, c
     std::vector<MemoryRow> rows;
     if (!db_) return rows;
 
-    std::string like_q = "%" + query + "%";
+    const std::string like_q = LikeContains(query); // % and _ match literally
     auto run_query = [&](const char* sql, const std::string& tbl) {
         sqlite3_stmt* stmt = nullptr;
         if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) == SQLITE_OK) {
@@ -281,32 +281,32 @@ std::vector<MemoryRow> Database::SearchMemory(const std::string& filter_table, c
         const std::string base = "SELECT session_id, started_at, 'session', "
             "COALESCE(summary, CASE WHEN ended_at IS NULL THEN 'Active session' "
             "ELSE 'Ended ' || substr(ended_at, 1, 10) || ' ' || substr(ended_at, 12, 5) END), '' FROM sessions ";
-        const std::string sql = base + (query.empty() ? "" : "WHERE started_at LIKE ? OR COALESCE(summary,'') LIKE ? ")
+        const std::string sql = base + (query.empty() ? "" : "WHERE started_at LIKE ? ESCAPE '\\' OR COALESCE(summary,'') LIKE ? ESCAPE '\\' ")
             + "ORDER BY started_at DESC LIMIT 100;";
         run_query(sql.c_str(), "sessions");
     }
     if (filter_table == "all" || filter_table == "episodes") {
         const char* sql = query.empty()
             ? "SELECT CAST(id AS TEXT), created_at, role, transcript, COALESCE(vision_summary, '') FROM episodes ORDER BY id DESC LIMIT 100;"
-            : "SELECT CAST(id AS TEXT), created_at, role, transcript, COALESCE(vision_summary, '') FROM episodes WHERE transcript LIKE ? OR COALESCE(vision_summary,'') LIKE ? ORDER BY id DESC LIMIT 100;";
+            : "SELECT CAST(id AS TEXT), created_at, role, transcript, COALESCE(vision_summary, '') FROM episodes WHERE transcript LIKE ? ESCAPE '\\' OR COALESCE(vision_summary,'') LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 100;";
         run_query(sql, "episodes");
     }
     if (filter_table == "all" || filter_table == "facts") {
         const char* sql = query.empty()
             ? "SELECT CAST(id AS TEXT), updated_at, fact_key, fact_value, '' FROM facts ORDER BY id DESC LIMIT 100;"
-            : "SELECT CAST(id AS TEXT), updated_at, fact_key, fact_value, '' FROM facts WHERE fact_key LIKE ? OR fact_value LIKE ? ORDER BY id DESC LIMIT 100;";
+            : "SELECT CAST(id AS TEXT), updated_at, fact_key, fact_value, '' FROM facts WHERE fact_key LIKE ? ESCAPE '\\' OR fact_value LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 100;";
         run_query(sql, "facts");
     }
     if (filter_table == "all" || filter_table == "tasks_reminders") {
         const char* sql = query.empty()
             ? "SELECT CAST(id AS TEXT), created_at, status, content, COALESCE(due_at, '') FROM tasks_reminders ORDER BY id DESC LIMIT 100;"
-            : "SELECT CAST(id AS TEXT), created_at, status, content, COALESCE(due_at, '') FROM tasks_reminders WHERE content LIKE ? OR status LIKE ? ORDER BY id DESC LIMIT 100;";
+            : "SELECT CAST(id AS TEXT), created_at, status, content, COALESCE(due_at, '') FROM tasks_reminders WHERE content LIKE ? ESCAPE '\\' OR status LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 100;";
         run_query(sql, "tasks_reminders");
     }
     if (filter_table == "all" || filter_table == "tool_logs") {
         const char* sql = query.empty()
             ? "SELECT CAST(id AS TEXT), created_at, tool_name, COALESCE(input_json, ''), status FROM tool_logs ORDER BY id DESC LIMIT 100;"
-            : "SELECT CAST(id AS TEXT), created_at, tool_name, COALESCE(input_json, ''), status FROM tool_logs WHERE tool_name LIKE ? OR COALESCE(input_json,'') LIKE ? ORDER BY id DESC LIMIT 100;";
+            : "SELECT CAST(id AS TEXT), created_at, tool_name, COALESCE(input_json, ''), status FROM tool_logs WHERE tool_name LIKE ? ESCAPE '\\' OR COALESCE(input_json,'') LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 100;";
         run_query(sql, "tool_logs");
     }
     return rows;

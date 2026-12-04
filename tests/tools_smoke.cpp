@@ -1,4 +1,6 @@
 #include "../src/island.h"
+#include "../src/server_process.h"
+#include <vector>
 #include <fstream>
 #include <set>
 #include "../src/lyrics.h"
@@ -271,6 +273,29 @@ int main() {
                   tools.Execute("set_mic", "{\"state\":\"off\"}").output == "Microphone muted." && closed == 1,
                 "voice can mute the microphone but not unmute it");
             tools.mic_off = nullptr;
+        }
+        {
+            std::vector<std::string> lines;
+            auto keep = [&](const std::string& line) { lines.push_back(line); return true; };
+            std::string buffer = "one\ntw";
+            ServerProcess::DeliverLines(buffer, false, keep);
+            const bool partial = lines.size() == 1 && buffer == "tw";
+            buffer += "o\nlast";
+            ServerProcess::DeliverLines(buffer, true, keep);
+            Check(partial && lines == std::vector<std::string>{ "one", "two", "last" } && buffer.empty(),
+                "stream delivers a final line without newline");
+
+            db.Query("INSERT INTO facts (fact_key, fact_value) VALUES ('discount', '50% off'), ('file', 'a_b'), ('plain', 'axb');");
+            auto found = [&](const char* q) { return db.SearchMemory("facts", q, 100); };
+            Check(found("%").size() == 1 && found("%")[0].content == "50% off" && found("_").size() == 2 && // a_b and the seeded default_location, not every row
+                 
+                  found("a_b").size() == 1 && found("\\").empty(), "memory search takes % and _ literally");
+            db.Query("DELETE FROM facts WHERE fact_key IN ('discount', 'file', 'plain');");
+
+            const std::string broken = BuiltinTools::ParseSearchResults(
+                "<a class=\"result__a\" href=\"https://broken.example>No quote</a>"
+                "<a class=\"result__a\" href=\"//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fz\">Last</a>");
+            Check(!Has(broken, "No quote") && Has(broken, "https://example.org/z\n"), "malformed search links");
         }
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");

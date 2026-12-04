@@ -541,10 +541,15 @@ std::string BuiltinTools::ParseSearchResults(const std::string& html, int limit)
         const std::string tag = html.substr(open, close - open);
         const size_t href = tag.find("href=\"");
         if (href == std::string::npos) continue;
-        std::string url = tag.substr(href + 6, tag.find('"', href + 6) - href - 6);
+        const size_t quote = tag.find('"', href + 6);
+        if (quote == std::string::npos) continue; // unterminated link
+        std::string url = tag.substr(href + 6, quote - href - 6);
         if (url.find("duckduckgo.com/y.js") != std::string::npos) continue; // advertisement
         const size_t redirect = url.find("uddg=");
-        if (redirect != std::string::npos) url = UrlDecode(url.substr(redirect + 5, url.find('&', redirect) - redirect - 5));
+        if (redirect != std::string::npos) {
+            const size_t amp = url.find('&', redirect);
+            url = UrlDecode(url.substr(redirect + 5, amp == std::string::npos ? std::string::npos : amp - redirect - 5));
+        }
 
         std::string snippet;
         const size_t s = html.find("result__snippet", end);

@@ -3,6 +3,12 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.34] - 2026-12-04
+### Fixed
+- "Forget that" after a failed save could delete older memory.
+- Server handle race, job handle leak and a lost final stream line.
+- Tool calls without an id; malformed search links; `%` and `_` in memory search.
+
 ## [0.2.30] - 2026-12-04
 ### Added
 - Voice commands for camera on/off, microphone mute and sound mute.
@@ -287,3 +293,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 09:24] v0.2.31 (Changed) Fix Memory type filter crash, session cleanup/timestamps, and Shift+M repeat toggle
 - [2026-12-04 09:25] v0.2.32 (Changed) Fix Memory type filter crash, session cleanup/timestamps, and Shift+M repeat toggle
 - [2026-12-04 09:41] v0.2.33 (Changed) Fix empty lookup promises and incomplete web_search tool-call loop
+- [2026-12-04 09:59] v0.2.34 (Fixed) fix: forget data loss, server handle race and leak, tool ids, search parsing and LIKE escaping

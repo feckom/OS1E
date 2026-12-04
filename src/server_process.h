@@ -21,6 +21,19 @@ public:
     void Kill(); // safe from another thread: ends the child so blocked requests return
     void Stop();
     bool Running() const;
+    // Hands every complete line in `buffer` to on_line and removes it; with `finished`, also a
+    // last line that has no newline. Returns false once on_line asks to stop.
+    static bool DeliverLines(std::string& buffer, bool finished, const std::function<bool(const std::string&)>& on_line) {
+        for (size_t nl; (nl = buffer.find('\n')) != std::string::npos;) {
+            const std::string line = buffer.substr(0, nl);
+            buffer.erase(0, nl + 1);
+            if (!on_line(line)) return false;
+        }
+        if (!finished || buffer.empty()) return true;
+        const std::string last = std::move(buffer);
+        buffer.clear();
+        return on_line(last);
+    }
     int Port() const { return port_; }
     // Blocking request to the child; returns the HTTP status, or 0 if unreachable.
     int Request(const wchar_t* method, const wchar_t* path, const std::string& content_type,
@@ -30,7 +43,7 @@ public:
                const std::function<bool(const std::string&)>& on_line) const;
 
 private:
-    std::mutex handles_; // Kill() against Start()/Stop()
+    mutable std::mutex handles_; // Kill() and Running() against Start()/Stop()
     HANDLE job_ = nullptr;
     HANDLE process_ = nullptr;
     int port_ = 0;

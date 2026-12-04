@@ -93,6 +93,7 @@ private:
     std::function<void(const std::string&)> speak_;
     std::deque<Turn> history_;
     unsigned seen_purge_ = 0;
+    unsigned next_call_id_ = 0; // for tool calls the model sent without an id
     bool session_used_ = false;
     bool asked_name_ = false, awaiting_name_ = false; // once per run
     // A deletion waiting for "yes". Anything else, or no answer in time, keeps the data.

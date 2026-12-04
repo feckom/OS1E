@@ -39,7 +39,12 @@ bool ServerProcess::Start(const std::wstring& exe, const std::wstring& args, con
     job_ = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if (!job_ || !SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) return false;
+    auto fail = [this] { // no job handle is left behind by a failed start
+        if (job_) CloseHandle(job_);
+        job_ = nullptr;
+        return false;
+    };
+    if (!job_ || !SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) return fail();
 
     SECURITY_ATTRIBUTES inherit{ sizeof(inherit), nullptr, TRUE };
     HANDLE log = CreateFileW(log_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS, 0, nullptr);
@@ -66,12 +71,12 @@ bool ServerProcess::Start(const std::wstring& exe, const std::wstring& args, con
         CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &si.StartupInfo, &pi);
     if (listed) DeleteProcThreadAttributeList(list);
     if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
-    if (!ok) return false;
+    if (!ok) return fail();
     if (!AssignProcessToJobObject(job_, pi.hProcess)) {
         TerminateProcess(pi.hProcess, 1);
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
-        return false;
+        return fail();
     }
     process_ = pi.hProcess;
     ResumeThread(pi.hThread);
@@ -115,6 +120,7 @@ void ServerProcess::Stop() {
 }
 
 bool ServerProcess::Running() const {
+    std::lock_guard<std::mutex> lock(handles_);
     return process_ && WaitForSingleObject(process_, 0) == WAIT_TIMEOUT;
 }
 
@@ -169,13 +175,18 @@ int ServerProcess::Stream(const wchar_t* path, const std::string& body,
             char chunk[4096];
             DWORD available = 0, read = 0;
             bool keep = true;
-            while (keep && WinHttpQueryDataAvailable(request, &available) && available) {
+            bool finished = false; // the reply ended by itself, not by an error or by us
+            while (keep) {
+                if (!WinHttpQueryDataAvailable(request, &available)) break;
+                if (!available) {
+                    finished = true;
+                    break;
+                }
                 if (!WinHttpReadData(request, chunk, (std::min)(available, static_cast<DWORD>(sizeof(chunk))), &read)) break;
                 buffer.append(chunk, read);
-                for (size_t nl; keep && (nl = buffer.find('\n')) != std::string::npos; buffer.erase(0, nl + 1)) {
-                    keep = on_line(buffer.substr(0, nl));
-                }
+                keep = DeliverLines(buffer, false, on_line);
             }
+            if (keep && finished) DeliverLines(buffer, true, on_line);
         }
         WinHttpCloseHandle(request); // closing early makes the server stop generating
     }
