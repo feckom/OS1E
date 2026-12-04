@@ -126,7 +126,7 @@ inline void DrawScreenInfo(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, ID2D1B
     }
 
     // The time on top; below it one row: date, a gap, then icon and temperature.
-    const float top = h * 0.055f;
+    const float top = h * 0.095f;
     if (clock.layout) {
         rt->DrawTextLayout(D2D1::Point2F((w - clock.width) / 2.0f, top), clock.layout.Get(), ink);
     }

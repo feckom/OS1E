@@ -455,3 +455,6 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 - [2026-12-04 23:35] v0.2.69 (Changed) ui: smaller on-screen date and weather; time and date a little lower
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+- [2026-12-04 23:36] v0.2.70 (Changed) ui: on-screen time and date lower
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
