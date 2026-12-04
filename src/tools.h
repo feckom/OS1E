@@ -27,6 +27,9 @@ public:
     ToolResult CheckOnline();
     std::string FormatWttr(const std::string& json, const std::string& place, int days);
 
+    // Set by the brain: stay quiet for this many minutes.
+    std::function<void(int minutes)> quiet;
+
     // Vision hooks, set by the app and the brain. source: "camera" or "screen".
     std::function<bool(const std::string& source)> can_look;
     std::function<bool(const std::string& source, std::wstring& bmp_path, std::string& error)> capture;
@@ -48,7 +51,7 @@ public:
     // OpenAI-style "tools" array offered to the model.
     static const char* Schema();
 
-    ToolResult GetCurrentDatetime();
+    ToolResult GetCurrentDatetime(const std::string& part = "both"); // time | date | both
     ToolResult GetWeather(const std::string& location, int days);
     ToolResult WebSearch(const std::string& query);
     ToolResult MemoryUpsertFact(const std::string& key, const std::string& value, long long source_episode = 0);

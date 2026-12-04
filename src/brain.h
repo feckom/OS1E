@@ -43,6 +43,11 @@ public:
     static const char* RequiredTool(const std::string& said);
     static bool Mentions(const std::string& said, const char* phrase); // whole words only
     BuiltinTools& Tools() { return tools_; } // for hooks set before Start()
+    // While quiet, nothing is said unprompted; ends early when the user speaks or types again.
+    int QuietSeconds() const {
+        const unsigned long long now = GetTickCount64(), until = quiet_until_.load();
+        return until > now ? static_cast<int>((until - now + 999) / 1000) : 0;
+    }
     bool IsReady() const { return ready_.load(); }
     Status GetStatus();
 
@@ -62,6 +67,7 @@ private:
     void WorkerProc();
     void Respond(std::string utterance, const std::wstring& image);
     bool HandleForget(const std::string& utterance);
+    bool HandleCommand(const std::string& utterance); // note, reminder, quiet, theme, shuffle
     bool HandleConfirmation(const std::string& utterance);
     void ForgetLast();
     void ForgetTopic(const std::string& topic);
@@ -97,6 +103,7 @@ private:
     Status status_;
     Deadline exit_deadline_{};
     bool finished_ = false;
+    std::atomic<unsigned long long> quiet_until_{ 0 };
     std::atomic<unsigned> generation_{ 0 };
     std::atomic<bool> quit_{ false }, busy_{ false }, ready_{ false };
     std::thread worker_;

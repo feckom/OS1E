@@ -1,4 +1,5 @@
 #include "settings_window.h"
+#include "ambient.h"
 #include "capture.h"
 #include "vision.h"
 #include "version.h"
@@ -211,6 +212,9 @@ void SettingsWindow::LoadState() {
     retention_ = static_cast<float>(db_.GetSettingInt("memory.retention_days", 0));
     auto_facts_ = db_.GetSettingInt("memory.auto_facts", 1) != 0;
     greet_ = db_.GetSettingInt("audio.greet_on_startup", 0) != 0;
+    cues_ = db_.GetSettingInt("audio.cues", 0) != 0;
+    ambient_dim_ = db_.GetSettingInt("ambient.dim", 1) != 0;
+    ambient_quotes_ = db_.GetSettingInt("ambient.quotes", 0) != 0;
     LoadLabels();
     aec_ = db_.GetSettingInt("audio.aec_enabled", 1) != 0;
     vision_ = db_.GetSettingInt("vision.enabled", 1) != 0;
@@ -234,6 +238,7 @@ void SettingsWindow::LoadLabels() {
     assistant_name_ = Utf8ToWide(db_.GetActiveAssistantName());
     author_ = Utf8ToWide(db_.GetSetting("app.author", ""));
     captions_ = db_.GetSettingInt("ui.captions", 0) != 0; // T changes it from the main window
+    theme_sel_ = PaletteIndex(db_.GetSetting("ui.theme", "default")); // voice commands change it
 }
 
 void SettingsWindow::SaveEdits() {
@@ -594,7 +599,7 @@ void SettingsWindow::DrawAudioPage() {
         audio_.SetOutputVolume(v);
     });
 
-    Card(428, 276, L"Voice & identity");
+    Card(428, 310, L"Voice & identity");
     Label(468, L"Kokoro voice");
     Select(3, 468, std::vector<std::wstring>(std::begin(kVoiceNames), std::end(kVoiceNames)), voice_sel_,
         [this](int i) {
@@ -620,6 +625,11 @@ void SettingsWindow::DrawAudioPage() {
         captions_ = !captions_;
         db_.SetSetting("ui.captions", captions_ ? "1" : "0");
         speech_.SetCaptions(captions_);
+    });
+    Label(702, L"Soft audio cues");
+    Toggle(702, cues_, [this]() {
+        cues_ = !cues_;
+        db_.SetSetting("audio.cues", cues_ ? "1" : "0");
     });
     Toggle(626, greet_, [this]() {
         greet_ = !greet_;
@@ -839,6 +849,25 @@ void SettingsWindow::DrawAdvancedPage() {
     Toggle(530, auto_facts_, [this]() {
         auto_facts_ = !auto_facts_;
         db_.SetSetting("memory.auto_facts", auto_facts_ ? "1" : "0");
+    });
+
+    Card(590, 146, L"Appearance & ambience");
+    Label(624, L"Colour theme");
+    std::vector<std::wstring> themes;
+    for (int i = 0; i < kPaletteCount; ++i) themes.push_back(Palettes()[i].label);
+    Select(21, 624, themes, theme_sel_, [this](int i) {
+        theme_sel_ = i;
+        db_.SetSetting("ui.theme", Palettes()[i].id);
+    });
+    Label(662, L"Dim and breathe when idle");
+    Toggle(662, ambient_dim_, [this]() {
+        ambient_dim_ = !ambient_dim_;
+        db_.SetSetting("ambient.dim", ambient_dim_ ? "1" : "0");
+    });
+    Label(700, L"Occasional quotes when idle");
+    Toggle(700, ambient_quotes_, [this]() {
+        ambient_quotes_ = !ambient_quotes_;
+        db_.SetSetting("ambient.quotes", ambient_quotes_ ? "1" : "0");
     });
 }
 

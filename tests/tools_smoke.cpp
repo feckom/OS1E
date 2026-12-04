@@ -1,3 +1,4 @@
+#include "../src/ambient.h"
 // Offline parser and database checks, then live weather and search (reported separately).
 #include "tools.h"
 #include <windows.h>
@@ -74,6 +75,30 @@ int main() {
     db.SetSetting("weather.default_location", "");
     Check(!tools.Execute("get_weather", "{}").ok, "no default location asks for a city");
     db.SetSetting("weather.default_location", "London");
+    {
+        const Command note = ParseCommand("Note: Buy Oat milk."), remind = ParseCommand("Please remind me to call the bank");
+        Check(note.kind == Command::Note && note.text == "Buy Oat milk" && remind.kind == Command::Reminder &&
+              remind.text == "call the bank", "note and reminder phrases");
+        Check(ParseCommand("Be quiet for 20 minutes.").minutes == 20 && ParseCommand("quiet for an hour").minutes == 60 &&
+              ParseCommand("It was quiet for 20 minutes").kind == Command::None, "quiet phrases");
+        Check(ParseCommand("Switch to night mode.").text == "night" && ParseCommand("Calm mood").text == "calm" &&
+              ParseCommand("I hate airplane mode").kind == Command::None, "theme phrases");
+        Check(ParseCommand("Turn shuffle off").text == "shuffle_off" && ParseCommand("repeat one on").text == "repeat_on",
+            "shuffle and repeat phrases");
+        Check(tools.Execute("set_theme", "{\"theme\":\"focus\"}").ok && db.GetSetting("ui.theme", "") == "focus" &&
+              !tools.Execute("set_theme", "{\"theme\":\"neon\"}").ok, "set_theme saves known themes only");
+        const std::string folder = db.Snapshot(".cache/snapshot_test", ".cache/no_quotes.md");
+        Database copy;
+        Check(!folder.empty() && copy.Open(folder + "/assistant.db") && copy.GetSetting("ui.theme", "") == "focus",
+            "snapshot is a usable copy");
+        Check(ParseCommand("What time is it?").text == "time" && ParseCommand("What's the date today?").text == "date" &&
+              ParseCommand("What day is it?").text == "date" && ParseCommand("What time is it in Tokyo?").kind == Command::None,
+            "clock phrases");
+        Check(tools.GetCurrentDatetime("time").output.size() == 5 &&
+              tools.GetCurrentDatetime("date").output.find(':') == std::string::npos, "time and date separately");
+        const auto wav = CueWav(600.0f, 800.0f, 1.0f);
+        Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");
+    }
     Check(Utf8Prefix("a\xC3\xA9z", 2) == "a", "utf-8 safe truncation");
     Check(tools.Execute("memory_manage_task", "{\"action\":\"add\",\"content\":\"feed cat\"}").ok &&
           !tools.Execute("memory_manage_task", "{\"action\":\"update\",\"content\":\"%\",\"status\":\"done\"}").ok,

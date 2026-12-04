@@ -1,4 +1,5 @@
 #include "tools.h"
+#include "ambient.h"
 #include <windows.h>
 #include <winhttp.h>
 #include <algorithm>
@@ -247,12 +248,14 @@ ToolResult BuiltinTools::Look(const std::string& source, const std::string& ques
 
 const char* BuiltinTools::Schema() {
     return R"JSON([
-{"type":"function","function":{"name":"get_current_datetime","description":"Current local date and time.","parameters":{"type":"object","properties":{}}}},
+{"type":"function","function":{"name":"get_current_datetime","description":"Current local time or date. Ask only for the part the user wants.","parameters":{"type":"object","properties":{"part":{"type":"string","enum":["time","date","both"]}}}}},
 {"type":"function","function":{"name":"get_weather","description":"Current weather and forecast. Omit location unless the user names a place in this request.","parameters":{"type":"object","properties":{"location":{"type":"string","description":"City, optionally with country"},"days":{"type":"integer","description":"Forecast days 1-7"}}}}},
 {"type":"function","function":{"name":"check_online","description":"Test the internet connection. Use when the user asks whether you are online or have internet.","parameters":{"type":"object","properties":{}}}},
 {"type":"function","function":{"name":"web_search","description":"Search the web for current or unknown information.","parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}},
 {"type":"function","function":{"name":"memory_upsert_fact","description":"Remember a lasting fact about the user.","parameters":{"type":"object","properties":{"key":{"type":"string","description":"short snake_case key"},"value":{"type":"string"}},"required":["key","value"]}}},
-{"type":"function","function":{"name":"music_control","description":"Play or control music. Only when the user asks for it, never when music is merely mentioned or discussed.","parameters":{"type":"object","properties":{"action":{"type":"string","enum":["play","next","pause","resume","stop","status"]},"query":{"type":"string","description":"optional folder, file name or mood words"}},"required":["action"]}}},
+{"type":"function","function":{"name":"music_control","description":"Play or control music. Only when the user asks for it, never when music is merely mentioned or discussed.","parameters":{"type":"object","properties":{"action":{"type":"string","enum":["play","next","pause","resume","stop","status","shuffle_on","shuffle_off","repeat_on","repeat_off"]},"query":{"type":"string","description":"optional folder, file name or mood words"}},"required":["action"]}}},
+{"type":"function","function":{"name":"set_theme","description":"Change the screen colours when the user asks for a mode or mood.","parameters":{"type":"object","properties":{"theme":{"type":"string","enum":["default","night","focus","calm"]}},"required":["theme"]}}},
+{"type":"function","function":{"name":"quiet_mode","description":"Stay quiet for some minutes when the user asks for quiet.","parameters":{"type":"object","properties":{"minutes":{"type":"integer"}},"required":["minutes"]}}},
 {"type":"function","function":{"name":"get_quote","description":"Read a random quote from the user's library. Call it immediately, never ask for a topic first. Omit filter unless the user named a topic, author or tag.","parameters":{"type":"object","properties":{"filter":{"type":"string","description":"optional keyword, author or tag"}}}}},
 {"type":"function","function":{"name":"add_quote","description":"Save a quote to the user's quote library.","parameters":{"type":"object","properties":{"quote":{"type":"string"},"author":{"type":"string"},"tag":{"type":"string"}},"required":["quote"]}}},
 {"type":"function","function":{"name":"memory_manage_task","description":"Add, update or list the user's tasks and reminders.","parameters":{"type":"object","properties":{"action":{"type":"string","enum":["add","update","list"]},"content":{"type":"string","description":"Task text; for update, text identifying the task"},"due_at":{"type":"string","description":"ISO date or date-time"},"status":{"type":"string","enum":["open","done","cancelled"]},"id":{"type":"integer"}},"required":["action"]}}}
@@ -307,7 +310,7 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
     if (writes && !allow_writes) {
         result = { false, "Memory cannot be changed in the same turn as a web search. Ask the user to repeat it." };
     } else if (name == "get_current_datetime") {
-        result = GetCurrentDatetime();
+        result = GetCurrentDatetime(Arg(args, "part"));
     } else if (name == "look_camera" || name == "look_screen") {
         result = Look(name.substr(5), Arg(args, "question"));
     } else if (name == "check_online") {
@@ -319,6 +322,18 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
     } else if (name == "music_control") {
         if (music) result.ok = music(Arg(args, "action"), Arg(args, "query"), result.output);
         else result.output = "Music playback is not available.";
+    } else if (name == "set_theme") {
+        const std::string theme = Arg(args, "theme");
+        if (theme != Palettes()[PaletteIndex(theme)].id) result = { false, "Themes are default, night, focus and calm." };
+        else if (!db_.SetSetting("ui.theme", theme)) result = { false, "The theme could not be saved." };
+        else result = { true, "Switched to the " + theme + " theme." };
+    } else if (name == "quiet_mode") {
+        const int minutes = (std::min)(480, std::atoi(Arg(args, "minutes").c_str()));
+        if (minutes <= 0 || !quiet) result = { false, "Say for how many minutes." };
+        else {
+            quiet(minutes);
+            result = { true, "Okay, quiet for " + std::to_string(minutes) + (minutes == 1 ? " minute." : " minutes.") };
+        }
     } else if (name == "get_quote") {
         result = GetQuote(Arg(args, "filter"));
     } else if (name == "add_quote") {
@@ -338,12 +353,13 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
     return result;
 }
 
-ToolResult BuiltinTools::GetCurrentDatetime() {
+ToolResult BuiltinTools::GetCurrentDatetime(const std::string& part) {
     const std::time_t now = std::time(nullptr);
     std::tm local{};
     localtime_s(&local, &now);
     char buf[128]{};
-    std::strftime(buf, sizeof(buf), "%A, %d %B %Y, %H:%M", &local);
+    std::strftime(buf, sizeof(buf), part == "time" ? "%H:%M" : part == "date" ? "%A, %d %B %Y" : "%A, %d %B %Y, %H:%M",
+        &local);
     return { true, buf };
 }
 

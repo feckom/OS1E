@@ -27,5 +27,6 @@ out/
 *.pdb
 memory/assistant.db
 memory/quotes.md
+memory/snapshots/
 *.7z
 music/

@@ -77,6 +77,10 @@ public:
     bool DeleteMemoryRow(const std::string& table_name, const std::string& id);
     bool ClearMemory(bool episodes_sessions, bool facts, bool tasks, bool tool_logs);
     bool Vacuum();
+    // Consistent copy of the database (and quotes file) in a new timestamped folder under `root`.
+    // Returns the folder, or empty on failure.
+    std::string Snapshot(const std::string& root = "memory/snapshots",
+                         const std::string& quotes = "memory/quotes.md");
 
 private:
     bool Step(const std::string& sql, const std::vector<std::string>& params,

@@ -28,8 +28,10 @@ public:
     void Shutdown();
     void Restart() { reopen_.store(true); } // reopen the output after sleep
 
-    // action: play | next | pause | resume | stop | status. Returns false with a reason in out.
+    // action: play | next | pause | resume | stop | status | shuffle_on/off | repeat_on/off. Returns false with a reason in out.
     bool Control(const std::string& action, const std::string& query, std::string& out);
+    bool ShuffleOn() const { return shuffle_.load(); }
+    bool RepeatOne() const { return repeat_one_.load(); }
     float OutputRms() const { return rms_.load(); } // level being played, after gain
     std::string StatusText();
     bool IsPlaying() {
@@ -51,8 +53,10 @@ private:
 
     std::mutex mutex_; // playlist, index, state
     std::vector<Track> playlist_;
+    void Reorder(); // mutex_ held; keeps the current track
     size_t index_ = 0;
     bool playing_ = false, paused_ = false;
+    std::atomic<bool> shuffle_{ true }, repeat_one_{ false };
     std::atomic<unsigned> change_{ 0 }; // bumped when the current track must be reopened
     std::atomic<bool> quit_{ false }, reopen_{ false };
     std::atomic<float> rms_{ 0.0f }, gain_{ 1.0f };

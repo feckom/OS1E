@@ -9,6 +9,9 @@
 #include "music.h"
 #include "capture.h"
 #include "echo.h"
+#include "ambient.h"
+#include <mmsystem.h>
+#pragma comment(lib, "winmm.lib")
 #include "vision.h"
 #include "text_pill.h"
 #include <mmdeviceapi.h>
@@ -45,7 +48,10 @@ enum MenuIds {
     IDM_FULLSCREEN = 3006,
     IDM_DEBUG = 3007,
     IDM_TEXT_INPUT = 3008,
-    IDM_CAPTIONS = 3009
+    IDM_CAPTIONS = 3009,
+    IDM_SHUFFLE = 3010,
+    IDM_REPEAT_ONE = 3011,
+    IDM_BACKUP = 3012
 };
 
 constexpr UINT kMsgDevicesChanged = WM_APP + 10;
@@ -133,6 +139,7 @@ public:
         audio_.SetInputGain(db_.GetSettingFloat("audio.input_gain", 1.0f));
         audio_.SetOutputVolume(db_.GetSettingFloat("audio.output_volume", 0.85f));
         LoadCaptions();
+        LoadAmbience();
         echo_.SetEnabled(db_.GetSettingInt("audio.aec_enabled", 1) != 0);
         ApplyOutputDevice(); // before the audio threads start
         echo_.Start(output_device_);
@@ -243,6 +250,70 @@ public:
         music_.SetOutputDevice(output_device_);
     }
 
+    D2D1_COLOR_F Ink(float alpha = 1.0f) const { return D2D1::ColorF(Palettes()[theme_].ink, alpha); }
+
+    // Settings the window follows; also changed by voice commands and the Settings window.
+    void LoadAmbience() {
+        theme_ = PaletteIndex(db_.GetSetting("ui.theme", "default"));
+        pill_.SetInk(Palettes()[theme_].ink);
+        cues_ = db_.GetSettingInt("audio.cues", 0) != 0;
+        ambient_dim_ = db_.GetSettingInt("ambient.dim", 1) != 0;
+        ambient_quotes_ = db_.GetSettingInt("ambient.quotes", 0) != 0;
+        idle_after_ = 60.0f * (std::max)(1, db_.GetSettingInt("ambient.idle_minutes", 5));
+        quote_every_ = 60.0f * (std::max)(5, db_.GetSettingInt("ambient.quote_minutes", 30));
+    }
+
+    // Rising tone for "on", falling for "off". Silent when off, at 0 volume or while quiet.
+    void Cue(bool on) {
+        const float volume = audio_.GetOutputVolume();
+        if (!cues_ || volume <= 0.001f || brain_.QuietSeconds()) return;
+        PlaySoundW(nullptr, nullptr, 0); // the buffer must not be in use while it changes
+        cue_ = CueWav(on ? 520.0f : 700.0f, on ? 700.0f : 520.0f, volume);
+        PlaySoundW(reinterpret_cast<LPCWSTR>(cue_.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    }
+
+    void UserDidSomething() { idle_for_ = 0.0f; ambient_text_.clear(); }
+
+    void UpdateAmbience(float dt, bool input) {
+        const bool heard = voice_mode_ && listener_.UserActive();
+        if (heard != was_heard_) Cue(heard);
+        was_heard_ = heard;
+
+        POINT at{};
+        GetCursorPos(&at);
+        if ((at.x != ambient_mouse_.x || at.y != ambient_mouse_.y) && WindowFromPoint(at) == hwnd_) UserDidSomething();
+        ambient_mouse_ = at;
+        // A quote of our own must not count as activity.
+        if (ambient_speaking_ && !speech_.IsSpeaking() && ambient_left_ <= 0.0f) ambient_speaking_ = false;
+        if (input || (speech_.IsSpeaking() && !ambient_speaking_)) UserDidSomething();
+        else idle_for_ += dt;
+
+        const bool idle = idle_for_ >= idle_after_;
+        const float target = idle && ambient_dim_ ? 1.0f : 0.0f;
+        dim_ += (target - dim_) * (std::min)(1.0f, dt * (target > dim_ ? 0.5f : 12.0f));
+
+        ambient_left_ -= dt;
+        if (ambient_left_ <= 0.0f) ambient_text_.clear();
+        since_quote_ += dt;
+        if (!idle || !ambient_quotes_ || since_quote_ < quote_every_ || brain_.QuietSeconds() || music_.IsPlaying()) return;
+        since_quote_ = 0.0f;
+        const ToolResult quote = quotes_.GetQuote("");
+        if (!quote.ok) return;
+        ambient_text_ = quote.output;
+        ambient_left_ = SpeechEngine::ReadingMs(quote.output.size()) / 1000.0f + 2.0f;
+        if (audio_.GetOutputVolume() <= 0.001f) return; // shown only
+        const std::string id = db_.GetSetting("audio.output_device_id", "default");
+        ambient_speaking_ = true;
+        speech_.Speak(quote.output, db_.GetSetting("tts.voice_id", "af_sky"), db_.GetSettingFloat("tts.speed", 1.0f),
+            std::wstring(id.begin(), id.end()));
+    }
+
+    void BackUpMemory() {
+        const std::string folder = db_.Snapshot();
+        const std::string text = folder.empty() ? "The backup failed: " + db_.LastError() : "Memory saved to " + folder;
+        MessageBoxA(hwnd_, text.c_str(), "OS1E backup", folder.empty() ? MB_ICONERROR : MB_ICONINFORMATION);
+    }
+
     float DipScale() const { return 96.0f / GetDpiForWindow(hwnd_); }
 
     // Voice when a usable microphone exists, otherwise the text pill. Never an error.
@@ -277,6 +348,7 @@ public:
         if (on == manual_text_ || (on && !voice_mode_)) return;
         manual_text_ = on;
         ShowPointer();
+        Cue(on);
         if (on) {
             muted_before_ = audio_.IsMicMuted();
             audio_.SetMicMuted(true);
@@ -357,6 +429,7 @@ public:
                 config_age_ = 0.0f;
                 UpdateInputMode(); // the input setting can change in Settings
                 LoadCaptions();
+                LoadAmbience();
                 ApplyOutputDevice();
                 echo_.SetEnabled(db_.GetSettingInt("audio.aec_enabled", 1) != 0);
                 listener_.Configure(db_.GetSettingFloat("vad.threshold", 0.5f),
@@ -452,6 +525,7 @@ private:
             UpdateInputMode();
             return 0;
         case WM_KEYDOWN:
+            UserDidSomething();
             // While typing, letters belong to the pill; shortcuts need Ctrl.
             if (TextMode()) {
                 const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
@@ -513,6 +587,17 @@ private:
             case IDM_DEBUG:
                 show_debug_ = !show_debug_;
                 debug_age_ = 1.0f;
+                break;
+            case IDM_SHUFFLE:
+            case IDM_REPEAT_ONE: {
+                std::string ignored;
+                if (LOWORD(wParam) == IDM_SHUFFLE) music_.Control(music_.ShuffleOn() ? "shuffle_off" : "shuffle_on", "", ignored);
+                else music_.Control(music_.RepeatOne() ? "repeat_off" : "repeat_on", "", ignored);
+                Cue(true);
+                break;
+            }
+            case IDM_BACKUP:
+                BackUpMemory();
                 break;
             case IDM_EXIT:
                 PostQuitMessage(0);
@@ -661,7 +746,10 @@ private:
             L"\nCamera " + (CameraBusy() ? L"capturing" : L"idle") + L"   AEC " + (echo_.Active() ? L"on" : L"off") +
             L"   Visualizer " + visual_source_ + (chrome_ < 0.5f ? L" (quiet screen)" : L"") + L"   Last vision " +
             (thought.vision_source.empty() ? std::wstring(L"none") : widen(thought.vision_source)) +
-            L"\nMusic " + widen(music_.StatusText());
+            L"\nMusic " + widen(music_.StatusText()) + L"\nTheme " + Palettes()[theme_].label + L"   Idle " +
+            std::to_wstring(static_cast<int>(idle_for_)) + L" s" + (idle_for_ >= idle_after_ ? L" (ambient)" : L"") +
+            (brain_.QuietSeconds() ? L"   Quiet " + std::to_wstring(brain_.QuietSeconds() / 60) + L" min " +
+                std::to_wstring(brain_.QuietSeconds() % 60) + L" s left" : std::wstring());
 
         if (activity != debug_activity_text_) {
             debug_activity_text_ = activity;
@@ -716,14 +804,14 @@ private:
         DWRITE_TEXT_METRICS size{};
         debug_telemetry_->GetMetrics(&size);
         const float split = (std::max)(10.0f, limit - size.height);
-        brush_->SetColor(D2D1::ColorF(0.953f, 0.875f, 0.824f, 1.0f));
+        brush_->SetColor(Ink(1.0f));
         rt_->PushAxisAlignedClip(D2D1::RectF(0, 8.0f, w, split - 8.0f), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         rt_->DrawTextLayout(D2D1::Point2F(16.0f, 10.0f), debug_activity_.Get(), brush_.Get());
         rt_->PopAxisAlignedClip();
         rt_->PushAxisAlignedClip(D2D1::RectF(0, split, w, limit), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         rt_->DrawTextLayout(D2D1::Point2F(16.0f, split), debug_telemetry_.Get(), brush_.Get());
         rt_->PopAxisAlignedClip();
-        brush_->SetColor(D2D1::ColorF(0.953f, 0.875f, 0.824f, 0.3f));
+        brush_->SetColor(Ink(0.3f));
         rt_->DrawLine(D2D1::Point2F(16.0f, split - 4.0f), D2D1::Point2F(w - 16.0f, split - 4.0f), brush_.Get(), 1.0f);
     }
 
@@ -741,9 +829,14 @@ private:
         AppendMenuW(menu, MF_STRING | (speech_.Captions() ? MF_CHECKED : 0), IDM_CAPTIONS, L"Captions (T)");
         AppendMenuW(menu, MF_STRING | (show_debug_ ? MF_CHECKED : 0), IDM_DEBUG, L"Debug Info (D)");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING | (music_.ShuffleOn() ? MF_CHECKED : 0), IDM_SHUFFLE, L"Music Shuffle");
+        AppendMenuW(menu, MF_STRING | (music_.RepeatOne() ? MF_CHECKED : 0), IDM_REPEAT_ONE, L"Music Repeat One");
+        AppendMenuW(menu, MF_STRING, IDM_BACKUP, L"Back Up Memory");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, IDM_EXIT, L"Exit OS1E");
 
         SetForegroundWindow(hwnd_);
+        UserDidSomething();
         ShowPointer(); // the menu loop runs no frames, so it stays visible until closed
         TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
         DestroyMenu(menu);
@@ -787,6 +880,10 @@ private:
             visual_source_ = L"idle";
         }
         out_amp_ += (target_out - out_amp_) * (std::min)(1.0f, dt * 14.0f);
+        UpdateAmbience(dt, input);
+        // Idle: the same waves, moving more slowly with a deeper, calmer breath.
+        wave_time_ += dt * (1.0f - 0.7f * dim_);
+        breath_phase_ += dt * (1.6f - 0.8f * dim_);
 
         // Undisturbed music: the mic line and version label fade away. Any exchange brings them
         // back at once, and they stay for a few seconds so short pauses do not flicker.
@@ -797,8 +894,7 @@ private:
     }
 
     // Visualizer-coloured text on the app background between the two bands, one sentence at a time.
-    void DrawCaption(float w, float top, float bottom, float h) {
-        const std::string text = speech_.Caption();
+    void DrawCaption(const std::string& text, float w, float top, float bottom, float h) {
         if (text.empty() || !dwrite_ || w < 120.0f || bottom - top < 16.0f) return;
         const float width = (std::min)(w - 80.0f, 900.0f), room = bottom - top;
 
@@ -825,7 +921,7 @@ private:
             caption_room_ = room;
         }
         if (!caption_layout_) return;
-        brush_->SetColor(D2D1::ColorF(0.953f, 0.875f, 0.824f)); // visualizer cream
+        brush_->SetColor(Ink()); // visualizer cream
         rt_->PushAxisAlignedClip(D2D1::RectF(0, top, w, bottom), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         const float y = top + (std::max)(0.0f, (room - caption_height_) / 2.0f);
         rt_->DrawTextLayout(D2D1::Point2F((w - width) / 2.0f, y), caption_layout_.Get(), brush_.Get());
@@ -834,7 +930,7 @@ private:
 
     void Render() {
         if (IsIconic(hwnd_) || FAILED(CreateDeviceResources())) return;
-        if (!brush_ && FAILED(rt_->CreateSolidColorBrush(D2D1::ColorF(0.953f, 0.875f, 0.824f), &brush_))) return;
+        if (!brush_ && FAILED(rt_->CreateSolidColorBrush(Ink(), &brush_))) return;
         const D2D1_SIZE_F area = rt_->GetSize();
         if (area.width < 1.0f || area.height < 1.0f) return;
 
@@ -846,8 +942,8 @@ private:
         // 1. Terracotta radial vignette background (#C94E30 center -> #A8391E edges)
         ComPtr<ID2D1GradientStopCollection> stops;
         D2D1_GRADIENT_STOP gstops[2] = {
-            { 0.0f, D2D1::ColorF(0.788f, 0.306f, 0.188f, 1.0f) }, // #C94E30
-            { 1.0f, D2D1::ColorF(0.659f, 0.224f, 0.118f, 1.0f) }  // #A8391E
+            { 0.0f, D2D1::ColorF(Palettes()[theme_].center) },
+            { 1.0f, D2D1::ColorF(Palettes()[theme_].edge) }
         };
         if (SUCCEEDED(rt_->CreateGradientStopCollection(gstops, 2, stops.GetAddressOf()))) {
             ComPtr<ID2D1RadialGradientBrush> bg_brush;
@@ -859,20 +955,20 @@ private:
         }
 
         // 2. Subtle 1px hairline inner stroke rgba(243, 223, 210, 0.14)
-        brush_->SetColor(D2D1::ColorF(0.953f, 0.875f, 0.824f, 0.14f));
+        brush_->SetColor(Ink(0.14f));
         rt_->DrawRectangle(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), brush_.Get(), 1.0f);
 
         // 3. Top Analyzer (Output / Assistant Voice) — multi-loop sinusoidal infinity signature
         const float out_cx = w * 0.5f;
         const float out_cy = h * 0.40f;
-        const float breath = 0.18f + 0.05f * std::sin(time_sec_ * 1.6f) + out_amp_ * 0.85f;
+        const float breath = 0.18f + (0.05f + 0.05f * dim_) * std::sin(breath_phase_) + out_amp_ * 0.85f;
 
         for (int layer = 0; layer < 3; ++layer) {
             float alpha = (layer == 0) ? 0.92f : (layer == 1 ? 0.38f : 0.16f);
             float stroke_w = (layer == 0) ? 2.2f : (layer == 1 ? 4.5f : 8.0f);
-            float phase = time_sec_ * (1.8f + layer * 0.35f) + layer * 0.6f;
+            float phase = wave_time_ * (1.8f + layer * 0.35f) + layer * 0.6f;
 
-            brush_->SetColor(D2D1::ColorF(0.953f, 0.875f, 0.824f, alpha));
+            brush_->SetColor(Ink(alpha));
 
             ComPtr<ID2D1PathGeometry> path;
             factory_->CreatePathGeometry(path.GetAddressOf());
@@ -902,7 +998,7 @@ private:
         const float mic_width = w * 0.64f;
 
         float mic_alpha = chrome_ * (audio_.IsMicMuted() ? 0.22f : (0.55f + 0.40f * mic_amp_));
-        brush_->SetColor(D2D1::ColorF(0.953f, 0.875f, 0.824f, mic_alpha));
+        brush_->SetColor(Ink(mic_alpha));
 
         ComPtr<ID2D1PathGeometry> mic_path;
         factory_->CreatePathGeometry(mic_path.GetAddressOf());
@@ -924,7 +1020,9 @@ private:
         }
 
         // The overlay keeps clear of a caption strip and the pill, which are drawn above it.
-        const bool captioned = speech_.Captions() && !speech_.Caption().empty();
+        std::string words = speech_.Captions() ? speech_.Caption() : std::string();
+        if (words.empty()) words = ambient_text_;
+        const bool captioned = !words.empty();
         float caption_top = h * 0.53f, caption_bottom = TextMode() ? h * 0.76f - 26.0f : h * 0.72f;
         if (show_debug_) {
             float limit = DebugLimit(h);
@@ -936,14 +1034,19 @@ private:
             DrawDebugOverlay(w, h, limit);
         }
         if (TextMode()) pill_.Draw(rt_.Get(), version_font_.Get(), w, h, std::fmod(time_sec_, 1.0f) < 0.55f);
-        if (captioned) DrawCaption(w, caption_top, caption_bottom, h);
+        if (captioned) DrawCaption(words, w, caption_top, caption_bottom, h);
 
         // 5. App name and version, bottom-left corner
-        brush_->SetColor(D2D1::ColorF(0.953f, 0.875f, 0.824f, 0.65f * chrome_));
+        brush_->SetColor(Ink(0.65f * chrome_));
         if (version_font_) {
             const wchar_t* label = OS1E_NAME L" v" OS1E_VERSION;
             rt_->DrawText(label, static_cast<UINT32>(wcslen(label)), version_font_.Get(),
                 D2D1::RectF(12.0f, h - 24.0f, 220.0f, h - 6.0f), brush_.Get());
+        }
+
+        if (dim_ > 0.001f) {
+            brush_->SetColor(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.28f * dim_));
+            rt_->FillRectangle(D2D1::RectF(0, 0, w, h), brush_.Get());
         }
 
         HRESULT hr = rt_->EndDraw();
@@ -995,6 +1098,16 @@ private:
     ComPtr<IDWriteTextLayout> debug_activity_, debug_telemetry_;
 
     float time_sec_ = 0.0f;
+    float wave_time_ = 0.0f, breath_phase_ = 0.0f;
+    int theme_ = 0;
+    bool cues_ = false, ambient_dim_ = true, ambient_quotes_ = false;
+    bool was_heard_ = false, ambient_speaking_ = false;
+    float idle_for_ = 0.0f, idle_after_ = 300.0f, dim_ = 0.0f;
+    float since_quote_ = 0.0f, quote_every_ = 1800.0f, ambient_left_ = 0.0f;
+    std::string ambient_text_;
+    std::vector<uint8_t> cue_;
+    POINT ambient_mouse_{};
+    BuiltinTools quotes_{ db_ }; // own instance: the brain's runs on another thread
     float mic_amp_ = 0.0f;
     float out_amp_ = 0.0f;
     float chrome_ = 1.0f, quiet_for_ = 0.0f; // mic line and version label opacity

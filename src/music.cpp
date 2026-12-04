@@ -149,6 +149,19 @@ std::vector<MusicPlayer::Track> MusicPlayer::Scan() {
     return found;
 }
 
+void MusicPlayer::Reorder() {
+    if (playlist_.empty()) return;
+    const std::wstring current = playlist_[index_].path;
+    if (shuffle_.load()) {
+        std::shuffle(playlist_.begin(), playlist_.end(), Random());
+    } else {
+        std::sort(playlist_.begin(), playlist_.end(), [](const Track& a, const Track& b) { return a.path < b.path; });
+    }
+    for (size_t i = 0; i < playlist_.size(); ++i) {
+        if (playlist_[i].path == current) index_ = i;
+    }
+}
+
 bool MusicPlayer::Control(const std::string& action, const std::string& query, std::string& out) {
     // Walk the folder before taking the lock the UI and audio threads use.
     std::vector<Track> found;
@@ -170,20 +183,28 @@ bool MusicPlayer::Control(const std::string& action, const std::string& query, s
             out = "No track matches " + query + ".";
             return false;
         }
-        std::shuffle(tracks.begin(), tracks.end(), Random());
+        std::sort(tracks.begin(), tracks.end(), [](const Track& a, const Track& b) { return a.path < b.path; });
+        if (shuffle_.load()) std::shuffle(tracks.begin(), tracks.end(), Random());
         playlist_ = std::move(tracks);
         index_ = 0;
         playing_ = true;
         paused_ = false;
         ++change_;
         out = "Playing " + playlist_[0].name;
+    } else if (action == "shuffle_on" || action == "shuffle_off") {
+        shuffle_.store(action == "shuffle_on");
+        Reorder();
+        out = shuffle_.load() ? "Shuffle is on." : "Shuffle is off.";
+    } else if (action == "repeat_on" || action == "repeat_off") {
+        repeat_one_.store(action == "repeat_on");
+        out = repeat_one_.load() ? "Repeat one is on." : "Repeat one is off.";
     } else if (action == "status") {
         const size_t count = found.size();
         if (!count) out = "empty: there are no audio files in the music folder.";
         else if (!playing_) out = "Nothing is playing. " + std::to_string(count) + " tracks are available.";
         else out = (paused_ ? "Paused: " : "Playing: ") + playlist_[index_].name;
     } else if (action != "next" && action != "pause" && action != "resume" && action != "stop") {
-        out = "Action must be play, next, pause, resume, stop or status.";
+        out = "Unknown music action.";
         return false;
     } else if (!playing_) {
         out = "Nothing is playing.";
@@ -206,9 +227,12 @@ bool MusicPlayer::Control(const std::string& action, const std::string& query, s
 
 std::string MusicPlayer::StatusText() {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!playing_) return "stopped";
-    return (paused_ ? "paused " : "playing ") + playlist_[index_].name + "  (gain " +
-        std::to_string(static_cast<int>(gain_.load() * 100.0f + 0.5f)) + "%)";
+    const std::string modes = std::string(", shuffle ") + (shuffle_.load() ? "on" : "off") + ", repeat one " +
+        (repeat_one_.load() ? "on" : "off");
+    if (!playing_) return "stopped" + modes;
+    const std::wstring& path = playlist_[index_].path;
+    return (paused_ ? "paused " : "playing ") + Utf8(path.substr(path.find_last_of(L'\\') + 1)) + "  (gain " +
+        std::to_string(static_cast<int>(gain_.load() * 100.0f + 0.5f)) + "%)" + modes;
 }
 
 void MusicPlayer::ThreadProc() {
@@ -305,7 +329,7 @@ void MusicPlayer::ThreadProc() {
                 std::lock_guard<std::mutex> lock(mutex_);
                 if (change == change_.load() && playing_) {
                     if (!reader && ++failures >= static_cast<int>(playlist_.size())) playing_ = false; // nothing decodes
-                    else index_ = (index_ + 1) % playlist_.size();
+                    else if (!reader || !repeat_one_.load()) index_ = (index_ + 1) % playlist_.size();
                     ++change_;
                 }
             }

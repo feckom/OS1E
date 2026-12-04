@@ -22,6 +22,7 @@ public:
     // Hands over the message and clears the pill.
     void Take(std::string& text, std::wstring& image);
 
+    void SetInk(unsigned rgb) { ink_ = rgb; }
     void Draw(ID2D1RenderTarget* target, IDWriteTextFormat* font, float width, float height, bool caret);
     bool Contains(float x, float y) const;
     bool OnAttachButton(float x, float y) const;
@@ -29,6 +30,7 @@ public:
 private:
     std::wstring text_, image_;
     D2D1_RECT_F rect_{};
+    unsigned ink_ = 0xF3DFD2;
     Microsoft::WRL::ComPtr<IDWriteFactory> dwrite_;
     Microsoft::WRL::ComPtr<IDWriteTextLayout> layout_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;

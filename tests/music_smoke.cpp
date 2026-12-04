@@ -47,7 +47,12 @@ int main() {
     Check(back > full * 0.9f, "restores full volume");
     Check(player.Control("pause", "", out) && player.StatusText().rfind("paused", 0) == 0, "pause");
     Check(player.Control("resume", "", out) && player.Control("next", "", out), "resume and next");
-    Check(player.Control("stop", "", out) && player.StatusText() == "stopped", "stop");
+    Check(player.Control("stop", "", out) && player.StatusText().rfind("stopped", 0) == 0, "stop");
+    Check(player.Control("shuffle_off", "", out) && !player.ShuffleOn() && player.Control("repeat_on", "", out) &&
+          player.RepeatOne(), "shuffle and repeat toggles");
+    Check(player.Control("play", "calm", out), "play with repeat one");
+    Sleep(4500); // longer than the test tone
+    Check(player.StatusText().find("calm_test_tone.wav") != std::string::npos, "status names the file");
     player.Shutdown();
     printf(failures ? "FAILED\n" : "PASS\n");
     return failures ? 1 : 0;

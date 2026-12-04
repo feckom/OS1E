@@ -3,6 +3,16 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.14] - 2026-12-04
+### Added
+- Colour themes (terracotta, night, focus, calm), from Settings or by voice.
+- Ambient idle state with gentle dimming and slower breathing; optional occasional quotes.
+- Quiet timer, quick notes and reminders, shuffle and repeat one, optional soft audio cues.
+- Memory backup to `memory/snapshots/`.
+
+### Fixed
+- Asking for the time gives only the time; asking for the date or day gives only the date.
+
 ## [0.2.13] - 2026-12-04
 ### Changed
 - In fullscreen the pointer now hides only after 2.5 s without mouse use and returns on movement, typing,
@@ -169,3 +179,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 06:58] v0.2.11 (Changed) feat: hide mic line and version label during undisturbed music
 - [2026-12-04 07:03] v0.2.12 (Changed) feat: hide the mouse pointer in fullscreen
 - [2026-12-04 07:06] v0.2.13 (Changed) feat: fullscreen pointer hides only when the mouse is idle
+- [2026-12-04 07:18] v0.2.14 (Added) feat: themes, ambient idle, quiet timer, notes, music toggles, cues, backup, time/date only

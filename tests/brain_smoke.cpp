@@ -38,6 +38,12 @@ static ULONGLONG TimedShutdown(Brain& brain) {
     return ms;
 }
 
+static int Year() {
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    return now.wYear;
+}
+
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     CreateDirectoryA(".cache\\brain_test", nullptr);
@@ -167,6 +173,11 @@ int main() {
         auto used = [&](const char* tool) {
             return Count(db, (std::string("SELECT count(*) FROM tool_logs WHERE tool_name='") + tool + "' AND status LIKE 'ok%';").c_str()) > 0;
         };
+        const std::string clock = Ask(brain, "What time is it?");
+        Check(clock.find(':') != std::string::npos && clock.find("20") != 0 && !Has(clock, "day") &&
+              clock.find(std::to_string(Year())) == std::string::npos, "time only, without the date");
+        const std::string today = Ask(brain, "What's the date?");
+        Check(today.find(std::to_string(Year())) != std::string::npos && today.find(':') == std::string::npos, "date only, without the time");
         Ask(brain, "What time is it right now? Use your clock tool.");
         Check(used("get_current_datetime"), "model calls datetime");
         Ask(brain, "What is the weather like today?");
@@ -215,6 +226,11 @@ int main() {
         Check(!Brain::RequiredTool("does it seem like my outlook on the screenplay") &&
               !Brain::RequiredTool("what do you seem to think") &&
               std::string(Brain::RequiredTool("what's on my screen?")) == "look_screen", "tool phrases need whole words");
+        Ask(brain, "Be quiet for 20 minutes.");
+        Check(brain.QuietSeconds() > 1100 && used("quiet_mode"), "quiet timer set");
+        Ask(brain, "Note: buy stamps.");
+        Check(brain.QuietSeconds() == 0 && db.Json("SELECT content FROM tasks_reminders WHERE content LIKE 'Note:%';", {}) ==
+            "Note: buy stamps", "note captured, speaking again ends quiet");
         Ask(brain, "Read me a quote.");
         Check(used("get_quote"), "model reads a quote");
         Check(!brain.GetStatus().tools.empty(), "tool use visible to debug view");

@@ -341,6 +341,26 @@ bool Database::ClearMemory(bool episodes_sessions, bool facts, bool tasks, bool 
     return false;
 }
 
+std::string Database::Snapshot(const std::string& root, const std::string& quotes) {
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    char stamp[32]{};
+    sprintf_s(stamp, "%04u%02u%02u_%02u%02u%02u", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
+    CreateDirectoryA(root.c_str(), nullptr);
+    std::string folder = root + "/" + stamp;
+    for (int i = 2; !CreateDirectoryA(folder.c_str(), nullptr); ++i) {
+        if (GetLastError() != ERROR_ALREADY_EXISTS || i > 50) return "";
+        folder = root + "/" + stamp + "_" + std::to_string(i);
+    }
+    // VACUUM INTO includes what is still only in the WAL.
+    if (!Run("VACUUM INTO ?1;", { folder + "/assistant.db" })) return "";
+    if (GetFileAttributesA(quotes.c_str()) != INVALID_FILE_ATTRIBUTES &&
+        !CopyFileA(quotes.c_str(), (folder + "/quotes.md").c_str(), TRUE)) {
+        return "";
+    }
+    return folder;
+}
+
 bool Database::Vacuum() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!db_) return false;

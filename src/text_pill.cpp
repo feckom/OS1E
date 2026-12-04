@@ -123,6 +123,8 @@ void TextPill::Draw(ID2D1RenderTarget* target, IDWriteTextFormat* font, float wi
     }
     ID2D1SolidColorBrush* brush = brush_.Get();
     if (!brush || !font) return;
+    const D2D1_COLOR_F cream = D2D1::ColorF(ink_);
+    brush->SetColor(cream);
     auto alpha = [&](float a) { brush->SetOpacity(a); };
     const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(rect_, 20.0f, 20.0f);
     alpha(0.14f);
