@@ -93,6 +93,10 @@ void WasapiAudioEngine::SetInputDevice(const std::wstring& device_id) {
     restart_capture_.store(true);
 }
 
+void WasapiAudioEngine::SetOutputDevice(const std::wstring& device_id) {
+    target_output_id_ = device_id;
+}
+
 void WasapiAudioEngine::CaptureThreadProc() {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 

@@ -22,7 +22,8 @@ $SrcFiles = @(
     (Join-Path $Root "src\gpu_info.cpp"),
     (Join-Path $Root "src\db.cpp"),
     (Join-Path $Root "src\audio_wasapi.cpp"),
-    (Join-Path $Root "src\settings_window.cpp")
+    (Join-Path $Root "src\settings_window.cpp"),
+    (Join-Path $Root "src\tools.cpp")
 ) -join '" "'
 
 $OutExe = Join-Path $BinDir "os1e.exe"
