@@ -2,10 +2,12 @@
 #include "brain.h"
 #include "ambient.h"
 #include "vision.h"
+#include "model_text.h"
 #include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <ctime>
+#include <set>
 #include <sstream>
 
 namespace os1e {
@@ -44,7 +46,8 @@ std::string FtsQuery(const std::string& text) {
 } // namespace
 
 // Removes Markdown, bullets and emoji so the voice reads cleanly.
-std::string Brain::CleanForSpeech(const std::string& text) {
+std::string Brain::CleanForSpeech(const std::string& raw) {
+    const std::string text = StripModelTags(raw);
     std::string out;
     bool line_start = true;
     for (size_t i = 0; i < text.size();) {
@@ -605,7 +608,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             return;
         }
         SetState("looking at the image");
-        seen = CleanForSpeech(DescribeImage(image, utterance));
+        seen = CleanForSpeech(CleanDescription(DescribeImage(image, utterance), utterance));
         if (seen.empty()) {
             Say("Sorry, I could not read that image.", generation);
             SetState("ready");
@@ -644,10 +647,18 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
     const auto start = std::chrono::steady_clock::now();
     std::string reply, pending;
     bool spoke = false;
+    bool looped = false;                // the model started saying the same thing again
+    std::set<std::string> sentences;    // of this turn
     auto flush = [&](size_t length) {
         const std::string sentence = CleanForSpeech(pending.substr(0, length));
         pending.erase(0, length);
-        if (sentence.empty() || generation != generation_.load()) return;
+        if (sentence.empty() || looped || generation != generation_.load()) return;
+        const std::string key = SpokenKey(sentence);
+        if (key.size() >= 12 && !sentences.insert(key).second) {
+            looped = true;
+            Debug("LLM", "repetition: reply cut short");
+            return;
+        }
         if (!spoke) {
             std::lock_guard<std::mutex> lock(mutex_);
             status_.first_sentence_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -670,6 +681,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
         std::string round_raw_content;
         std::string deferred_promise;
         bool in_tool_tag = false;
+        ThinkFilter reasoning;
         // First round only: offer just the required tool, if it is available.
         std::string offered = round < 3 ? tools_.OfferedSchema() : std::string();
         const char* required = round == 0 && image.empty() ? RequiredTool(Lower(utterance)) : nullptr;
@@ -681,7 +693,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             if (forced) offered = only;
         }
         const std::string body = "{\"messages\":" + messages + ",\"stream\":true,\"temperature\":0.3,\"top_p\":0.8,"
-            "\"max_tokens\":" + (think ? "2048" : "400") + ",\"reasoning_format\":\"deepseek\","
+            "\"max_tokens\":" + (think ? "2048" : "300") + ",\"repeat_penalty\":1.1,\"reasoning_format\":\"deepseek\","
             "\"chat_template_kwargs\":{\"enable_thinking\":" + (think ? "true" : "false") + "}" +
             (offered.empty() ? std::string() : ",\"tools\":" + offered) +
             (forced ? ",\"tool_choice\":\"required\"" : "") + "}";
@@ -701,7 +713,13 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
                 calls[index].name += piece[2];
                 calls[index].arguments += piece[3];
             }
-            const std::string delta = db_.Json("SELECT json_extract(?1,'$.choices[0].delta.content');", { event });
+            bool drop_earlier = false;
+            const std::string delta = reasoning.Feed(
+                db_.Json("SELECT json_extract(?1,'$.choices[0].delta.content');", { event }), drop_earlier);
+            if (drop_earlier) {
+                pending.clear();
+                round_raw_content.clear();
+            }
             if (delta.empty()) return true;
             round_raw_content += delta;
             if (round_raw_content.find("<tool_call>") != std::string::npos) {
@@ -726,10 +744,15 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
                     ++i;
                 }
             }
-            return true;
+            return !looped; // returning false stops the generation
         };
         status = mock_stream ? mock_stream(body, on_line)
                              : llama_.Stream(L"/v1/chat/completions", body, on_line);
+        if (!looped && !in_tool_tag) pending += reasoning.Finish();
+        if (looped) {
+            pending.clear();
+            break;
+        }
         // Fallback: parse inline <tool_call>...</tool_call> blocks if llama-server did not extract them.
         if (status == 200 && calls.empty() && in_tool_tag) {
             size_t pos = 0;
@@ -780,6 +803,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
         }
 
         std::string requested, results, quote, started; // `started`: a track that is now playing
+        std::string started_view;
         for (const Call& call : calls) {
             if (generation != generation_.load()) break;
             {
@@ -823,6 +847,13 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
                 status_.vision_source = result.provider;
             }
             if (call.name == "get_quote" && result.ok) quote = result.output;
+            // What was seen is said as it is: a second model round tends to loop on it.
+            if (call.name.rfind("look_", 0) == 0 && result.ok) {
+                const size_t at = result.output.find("): ");
+                const std::string view = CleanDescription(
+                    at == std::string::npos ? result.output : result.output.substr(at + 3), utterance);
+                if (!view.empty()) started_view = "I see: " + view;
+            }
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 status_.tools.push_back(call.name + (result.ok ? " ok " : " FAILED ") +
@@ -846,6 +877,14 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
         // A quote is read verbatim, and a started track is confirmed in the player's own words:
         // the model has claimed failure after a successful start.
         if (quote.empty() && calls.size() == 1) quote = started;
+        if (!started_view.empty() && calls.size() == 1) {
+            pending = started_view;
+            // Sentence by sentence, so that the voice gets pieces of a usual length.
+            for (size_t at; (at = pending.find(". ")) != std::string::npos;) flush(at + 1);
+            flush(pending.size());
+            status = 200;
+            break;
+        }
         if (!quote.empty()) {
             pending = quote;
             flush(pending.size());

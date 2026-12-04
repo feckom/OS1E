@@ -3,6 +3,11 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.44] - 2026-12-04
+### Fixed
+- "What do you see?" is answered once as "I see: ..."; reasoning tags are no longer read aloud and a
+  repeating reply is cut off.
+
 ## [0.2.43] - 2026-12-04
 ### Added
 - Web search falls back to Wikipedia when DuckDuckGo refuses or fails.
@@ -344,3 +349,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 12:57] v0.2.41 (Changed) Guaranteed priority user interruption for voice barge-in and instant typing preemption
 - [2026-12-04 13:14] v0.2.42 (Fixed) fix: audit findings in stream abort, threading, bounds and cleanup
 - [2026-12-04 14:06] v0.2.43 (Added) feat: Wikipedia fallback when web search is refused or fails
+- [2026-12-04 14:19] v0.2.44 (Fixed) fix: vision repetition loop, think-tag leak and spoken I see answers

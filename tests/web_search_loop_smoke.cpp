@@ -1,6 +1,7 @@
 // Offline mock test for the web_search tool-call loop and empty lookup promise recovery.
 #include "brain.h"
 #include "../src/ambient.h"
+#include "../src/model_text.h"
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
@@ -288,6 +289,61 @@ int main() {
         Check(all && llm_rounds == 0, "every snapshot phrasing creates one and confirms it");
         Check(ParseCommand("I made a memory backup yesterday").kind == Command::None &&
               ParseCommand("Don't back up memory").kind == Command::None, "talk about backups does nothing");
+        brain.Shutdown();
+    }
+
+    // 8. Looking: spoken directly as "I see: ...", without echo, repetition or a second model round.
+    {
+        ThinkFilter filter;
+        bool drop = false, dropped = false;
+        std::string shown;
+        for (const char* piece : { "Hi <th", "ink>secret</thi", "nk> there. ", "a < b" }) shown += filter.Feed(piece, drop);
+        shown += filter.Finish();
+        Check(shown == "Hi  there. a < b", "split think tags are removed");
+        filter.Feed("more reasoning</think>", dropped);
+        Check(dropped && Brain::CleanForSpeech("reasoning</think> Hello.") == "Hello." &&
+              Brain::CleanForSpeech("<tool_call>{}</tool_call>Fine.") == "Fine.", "stray and left-over tags are removed");
+        Check(IsGenericLook("What do you see? Look at the camera.") && IsGenericLook("what's on my screen") &&
+              !IsGenericLook("What do you see on the mug?") && !IsGenericLook("what am I holding"), "generic look questions");
+
+        Database db;
+        db.Open(".cache/web_search_test/t.db");
+        db.StartSession();
+        Brain brain(db);
+        brain.Tools().can_look = [](const std::string&) { return true; };
+        brain.Tools().capture = [](const std::string&, std::wstring& path, std::string&) {
+            path = L".cache\\web_search_test\\none.bmp";
+            return true;
+        };
+        int rounds = 0;
+        bool loop = false;
+        brain.mock_stream = [&](const std::string&, const std::function<bool(const std::string&)>& on_line) -> int {
+            ++rounds;
+            if (!loop) {
+                on_line("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"v\",\"function\":{\"name\":\"look_camera\",\"arguments\":\"{}\"}}]}}]}");
+                return 200;
+            }
+            for (int i = 0; i < 50; ++i) {
+                if (!on_line("data: {\"choices\":[{\"delta\":{\"content\":\"The duck is yellow. \"}}]}")) return 200;
+            }
+            rounds = 1000; // never stopped
+            return 200;
+        };
+        std::vector<std::string> said;
+        brain.Start([&](const std::string& s) { said.push_back(s); });
+        // After Start, which installs the real one.
+        brain.Tools().describe = [](const std::wstring&, const std::string&) {
+            return std::string("What do you see? A yellow duck on a desk. What do you see? A yellow duck on a desk. </think>"
+                               "A yellow duck on a desk. A lamp.");
+        };
+        for (int i = 0; i < 100 && !brain.IsReady(); ++i) Sleep(20);
+        const std::string seen = Ask(brain, said, "What do you see?");
+        Check(Has(seen, "i see: ") && !Has(seen, "what do you see?") && !Has(seen, "think") && Has(seen, "a lamp.") &&
+              seen.find("yellow duck") == seen.rfind("yellow duck") && rounds == 1, "look answer is spoken once as I see");
+        loop = true;
+        rounds = 0;
+        const std::string again = Ask(brain, said, "Tell me about ducks.");
+        Check(rounds == 1 && again.find("duck is yellow") == again.rfind("duck is yellow"), "a repeating reply is cut off");
         brain.Shutdown();
     }
 
