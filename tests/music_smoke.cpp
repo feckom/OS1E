@@ -29,14 +29,20 @@ static void WriteTone(const char* path) {
 int main() {
     CreateDirectoryA(".cache\\music_test", nullptr);
     DeleteFileA(".cache\\music_test\\calm_test_tone.wav");
+    DeleteFileA(".cache\\music_test\\grimes_test_tone.wav");
     std::atomic<bool> duck{ false };
     MusicPlayer player;
     player.Start([&] { return duck.load(); }, [] { return 0.02f; }, L".cache\\music_test");
     std::string out;
-    Check(player.Control("play", "", out) && out.rfind("empty", 0) == 0, "empty folder reports empty");
+    Check(!player.Control("play", "", out) && out.rfind("empty", 0) == 0, "empty folder reports empty");
     WriteTone(".cache\\music_test\\calm_test_tone.wav");
     Check(!player.Control("play", "polka", out), "unmatched query");
-    Check(player.Control("play", "calm", out) && out == "Playing calm test tone", "play by name");
+    Check(player.Control("play", "calm", out) && out == "Now playing: calm test tone.", "play by name");
+    Check(player.Control("play", "", out) && out == "Now playing: calm test tone.", "play without a query names the track");
+    WriteTone(".cache\\music_test\\grimes_test_tone.wav");
+    Check(player.Control("play", "Grimes", out) && out == "Now playing: grimes test tone.", "play Grimes names the track");
+    DeleteFileA(".cache\\music_test\\grimes_test_tone.wav"); // may still be open; removed again at the next start
+    Check(player.Control("play", "calm", out), "back to the test tone");
     Sleep(900);
     const float full = player.OutputRms();
     duck = true;
@@ -53,7 +59,7 @@ int main() {
     Check(player.Seek(-100.0, at, length) && at == 0.0, "seek clamps to the start");
     Check(player.Control("pause", "", out) && player.StatusText().rfind("paused", 0) == 0, "pause");
     Check(player.Control("resume", "", out) && player.Control("next", "", out), "resume and next");
-    Check(player.Control("previous", "", out) && player.Control("restart", "", out) && out.rfind("Playing", 0) == 0,
+    Check(player.Control("previous", "", out) && player.Control("restart", "", out) && out.rfind("Now playing: ", 0) == 0,
         "previous and restart");
     {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);

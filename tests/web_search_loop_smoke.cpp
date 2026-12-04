@@ -215,6 +215,34 @@ int main() {
         brain.Shutdown();
     }
 
+    // 6. A started track is confirmed from the tool result; a failed one is left to the model.
+    for (const bool works : { true, false }) {
+        Database db;
+        db.Open(".cache/web_search_test/t.db");
+        db.StartSession();
+        Brain brain(db);
+        brain.Tools().music = [works](const std::string&, const std::string&, std::string& out) {
+            out = works ? "Now playing: grimes test tone." : "No track matches polka.";
+            return works;
+        };
+        int llm_rounds = 0;
+        brain.mock_stream = [&](const std::string&, const std::function<bool(const std::string&)>& on_line) -> int {
+            if (++llm_rounds == 1) {
+                on_line("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"m\",\"function\":{\"name\":\"music_control\",\"arguments\":\"{\\\"action\\\":\\\"play\\\"}\"}}]}}]}");
+                return 200;
+            }
+            on_line("data: {\"choices\":[{\"delta\":{\"content\":\"I'm sorry, but I couldn't play it.\"}}]}");
+            return 200;
+        };
+        std::vector<std::string> said;
+        brain.Start([&](const std::string& s) { said.push_back(s); });
+        for (int i = 0; i < 100 && !brain.IsReady(); ++i) Sleep(20);
+        const std::string reply = Ask(brain, said, "Play grimes.");
+        if (works) Check(Has(reply, "now playing: grimes test tone") && !Has(reply, "sorry"), "started track is confirmed");
+        else Check(Has(reply, "couldn't") && llm_rounds == 2, "failed playback still reaches the model");
+        brain.Shutdown();
+    }
+
     printf(failures ? "FAILED\n" : "PASS\n");
     return failures ? 1 : 0;
 }

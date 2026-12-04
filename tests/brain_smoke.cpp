@@ -197,13 +197,15 @@ int main() {
         std::string music_action;
         brain.Tools().music = [&](const std::string& action, const std::string&, std::string& out) {
             music_action = action;
-            out = "Playing test song";
+            out = "Now playing: grimes test song.";
             return true;
         };
         Ask(brain, "I was listening to some great music yesterday.");
         Check(music_action.empty(), "talking about music does not play it");
         Ask(brain, "Play some music.");
         Check(music_action == "play", "model starts music");
+        const std::string played = Ask(brain, "Play Grimes.");
+        Check(Has(played, "now playing") && !Has(played, "sorry") && !Has(played, "couldn't"), "playback is confirmed");
         Ask(brain, "Stop the music.");
         Check(music_action == "stop", "model stops music");
         Ask(brain, "Are you online?");

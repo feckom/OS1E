@@ -182,7 +182,7 @@ bool MusicPlayer::Control(const std::string& action, const std::string& query, s
         std::vector<Track> tracks = std::move(found);
         if (tracks.empty()) {
             out = "empty: there are no audio files in the music folder.";
-            return true;
+            return false; // nothing started
         }
         std::istringstream words(Words(query));
         for (std::string word; words >> word;) {
@@ -201,7 +201,7 @@ bool MusicPlayer::Control(const std::string& action, const std::string& query, s
         playing_ = true;
         paused_ = false;
         ++change_;
-        out = "Playing " + playlist_[0].name;
+        out = "Now playing: " + playlist_[0].name + ".";
     } else if (action == "shuffle_on" || action == "shuffle_off") {
         shuffle_.store(action == "shuffle_on");
         Reorder();
@@ -224,12 +224,12 @@ bool MusicPlayer::Control(const std::string& action, const std::string& query, s
         index_ = (index_ + 1) % playlist_.size();
         paused_ = false;
         ++change_;
-        out = "Playing " + playlist_[index_].name;
+        out = "Now playing: " + playlist_[index_].name + ".";
     } else if (action == "previous" || action == "restart") {
         if (action == "previous") index_ = (index_ + playlist_.size() - 1) % playlist_.size();
         paused_ = false;
         ++change_; // reopens the file from the start
-        out = "Playing " + playlist_[index_].name;
+        out = "Now playing: " + playlist_[index_].name + ".";
     } else if (action == "stop") {
         playing_ = paused_ = false;
         ++change_;
