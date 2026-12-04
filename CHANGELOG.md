@@ -449,3 +449,6 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 - [2026-12-04 23:26] v0.2.67 (Fixed) fix: Appearance card on the Screen tab holds its last hint
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+- [2026-12-04 23:34] v0.2.68 (Changed) ui: on-screen clock 20 percent smaller
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>

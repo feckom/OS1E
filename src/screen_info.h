@@ -112,7 +112,7 @@ inline void DrawScreenInfo(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, ID2D1B
     if (info.time) {
         wchar_t text[8]{};
         swprintf_s(text, L"%02u:%02u", now.wHour, now.wMinute);
-        clock = make(text, (std::max)(28.0f, h * 0.14f), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        clock = make(text, (std::max)(22.4f, h * 0.112f), DWRITE_FONT_WEIGHT_SEMI_BOLD);
     }
     if (info.date) {
         wchar_t text[100]{};
