@@ -67,7 +67,7 @@ std::string DescribeImage(const std::wstring& image_path, const std::string& que
     if (!json.Open(":memory:")) return "";
     const std::string prompt = VisionPrompt(question);
     const std::string body = json.Json(
-        "SELECT json_object('temperature', 0.1, 'max_tokens', 200, 'repeat_penalty', 1.15, 'messages', json_array(json_object('role','user',"
+        "SELECT json_object('temperature', 0.1, 'max_tokens', 200, 'repeat_penalty', 1.15, 'presence_penalty', 0.5, 'messages', json_array(json_object('role','user',"
         "'content', json_array(json_object('type','image_url','image_url', json_object('url', ?)),"
         "json_object('type','text','text', ?)))));",
         { "data:image/png;base64," + Base64(bytes), prompt }); // the decoder sniffs the real format

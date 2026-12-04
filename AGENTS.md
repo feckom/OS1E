@@ -19,8 +19,9 @@
 - **VAD**: Silero VAD (models/vad/)
 - **STT**: CUDA Whisper (models/whisper/)
 - **LLM**: CUDA Qwen3-4B GGUF (models/llm/, default /no_think, plain spoken text without Markdown/emojis)
+- **Reply guards** (src/model_text.h): repeat/presence penalties and bounded max_tokens; <think> and tool tags never reach TTS; a repeated sentence ends generation; a successful look is spoken directly as "I see: ..." with no second LLM round
 - **Vision**: Optional VisionPsy2 GGUF + mmproj (models/visual/) invoked on-demand
-- **TTS**: Kokoro TTS streaming sentence-by-sentence with instant arge-in
+- **TTS**: Kokoro TTS streaming sentence-by-sentence with bounded lookahead synthesis (`kMaxLookahead = 2` via `SynthProc` + `WorkerProc` in `src/speech.cpp`) and instant barge-in (generation guards + `Stop()` immediately discard in-flight/pre-synthesized audio)
 - **Built-in Tools**: get_current_datetime, get_weather (Open-Meteo), web_search, capture_and_analyze_image (conditional), memory_upsert_fact, memory_manage_task
 
 ## Workflow & Portability Rules

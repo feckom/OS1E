@@ -344,6 +344,12 @@ int main() {
         rounds = 0;
         const std::string again = Ask(brain, said, "Tell me about ducks.");
         Check(rounds == 1 && again.find("duck is yellow") == again.rfind("duck is yellow"), "a repeating reply is cut off");
+        brain.mock_stream = [](const std::string&, const std::function<bool(const std::string&)>& on_line) -> int {
+            for (int i = 0; i < 50 && on_line("data: {\"choices\":[{\"delta\":{\"content\":\"Yes. \"}}]}"); ++i) {}
+            return 200;
+        };
+        const std::string yes = Ask(brain, said, "Are ducks birds?");
+        Check(yes.find("yes") == yes.rfind("yes") && yes.find("Yes.") == yes.rfind("Yes."), "a short sentence repeated in a row is cut off");
         brain.Shutdown();
     }
 

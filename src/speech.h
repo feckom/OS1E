@@ -56,11 +56,19 @@ public:
     std::deque<std::string> RecentSpoken(); // last 3 texts queued, newest last
 
 private:
+    static constexpr size_t kMaxLookahead = 2;
     struct Job {
         std::string text, voice;
         float speed = 1.0f;
         std::wstring device;
     };
+    struct PreparedJob {
+        Job job;
+        std::vector<float> pcm;
+        bool silent = false;
+        unsigned generation = 0;
+    };
+    void SynthProc();
     void WorkerProc();
     void Play(const std::vector<float>& pcm, const std::wstring& device, unsigned generation);
 
@@ -69,6 +77,8 @@ private:
     std::mutex mutex_;
     std::condition_variable cv_;
     std::deque<Job> jobs_;
+    std::deque<PreparedJob> ready_;
+    bool synth_active_ = false;
     std::string error_, caption_;
     unsigned long long caption_until_ = 0; // 0 while the sentence is still current
     std::atomic<bool> captions_{ false };
@@ -76,6 +86,7 @@ private:
     std::atomic<unsigned> generation_{ 1 }; // bumped by Stop(); starts at 1 so 0 means "unfiltered"
     std::atomic<bool> busy_{ false };
     std::atomic<bool> quit_{ false };
+    std::thread synth_worker_;
     std::thread worker_;
 };
 

@@ -198,6 +198,7 @@ std::vector<float> KokoroTts::Synthesize(const std::string& text, const std::str
 }
 
 SpeechEngine::SpeechEngine(WasapiAudioEngine& audio) : audio_(audio) {
+    synth_worker_ = std::thread(&SpeechEngine::SynthProc, this);
     worker_ = std::thread(&SpeechEngine::WorkerProc, this);
 }
 
@@ -205,6 +206,7 @@ SpeechEngine::~SpeechEngine() {
     quit_.store(true);
     Stop();
     cv_.notify_all();
+    if (synth_worker_.joinable()) synth_worker_.join();
     if (worker_.joinable()) worker_.join();
 }
 
@@ -225,7 +227,7 @@ void SpeechEngine::Speak(const std::string& text, const std::string& voice, floa
             sentence.clear();
         }
     }
-    busy_.store(!jobs_.empty());
+    if (!jobs_.empty()) busy_.store(true);
     cv_.notify_all();
 }
 
@@ -233,6 +235,7 @@ void SpeechEngine::Stop() {
     std::lock_guard<std::mutex> lock(mutex_);
     generation_.fetch_add(1);
     jobs_.clear();
+    ready_.clear();
     caption_.clear();
     busy_.store(false); // now, not when an in-flight synthesis finishes
     audio_.OutputRingBuffer().clear();
@@ -259,19 +262,20 @@ std::deque<std::string> SpeechEngine::RecentSpoken() {
     return spoken_;
 }
 
-void SpeechEngine::WorkerProc() {
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+void SpeechEngine::SynthProc() {
     while (!quit_.load()) {
         Job job;
         unsigned generation = 0;
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            if (jobs_.empty()) busy_.store(false);
-            cv_.wait(lock, [this] { return quit_.load() || !jobs_.empty(); });
+            cv_.wait(lock, [this] {
+                return quit_.load() || (!jobs_.empty() && ready_.size() < kMaxLookahead);
+            });
             if (quit_.load()) break;
             job = std::move(jobs_.front());
             jobs_.pop_front();
             generation = generation_.load();
+            synth_active_ = true;
         }
         // Silent reading needs no synthesis at all.
         const bool silent = audio_.GetOutputVolume() <= 0.001f;
@@ -286,27 +290,56 @@ void SpeechEngine::WorkerProc() {
         }
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            synth_active_ = false;
             if (!error.empty()) {
                 error_ = error;
                 Debug("ERR", "speech: " + error);
             }
-            if (generation != generation_.load()) continue; // cancelled while synthesizing
-            caption_ = job.text;
-            caption_until_ = 0;
+            if (!quit_.load() && generation == generation_.load()) {
+                ready_.push_back({ std::move(job), std::move(pcm), silent, generation });
+            }
+            cv_.notify_all();
         }
-        if (silent) {
-            const ULONGLONG until = GetTickCount64() + ReadingMs(job.text.size());
-            while (GetTickCount64() < until && generation == generation_.load() && !quit_.load()) Sleep(20);
-        } else if (!pcm.empty()) {
-            Play(pcm, job.device, generation);
+    }
+}
+
+void SpeechEngine::WorkerProc() {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    while (!quit_.load()) {
+        PreparedJob prepared;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            if (jobs_.empty() && ready_.empty() && !synth_active_) busy_.store(false);
+            cv_.wait(lock, [this] {
+                return quit_.load() || !ready_.empty() ||
+                       (busy_.load() && jobs_.empty() && ready_.empty() && !synth_active_);
+            });
+            if (quit_.load()) break;
+            if (ready_.empty()) continue;
+            prepared = std::move(ready_.front());
+            ready_.pop_front();
+            if (prepared.generation != generation_.load()) {
+                cv_.notify_all();
+                continue; // cancelled while queued
+            }
+            caption_ = prepared.job.text;
+            caption_until_ = 0;
+            cv_.notify_all(); // free a lookahead slot for SynthProc
+        }
+        if (prepared.silent) {
+            const ULONGLONG until = GetTickCount64() + ReadingMs(prepared.job.text.size());
+            while (GetTickCount64() < until && prepared.generation == generation_.load() && !quit_.load()) Sleep(20);
+        } else if (!prepared.pcm.empty()) {
+            Play(prepared.pcm, prepared.job.device, prepared.generation);
         }
         std::lock_guard<std::mutex> lock(mutex_);
-        if (generation == generation_.load()) caption_until_ = GetTickCount64() + 2500;
+        if (prepared.generation == generation_.load()) caption_until_ = GetTickCount64() + 2500;
     }
     CoUninitialize();
 }
 
 void SpeechEngine::Play(const std::vector<float>& pcm, const std::wstring& device_id, unsigned generation) {
+    if (generation != generation_.load() || quit_.load()) return;
     using Microsoft::WRL::ComPtr;
     ComPtr<IMMDeviceEnumerator> enumerator;
     ComPtr<IMMDevice> device;

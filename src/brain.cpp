@@ -649,16 +649,19 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
     bool spoke = false;
     bool looped = false;                // the model started saying the same thing again
     std::set<std::string> sentences;    // of this turn
+    std::string previous;
     auto flush = [&](size_t length) {
         const std::string sentence = CleanForSpeech(pending.substr(0, length));
         pending.erase(0, length);
         if (sentence.empty() || looped || generation != generation_.load()) return;
         const std::string key = SpokenKey(sentence);
-        if (key.size() >= 12 && !sentences.insert(key).second) {
+        // Any sentence twice in a row, or a longer one again later.
+        if (!key.empty() && (key == previous || (key.size() >= 12 && !sentences.insert(key).second))) {
             looped = true;
             Debug("LLM", "repetition: reply cut short");
             return;
         }
+        previous = key;
         if (!spoke) {
             std::lock_guard<std::mutex> lock(mutex_);
             status_.first_sentence_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -693,7 +696,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             if (forced) offered = only;
         }
         const std::string body = "{\"messages\":" + messages + ",\"stream\":true,\"temperature\":0.3,\"top_p\":0.8,"
-            "\"max_tokens\":" + (think ? "2048" : "300") + ",\"repeat_penalty\":1.1,\"reasoning_format\":\"deepseek\","
+            "\"max_tokens\":" + (think ? "2048" : "300") + ",\"repeat_penalty\":1.15,\"presence_penalty\":0.5,\"reasoning_format\":\"deepseek\","
             "\"chat_template_kwargs\":{\"enable_thinking\":" + (think ? "true" : "false") + "}" +
             (offered.empty() ? std::string() : ",\"tools\":" + offered) +
             (forced ? ",\"tool_choice\":\"required\"" : "") + "}";
