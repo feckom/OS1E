@@ -79,15 +79,21 @@ public:
     bool DeleteMemoryRow(const std::string& table_name, const std::string& id);
     bool ClearMemory(bool episodes_sessions, bool facts, bool tasks, bool tool_logs);
     bool Vacuum();
-    // Consistent copy of the database (and quotes file) in a new timestamped folder under `root`.
-    // Returns the folder, or empty on failure.
+    // Consistent copy of the database (and quotes file) in a new timestamped .zip under `root`,
+    // built in memory. Returns its path, or empty on failure.
     std::string Snapshot(const std::string& root = "memory/snapshots",
-                         const std::string& quotes = "memory/quotes.md");
+                         const std::string& quotes = "memory/quotes.md", const std::string& label = "");
+    // Replaces the memory with a snapshot, after saving the present one next to the others.
+    // Nothing changes when the archive is not a sound snapshot.
+    bool Restore(const std::wstring& zip, std::string& error, const std::string& root = "memory/snapshots",
+                 const std::string& quotes = "memory/quotes.md");
 
 private:
     bool Step(const std::string& sql, const std::vector<std::string>& params,
               std::vector<std::vector<std::string>>* rows); // mutex_ held
     void Failed(const char* what);                              // mutex_ held
+    bool ApplySchema();                                         // create what is missing; mutex_ held or unshared
+    std::string path_;
     sqlite3* db_ = nullptr;
     std::string error_;
     std::mutex mutex_;

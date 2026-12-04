@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.49] - 2026-12-04
+### Added
+- Memory snapshots are .zip files written by the app, and can be restored from Settings > Memory.
+
 ## [0.2.48] - 2026-12-04
 ### Changed
 - TODO list: the Wikipedia search fallback was already in place since 0.2.43.
@@ -371,3 +375,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 14:44] v0.2.46 (Fixed) fix: cache camera presence, log unreadable search pages, report database setup errors
 - [2026-12-04 15:22] v0.2.47 (Changed) feat: persistent event-driven speech output stream
 - [2026-12-04 15:26] v0.2.48 (Changed) docs: mark Wikipedia fallback done in TODO
+- [2026-12-04 15:33] v0.2.49 (Added) feat: native zip memory snapshots with safe restore

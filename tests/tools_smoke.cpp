@@ -3,6 +3,9 @@
 #pragma comment(lib, "ws2_32.lib")
 #include "../src/server_process.h"
 #include "../src/log.h"
+#include "../src/zip.h"
+#include <fstream>
+#include <map>
 #include "../src/text_select.h"
 #include <thread>
 #include "../src/startup_morph.h"
@@ -102,10 +105,39 @@ int main() {
         Check(ParseCommand("Turn shuffle off").text == "shuffle_off" && ParseCommand("repeat one on").text == "repeat_on",
             "shuffle and repeat phrases");
         db.SetSetting("ui.theme", "focus");
-        const std::string folder = db.Snapshot(".cache/snapshot_test", ".cache/no_quotes.md");
-        Database copy;
-        Check(!folder.empty() && copy.Open(folder + "/assistant.db") && copy.GetSetting("ui.theme", "") == "focus",
-            "snapshot is a usable copy");
+        {
+            const char* quotes = ".cache/restore_quotes.md";
+            std::ofstream(quotes, std::ios::trunc) << "old quote";
+            db.Run("INSERT INTO facts (fact_key, fact_value) VALUES ('restore_probe', 'zanzibar');");
+            const std::string saved = db.Snapshot(".cache/snapshot_test", quotes);
+            std::ifstream in(saved, std::ios::binary);
+            const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            std::map<std::string, std::string> files;
+            Check(saved.size() > 4 && saved.substr(saved.size() - 4) == ".zip" && ZipParse(bytes, files) &&
+                files.size() == 2 && files["quotes.md"] == "old quote" &&
+                files["assistant.db"].compare(0, 15, "SQLite format 3") == 0, "snapshot is a zip of memory and quotes");
+            db.SetSetting("ui.theme", "night");
+            db.Run("DELETE FROM facts WHERE fact_key = 'restore_probe';");
+            std::ofstream(quotes, std::ios::trunc) << "new quote";
+            std::string damaged = bytes;
+            damaged[damaged.size() / 2] ^= 1;
+            std::ofstream(".cache/damaged.zip", std::ios::binary | std::ios::trunc) << damaged;
+            std::string error;
+            Check(!db.Restore(L".cache/damaged.zip", error, ".cache/snapshot_test", quotes) && !error.empty() &&
+                db.GetSetting("ui.theme", "") == "night", "a damaged snapshot changes nothing");
+            const unsigned purge = db.PurgeGeneration();
+            const bool restored = db.Restore(std::wstring(saved.begin(), saved.end()), error, ".cache/snapshot_test", quotes);
+            std::string quote;
+            std::ifstream again(quotes);
+            std::getline(again, quote);
+            WIN32_FIND_DATAA found{};
+            const HANDLE before = FindFirstFileA(".cache\\snapshot_test\\*_before_restore*.zip", &found);
+            if (before != INVALID_HANDLE_VALUE) FindClose(before);
+            Check(restored && db.GetSetting("ui.theme", "") == "focus" && quote == "old quote" &&
+                db.SearchMemory("facts", "zanzibar").size() == 1 && db.PurgeGeneration() != purge &&
+                before != INVALID_HANDLE_VALUE, "restore brings memory back and keeps what was replaced");
+            db.Run("DELETE FROM facts WHERE fact_key = 'restore_probe';");
+        }
         Check(ParseCommand("What time is it?").text == "time" && ParseCommand("What's the date today?").text == "date" &&
               ParseCommand("What day is it?").text == "date" && ParseCommand("What time is it in Tokyo?").kind == Command::None,
             "clock phrases");

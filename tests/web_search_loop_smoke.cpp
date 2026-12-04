@@ -268,11 +268,10 @@ int main() {
         auto snapshots = [] {
             int count = 0;
             WIN32_FIND_DATAA found{};
-            const HANDLE find = FindFirstFileA("memory\\snapshots\\*", &found);
+            const HANDLE find = FindFirstFileA("memory\\snapshots\\*.zip", &found);
             if (find == INVALID_HANDLE_VALUE) return count;
             do {
-                const std::string file = std::string("memory\\snapshots\\") + found.cFileName + "\\assistant.db";
-                if (found.cFileName[0] != '.' && GetFileAttributesA(file.c_str()) != INVALID_FILE_ATTRIBUTES) ++count;
+                ++count;
             } while (FindNextFileA(find, &found));
             FindClose(find);
             return count;

@@ -1,5 +1,7 @@
 #include "log.h"
 #include "db.h"
+#include "zip.h"
+#include <cstring>
 #include <windows.h>
 #include <algorithm>
 #include <sstream>
@@ -30,6 +32,13 @@ bool Database::Open(const std::string& db_path) {
         ok = false;
     }
 
+    path_ = db_path;
+    return ApplySchema() && ok;
+}
+
+bool Database::ApplySchema() {
+    const std::string& db_path = path_;
+    bool ok = true;
     // The database is not tracked by git, so create it from the schema (idempotent).
     const size_t slash = db_path.find_last_of("/\\");
     std::ifstream file((slash == std::string::npos ? "" : db_path.substr(0, slash + 1)) + "schema.sql",
@@ -405,29 +414,132 @@ bool Database::ClearMemory(bool episodes_sessions, bool facts, bool tasks, bool 
     return false;
 }
 
-std::string Database::Snapshot(const std::string& root, const std::string& quotes) {
+std::string Database::Snapshot(const std::string& root, const std::string& quotes, const std::string& label) {
+    std::map<std::string, std::string> files;
+    {
+        // The backup API includes what is still only in the WAL; the copy never touches the disk.
+        std::lock_guard<std::mutex> lock(mutex_);
+        sqlite3* copy = nullptr;
+        if (db_ && sqlite3_open(":memory:", &copy) == SQLITE_OK) {
+            if (sqlite3_backup* backup = sqlite3_backup_init(copy, "main", db_, "main")) {
+                const bool done = sqlite3_backup_step(backup, -1) == SQLITE_DONE;
+                sqlite3_backup_finish(backup);
+                sqlite3_int64 size = 0;
+                unsigned char* image = done ? sqlite3_serialize(copy, "main", &size, 0) : nullptr;
+                if (image && size > 100 && size < 0xF0000000LL) {
+                    std::string& out = files["assistant.db"];
+                    out.assign(reinterpret_cast<const char*>(image), static_cast<size_t>(size));
+                    out[18] = out[19] = 1; // a plain file, not one that expects a -wal beside it
+                }
+                sqlite3_free(image);
+            }
+        }
+        sqlite3_close(copy);
+        if (files.empty()) {
+            Failed("snapshot");
+            return "";
+        }
+    }
+    if (GetFileAttributesA(quotes.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        std::ifstream in(quotes, std::ios::binary);
+        if (!in) return "";
+        files["quotes.md"].assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    const std::string zip = ZipBytes(files);
+
     SYSTEMTIME now{};
     GetLocalTime(&now);
     char stamp[32]{};
     sprintf_s(stamp, "%04u%02u%02u_%02u%02u%02u", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
     CreateDirectoryA(root.c_str(), nullptr);
-    std::string folder = root + "/" + stamp;
-    for (int i = 2; !CreateDirectoryA(folder.c_str(), nullptr); ++i) {
-        if (GetLastError() != ERROR_ALREADY_EXISTS || i > 50) return "";
-        folder = root + "/" + stamp + "_" + std::to_string(i);
+    std::string path = root + "/" + stamp + label + ".zip";
+    HANDLE out = INVALID_HANDLE_VALUE;
+    for (int i = 2; (out = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL,
+                         nullptr)) == INVALID_HANDLE_VALUE; ++i) {
+        if (GetLastError() != ERROR_FILE_EXISTS || i > 50) return "";
+        path = root + "/" + stamp + label + "_" + std::to_string(i) + ".zip";
     }
-    // VACUUM INTO includes what is still only in the WAL.
-    auto discard = [&folder] { // no half snapshot is left looking like a whole one
-        DeleteFileA((folder + "/assistant.db").c_str());
-        RemoveDirectoryA(folder.c_str());
-        return std::string();
-    };
-    if (!Run("VACUUM INTO ?1;", { folder + "/assistant.db" })) return discard();
-    if (GetFileAttributesA(quotes.c_str()) != INVALID_FILE_ATTRIBUTES &&
-        !CopyFileA(quotes.c_str(), (folder + "/quotes.md").c_str(), TRUE)) {
-        return discard();
+    DWORD written = 0;
+    const bool ok = WriteFile(out, zip.data(), static_cast<DWORD>(zip.size()), &written, nullptr) &&
+        written == zip.size() && FlushFileBuffers(out);
+    CloseHandle(out);
+    if (!ok) { // no half snapshot is left looking like a whole one
+        DeleteFileA(path.c_str());
+        return "";
     }
-    return folder;
+    return path;
+}
+
+bool Database::Restore(const std::wstring& zip, std::string& error, const std::string& root, const std::string& quotes) {
+    std::ifstream in(zip, std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::map<std::string, std::string> files;
+    if (!ZipParse(bytes, files) || files["assistant.db"].size() <= 100) {
+        error = "That file is not a readable memory snapshot.";
+        return false;
+    }
+    std::string& image = files["assistant.db"];
+    sqlite3* source = nullptr;
+    unsigned char* buffer = static_cast<unsigned char*>(sqlite3_malloc64(image.size()));
+    bool sound = false;
+    if (buffer && sqlite3_open(":memory:", &source) == SQLITE_OK) {
+        memcpy(buffer, image.data(), image.size());
+        // SQLite owns the buffer from here, also on failure.
+        if (sqlite3_deserialize(source, "main", buffer, image.size(), image.size(),
+                SQLITE_DESERIALIZE_FREEONCLOSE | SQLITE_DESERIALIZE_READONLY) == SQLITE_OK) {
+            sqlite3_stmt* check = nullptr;
+            if (sqlite3_prepare_v2(source, "SELECT (SELECT * FROM pragma_integrity_check LIMIT 1) = 'ok' AND "
+                    "EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'settings') AND "
+                    "EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'episodes');", -1, &check, nullptr) == SQLITE_OK) {
+                sound = sqlite3_step(check) == SQLITE_ROW && sqlite3_column_int(check, 0) == 1;
+            }
+            sqlite3_finalize(check);
+        }
+    } else {
+        sqlite3_free(buffer);
+    }
+    if (!sound) {
+        sqlite3_close(source);
+        error = "The database in that snapshot is damaged or not an OS1E memory.";
+        return false;
+    }
+    if (Snapshot(root, quotes, "_before_restore").empty()) {
+        sqlite3_close(source);
+        error = "The present memory could not be backed up, so nothing was restored.";
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        bool done = false;
+        if (db_) {
+            if (sqlite3_backup* backup = sqlite3_backup_init(db_, "main", source, "main")) {
+                done = sqlite3_backup_step(backup, -1) == SQLITE_DONE;
+                done = sqlite3_backup_finish(backup) == SQLITE_OK && done;
+            }
+        }
+        sqlite3_close(source);
+        if (!done) {
+            Failed("restore");
+            error = "The memory could not be replaced; it is unchanged.";
+            return false;
+        }
+        sqlite3_exec(db_, "PRAGMA journal_mode = WAL;", nullptr, nullptr, nullptr);
+        ApplySchema(); // an older snapshot may lack newer tables
+        if (!session_id_.empty()) {
+            Step("INSERT OR IGNORE INTO sessions (session_id) VALUES (?1);", { session_id_ }, nullptr);
+        }
+        ++purges_; // the conversation must forget what it was holding
+    }
+    if (files.count("quotes.md")) {
+        std::ofstream out(quotes, std::ios::binary | std::ios::trunc);
+        out << files["quotes.md"];
+        if (!out) {
+            error = "Memory restored, but the quotes file could not be written.";
+            return false;
+        }
+    }
+    Debug("SYS", "memory restored from a snapshot");
+    return true;
 }
 
 bool Database::Vacuum() {

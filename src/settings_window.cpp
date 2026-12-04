@@ -5,6 +5,8 @@
 #include "version.h"
 #include <windowsx.h>
 #include <dwmapi.h>
+#include <commdlg.h>
+#pragma comment(lib, "comdlg32.lib")
 #include <mfapi.h>
 #include <mfidl.h>
 #include <algorithm>
@@ -906,8 +908,32 @@ void SettingsWindow::TestCamera() {
     });
 }
 
+void SettingsWindow::RestoreSnapshot() {
+    wchar_t file[MAX_PATH]{};
+    OPENFILENAMEW open{ sizeof(open) };
+    open.hwndOwner = hwnd_;
+    open.lpstrFilter = L"Memory snapshots (*.zip)\0*.zip\0";
+    open.lpstrFile = file;
+    open.nMaxFile = MAX_PATH;
+    open.lpstrInitialDir = L"memory\\snapshots";
+    // The dialog must not move the working directory: all paths are relative to it.
+    open.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&open)) return;
+    if (MessageBoxW(hwnd_, L"Are you sure you want to replace the whole memory with this snapshot?\n"
+            L"The present memory is saved to memory\\snapshots first.", L"Confirm Restore",
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+        return;
+    }
+    std::string error;
+    const bool ok = db_.Restore(file, error);
+    MessageBoxW(hwnd_, ok ? L"Memory restored." : Utf8ToWide(error).c_str(), L"Memory",
+        ok ? MB_ICONINFORMATION : MB_ICONERROR);
+    RefreshMemoryList();
+}
+
 void SettingsWindow::DrawMemoryPage() {
     const float right = width_ - 28.0f;
+    Button(Rect(right - 180, 24, 180, 30), L"Restore snapshot…", false, true, [this]() { RestoreSnapshot(); });
     Field(edt_search_, D2D1::RectF(kLeft, 72, right - 220, 104));
     if (GetWindowTextLengthW(edt_search_) == 0 && GetFocus() != edt_search_) {
         // Placeholder sits where the hidden-until-focused text would be.

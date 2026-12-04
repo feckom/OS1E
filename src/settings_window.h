@@ -74,6 +74,7 @@ private:
                   UINT32 rgb, const std::wstring& query);
     std::vector<TextLine> AllLines() const;
     void FormatMemoryLines();
+    void RestoreSnapshot(); // asks which one, and again before replacing
     std::vector<TextLine> mem_lines_;
     bool HasSelection() const { return !(sel_anchor_ == sel_caret_); }
     bool PositionAt(D2D1_POINT_2F point, TextPos& out) const;
