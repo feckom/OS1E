@@ -399,3 +399,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 15:45] v0.2.51 (Added) feat: memory categories, lifecycle states and fact history
 - [2026-12-04 15:54] v0.2.52 (Added) feat: optional restrained expressive speech
 - [2026-12-04 16:00] v0.2.53 (Added) feat: tool time limits, cancellation and progress status
+- [2026-12-04 19:43] v0.2.54 (Changed) Force get_current_datetime tool on time and date questions to prevent hallucinated times
