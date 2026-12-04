@@ -55,22 +55,24 @@ struct Listener::Vad {
     std::vector<float> state = std::vector<float>(2 * 1 * 128, 0.0f);
     std::vector<float> input = std::vector<float>(kContext + kFrame, 0.0f);
 
+    // The tensors are views of the buffers above and are made once; the buffers never move.
     Ort::MemoryInfo memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    int64_t rate = 16000;
+    std::vector<Ort::Value> values;
 
     float Run(const std::vector<float>& frame) {
         std::copy(input.end() - kContext, input.end(), input.begin());
         std::copy(frame.begin(), frame.end(), input.begin() + kContext);
-        int64_t rate = 16000;
-        const int64_t in_shape[2] = { 1, static_cast<int64_t>(input.size()) };
-        const int64_t state_shape[3] = { 2, 1, 128 };
-        Ort::Value values[3] = {
-            Ort::Value::CreateTensor<float>(memory, input.data(), input.size(), in_shape, 2),
-            Ort::Value::CreateTensor<float>(memory, state.data(), state.size(), state_shape, 3),
-            Ort::Value::CreateTensor<int64_t>(memory, &rate, 1, nullptr, 0),
-        };
+        if (values.empty()) {
+            const int64_t in_shape[2] = { 1, static_cast<int64_t>(input.size()) };
+            const int64_t state_shape[3] = { 2, 1, 128 };
+            values.push_back(Ort::Value::CreateTensor<float>(memory, input.data(), input.size(), in_shape, 2));
+            values.push_back(Ort::Value::CreateTensor<float>(memory, state.data(), state.size(), state_shape, 3));
+            values.push_back(Ort::Value::CreateTensor<int64_t>(memory, &rate, 1, nullptr, 0));
+        }
         const char* in_names[3] = { "input", "state", "sr" };
         const char* out_names[2] = { "output", "stateN" };
-        auto out = session->Run(Ort::RunOptions{ nullptr }, in_names, values, 3, out_names, 2);
+        auto out = session->Run(Ort::RunOptions{ nullptr }, in_names, values.data(), 3, out_names, 2);
         const float* next = out[1].GetTensorData<float>();
         std::copy(next, next + state.size(), state.begin());
         return out[0].GetTensorData<float>()[0];
@@ -296,6 +298,8 @@ void Listener::WorkerProc() {
                 if (status_.recent.size() > 3) status_.recent.pop_front();
             }
             status_.stt_ms = ms;
+            Debug("STT", "timing: transcription " + std::to_string(ms) + " ms for " +
+                std::to_string(pcm.size() / 16) + " ms of audio");
             // A newer utterance may already be in progress; leave its state alone.
             if (status_.state != "hearing speech") {
                 status_.state = !queue_.empty() ? "transcribing" : code == 200 ? "listening" : "transcription failed";

@@ -667,6 +667,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             status_.first_sentence_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - start).count();
             status_.state = "speaking";
+            Debug("LLM", "timing: first sentence after " + std::to_string(status_.first_sentence_ms) + " ms");
         }
         spoke = true;
         reply += (reply.empty() ? "" : " ") + sentence;

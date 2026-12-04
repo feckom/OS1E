@@ -248,6 +248,7 @@ void SettingsWindow::LoadLabels() {
         mark_ink_ = theme.ink;
     }
     volume_ = audio_.GetOutputVolume(); // "mute" changes it from outside
+    camera_off_ = db_.GetSettingInt("vision.camera_off", 0) != 0;
     if (!dragging_) {
         cue_volume_ = db_.GetSettingFloat("audio.cue_volume", 0.7f);
         cues_ = db_.GetSettingInt("audio.cues", 0) != 0;
@@ -266,12 +267,18 @@ void SettingsWindow::SaveEdits() {
     db_.SetSetting("weather.default_location", WideToUtf8(GetText(edt_weather_)));
 }
 
+void SettingsWindow::ProbeModels() {
+    model_sizes_.clear();
+    for (const auto& m : kModels) model_sizes_.push_back(FileSizeMatching(m.path));
+}
+
 void SettingsWindow::SwitchTab(int tab) {
     active_tab_ = tab;
     drop_.id = 0;
     selecting_ = false;
     ClearSelection();
     if (tab == 2) RefreshMemoryList();
+    if (tab == 3) ProbeModels();
     SetFocus(hwnd_);
     Redraw();
 }
@@ -340,12 +347,12 @@ void SettingsWindow::DrawLine(unsigned long long key, const std::wstring& text, 
         }
     };
     rt_->PushAxisAlignedClip(r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> ink;
     for (const auto& mark : SessionLog::Highlights(text, query)) {
         // Matched letters in the theme's ink over its background colour.
         boxes(mark.first, mark.second, mark_back_, 1.0f);
-        if (!ink) rt_->CreateSolidColorBrush(D2D1::ColorF(mark_ink_), &ink);
-        if (ink) layout->SetDrawingEffect(ink.Get(), { static_cast<UINT32>(mark.first), static_cast<UINT32>(mark.second) });
+        if (!ink_brush_) rt_->CreateSolidColorBrush(D2D1::ColorF(mark_ink_), &ink_brush_);
+        if (ink_brush_) ink_brush_->SetColor(D2D1::ColorF(mark_ink_));
+        if (ink_brush_) layout->SetDrawingEffect(ink_brush_.Get(), { static_cast<UINT32>(mark.first), static_cast<UINT32>(mark.second) });
     }
     size_t from = 0, to = 0;
     if (SelectedSpan(key, text.size(), sel_anchor_, sel_caret_, from, to)) boxes(from, to - from, mark_back_, 0.65f);
@@ -501,6 +508,7 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     case WM_DESTROY:
         rt_.Reset();
         brush_.Reset();
+        ink_brush_.Reset();
         hwnd_ = nullptr;
         return 0;
     case WM_ERASEBKGND:
@@ -528,7 +536,10 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         const float target = (std::min)(1.0f, audio_.GetMicRmsLevel() * 4.0f);
         const float next = mic_level_ + (target - mic_level_) * (target > mic_level_ ? 0.6f : 0.18f); // fast up, slow down
         mic_level_ = next;
-        if (++ticks_ % 20 == 0) LoadLabels();
+        if (++ticks_ % 20 == 0) {
+            LoadLabels();
+            if (active_tab_ == 3) ProbeModels(); // once a second
+        }
         if (selecting_) DragSelection(); // keeps scrolling while held past an edge
         if (active_tab_ == 2 && ShowingLog() && log_version_ != SessionLog::Instance().Version()) RefreshLog();
         // The audio page repaints every tick for the meter and the Test Voice/Stop label.
@@ -541,6 +552,7 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         return 0;
     case kMsgDownloadDone:
         downloading_ = false;
+        ProbeModels();
         download_note_ = wParam == 0 ? L"Download finished."
                                      : L"Download failed. Run scripts\\download_models.ps1 to see the error.";
         Redraw();
@@ -634,6 +646,7 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             SWP_NOZORDER | SWP_NOACTIVATE);
         rt_.Reset();
         brush_.Reset();
+        ink_brush_.Reset();
         const HFONT old = edit_font_;
         edit_font_ = CreateFontW(-MulDiv(14, HIWORD(wParam), 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
@@ -872,7 +885,7 @@ void SettingsWindow::DrawVisionPage() {
     Text(status, D2D1::RectF(kLeft + 18, 292, width_ - 46.0f, 318), f_body_.Get(),
         cameras_.empty() ? kBad : kGood);
     Button(Rect(kLeft + 18, 326, 140, 32), camera_testing_ ? L"Testing..." : L"Test Camera", true,
-        !camera_testing_ && vision_ && !db_.GetSettingInt("vision.camera_off", 0) && cam_sel_ > 0 && !cameras_.empty(), [this]() { TestCamera(); });
+        !camera_testing_ && vision_ && !camera_off_ && cam_sel_ > 0 && !cameras_.empty(), [this]() { TestCamera(); });
     std::wstring note;
     {
         std::lock_guard<std::mutex> lock(camera_mutex_);
@@ -1041,7 +1054,8 @@ void SettingsWindow::DrawModelsPage() {
     Card(72, 372, L"Local models");
     float y = 112;
     for (const auto& m : kModels) {
-        const long long size = FileSizeMatching(m.path);
+        const size_t index = static_cast<size_t>(&m - &*std::begin(kModels));
+        const long long size = index < model_sizes_.size() ? model_sizes_[index] : -1;
         brush_->SetColor(D2D1::ColorF(size >= 0 ? kGood : (m.required ? kBad : kMuted)));
         rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(kLeft + 24, y + 20), 5, 5), brush_.Get());
         Text(m.name, Rect(kLeft + 40, y + 2, 360, 20), f_body_.Get(), kText);
@@ -1210,6 +1224,7 @@ void SettingsWindow::Paint() {
     if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
         rt_.Reset();
         brush_.Reset();
+        ink_brush_.Reset();
         Redraw();
     }
 

@@ -1267,19 +1267,22 @@ private:
         const float h = sz.height;
 
         // 1. Terracotta radial vignette background (#C94E30 center -> #A8391E edges)
-        ComPtr<ID2D1GradientStopCollection> stops;
-        D2D1_GRADIENT_STOP gstops[2] = {
-            { 0.0f, D2D1::ColorF(Palettes()[theme_].center) },
-            { 1.0f, D2D1::ColorF(Palettes()[theme_].edge) }
-        };
-        if (SUCCEEDED(rt_->CreateGradientStopCollection(gstops, 2, stops.GetAddressOf()))) {
-            ComPtr<ID2D1RadialGradientBrush> bg_brush;
-            D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES props = D2D1::RadialGradientBrushProperties(
-                D2D1::Point2F(w * 0.5f, h * 0.45f), D2D1::Point2F(0, 0), w * 0.65f, h * 0.65f);
-            if (SUCCEEDED(rt_->CreateRadialGradientBrush(props, stops.Get(), bg_brush.GetAddressOf()))) {
-                rt_->FillRectangle(D2D1::RectF(0, 0, w, h), bg_brush.Get());
+        if (!bg_brush_ || bg_theme_ != theme_ || bg_size_.width != w || bg_size_.height != h) {
+            bg_brush_.Reset();
+            ComPtr<ID2D1GradientStopCollection> stops;
+            D2D1_GRADIENT_STOP gstops[2] = {
+                { 0.0f, D2D1::ColorF(Palettes()[theme_].center) },
+                { 1.0f, D2D1::ColorF(Palettes()[theme_].edge) }
+            };
+            if (SUCCEEDED(rt_->CreateGradientStopCollection(gstops, 2, stops.GetAddressOf()))) {
+                D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES props = D2D1::RadialGradientBrushProperties(
+                    D2D1::Point2F(w * 0.5f, h * 0.45f), D2D1::Point2F(0, 0), w * 0.65f, h * 0.65f);
+                rt_->CreateRadialGradientBrush(props, stops.Get(), bg_brush_.GetAddressOf());
             }
+            bg_theme_ = theme_;
+            bg_size_ = D2D1::SizeF(w, h);
         }
+        if (bg_brush_) rt_->FillRectangle(D2D1::RectF(0, 0, w, h), bg_brush_.Get());
 
         // 2. Subtle 1px hairline inner stroke rgba(243, 223, 210, 0.14)
         brush_->SetColor(Ink(0.14f));
@@ -1403,6 +1406,7 @@ private:
         if (hr == D2DERR_RECREATE_TARGET) {
             rt_.Reset();
             brush_.Reset();
+            bg_brush_.Reset();
             pill_.DiscardDeviceResources();
         }
     }
@@ -1414,6 +1418,9 @@ private:
     ComPtr<IDWriteTextFormat> version_font_;
     ComPtr<ID2D1HwndRenderTarget> rt_;
     ComPtr<ID2D1SolidColorBrush> brush_; // recoloured per use; recreated with rt_
+    ComPtr<ID2D1RadialGradientBrush> bg_brush_; // for bg_theme_ and bg_size_
+    int bg_theme_ = -1;
+    D2D1_SIZE_F bg_size_{};
     ComPtr<IDWriteTextLayout> caption_layout_;
     std::string caption_text_;
     float caption_width_ = 0.0f, caption_room_ = 0.0f, caption_height_ = 0.0f;

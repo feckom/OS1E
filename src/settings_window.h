@@ -74,6 +74,10 @@ private:
                   UINT32 rgb, const std::wstring& query);
     std::vector<TextLine> AllLines() const;
     void FormatMemoryLines();
+    void ProbeModels();
+    std::vector<long long> model_sizes_;
+    bool camera_off_ = false;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> ink_brush_; // recreated with rt_
     void RestoreSnapshot(); // asks which one, and again before replacing
     std::vector<TextLine> mem_lines_;
     bool HasSelection() const { return !(sel_anchor_ == sel_caret_); }

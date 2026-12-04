@@ -3,6 +3,8 @@
 // The "Dynamic Island": a top-centre capsule of icons that replaces a context menu.
 // All coordinates are DIPs. Behaviour (Update, hit tests) is separate from drawing.
 
+#include <array>
+#include <map>
 #include <windows.h>
 #include <d2d1.h>
 #include <dwrite.h>
@@ -140,6 +142,8 @@ public:
     }
 
 private:
+    std::map<std::array<float, 7>, Microsoft::WRL::ComPtr<ID2D1PathGeometry>> arcs_;
+
     void Icon(ID2D1RenderTarget* t, ID2D1Factory* factory, ID2D1Brush* b, Item item, float x, float y, const State& state) {
         const float w = 1.6f;
         auto line = [&](float x1, float y1, float x2, float y2) {
@@ -153,15 +157,24 @@ private:
             t->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x + cx, y + cy), rx, ry), b, w, stroke_.Get());
         };
         auto arc = [&](float x1, float y1, float x2, float y2, float rx, float ry, bool large) {
-            Microsoft::WRL::ComPtr<ID2D1PathGeometry> path;
-            Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
-            if (FAILED(factory->CreatePathGeometry(&path)) || FAILED(path->Open(&sink))) return;
-            sink->BeginFigure(D2D1::Point2F(x + x1, y + y1), D2D1_FIGURE_BEGIN_HOLLOW);
-            sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(x + x2, y + y2), D2D1::SizeF(rx, ry), 0.0f,
-                D2D1_SWEEP_DIRECTION_CLOCKWISE, large ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
-            sink->EndFigure(D2D1_FIGURE_END_OPEN);
-            sink->Close();
+            auto& path = arcs_[{ x1, y1, x2, y2, rx, ry, large ? 1.0f : 0.0f }];
+            if (!path) { // device independent, so it outlives the render target
+                Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+                if (FAILED(factory->CreatePathGeometry(&path)) || FAILED(path->Open(&sink))) {
+                    path.Reset();
+                    return;
+                }
+                sink->BeginFigure(D2D1::Point2F(x1, y1), D2D1_FIGURE_BEGIN_HOLLOW);
+                sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(x2, y2), D2D1::SizeF(rx, ry), 0.0f,
+                    D2D1_SWEEP_DIRECTION_CLOCKWISE, large ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
+                sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                sink->Close();
+            }
+            D2D1_MATRIX_3X2_F before;
+            t->GetTransform(&before);
+            t->SetTransform(D2D1::Matrix3x2F::Translation(x, y) * *D2D1::Matrix3x2F::ReinterpretBaseType(&before));
             t->DrawGeometry(path.Get(), b, w, stroke_.Get());
+            t->SetTransform(before);
         };
         switch (item) {
         case Mic:

@@ -73,6 +73,12 @@ struct KokoroTts::Impl {
     HMODULE espeak = nullptr;
     EspeakVoice set_voice = nullptr;
     EspeakPhonemes to_phonemes = nullptr;
+    Ort::MemoryInfo memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    std::string out_name;
+    std::vector<int64_t> tokens; // reused; Synthesize runs on one thread
+    ~Impl() {
+        if (espeak) FreeLibrary(espeak); // reference counted: another instance keeps it loaded
+    }
 
     // 510 rows (one per token count) of 256 floats.
     const std::vector<float>* Style(const std::string& voice) {
@@ -125,6 +131,8 @@ bool KokoroTts::Load(std::string& error) {
         Ort::SessionOptions options;
         options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
         impl->session = std::make_unique<Ort::Session>(impl->env, L"models/tts/kokoro-v1.0.onnx", options);
+        Ort::AllocatorWithDefaultOptions allocator;
+        impl->out_name = impl->session->GetOutputNameAllocated(0, allocator).get();
         impl_ = std::move(impl);
         return true;
     } catch (const std::exception& e) {
@@ -167,7 +175,8 @@ std::vector<float> KokoroTts::Synthesize(const std::string& text, const std::str
     if (!style) return pcm;
 
     const std::string phonemes = Phonemize(text, !voice.empty() && voice[0] == 'b');
-    std::vector<int64_t> tokens{ 0 };
+    std::vector<int64_t>& tokens = impl_->tokens;
+    tokens.assign(1, 0);
     for (size_t i = 0; i < phonemes.size() && tokens.size() < 510;) {
         auto it = impl_->vocab.find(NextCodepoint(phonemes, i));
         if (it != impl_->vocab.end()) tokens.push_back(it->second);
@@ -176,21 +185,20 @@ std::vector<float> KokoroTts::Synthesize(const std::string& text, const std::str
     if (count == 0) return pcm;
     tokens.push_back(0);
 
-    std::vector<float> row(style->begin() + (count - 1) * 256, style->begin() + count * 256);
+    // The tensor only reads it.
+    float* row = const_cast<float*>(style->data()) + (count - 1) * 256;
     float rate = (std::max)(0.5f, (std::min)(2.0f, speed));
     const int64_t token_shape[2] = { 1, static_cast<int64_t>(tokens.size()) };
     const int64_t style_shape[2] = { 1, 256 };
     const int64_t speed_shape[1] = { 1 };
-    auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    Ort::MemoryInfo& memory = impl_->memory;
     Ort::Value inputs[3] = {
         Ort::Value::CreateTensor<int64_t>(memory, tokens.data(), tokens.size(), token_shape, 2),
-        Ort::Value::CreateTensor<float>(memory, row.data(), row.size(), style_shape, 2),
+        Ort::Value::CreateTensor<float>(memory, row, 256, style_shape, 2),
         Ort::Value::CreateTensor<float>(memory, &rate, 1, speed_shape, 1),
     };
     const char* in_names[3] = { "tokens", "style", "speed" };
-    Ort::AllocatorWithDefaultOptions allocator;
-    auto out_name = impl_->session->GetOutputNameAllocated(0, allocator);
-    const char* out_names[1] = { out_name.get() };
+    const char* out_names[1] = { impl_->out_name.c_str() };
     auto result = impl_->session->Run(Ort::RunOptions{ nullptr }, in_names, inputs, 3, out_names, 1);
     const float* data = result[0].GetTensorData<float>();
     pcm.assign(data, data + result[0].GetTensorTypeAndShapeInfo().GetElementCount());
@@ -284,6 +292,7 @@ void SpeechEngine::SynthProc() {
         const bool silent = audio_.GetOutputVolume() <= 0.001f;
         std::string error;
         std::vector<float> pcm;
+        const ULONGLONG began = GetTickCount64();
         if (!silent) {
             try {
                 if (tts_.Load(error)) pcm = tts_.Synthesize(job.text, job.voice, job.speed);
@@ -294,6 +303,10 @@ void SpeechEngine::SynthProc() {
         {
             std::lock_guard<std::mutex> lock(mutex_);
             synth_active_ = false;
+            if (!silent) {
+                Debug("AUDIO", "timing: synthesis " + std::to_string(GetTickCount64() - began) + " ms for " +
+                    std::to_string(pcm.size() / (KokoroTts::kSampleRate / 1000)) + " ms of speech");
+            }
             if (!error.empty()) {
                 error_ = error;
                 Debug("ERR", "speech: " + error);
@@ -388,6 +401,7 @@ bool SpeechEngine::OpenOutput(const std::wstring& device_id) {
         return true;
     }
     CloseOutput();
+    const ULONGLONG began = GetTickCount64();
     auto next = std::make_unique<Output>();
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&next->enumerator)))) {
         return false;
@@ -413,6 +427,7 @@ bool SpeechEngine::OpenOutput(const std::wstring& device_id) {
     next->endpoint = EndpointId(device.Get());
     output_ = std::move(next);
     opens_.fetch_add(1);
+    Debug("AUDIO", "timing: output opened in " + std::to_string(GetTickCount64() - began) + " ms");
     return true;
 }
 
