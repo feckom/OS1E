@@ -348,20 +348,26 @@ std::vector<MemoryRow> Database::SearchMemory(const std::string& filter_table, c
           "SELECT rowid AS id, rank AS score FROM episodes_fts WHERE episodes_fts MATCH ?1 "
           "UNION ALL SELECT rowid, rank FROM vision_fts WHERE vision_fts MATCH ?1",
           "t.transcript LIKE ?1 ESCAPE '\\' OR COALESCE(t.vision_summary,'') LIKE ?1 ESCAPE '\\'", "t.id DESC" },
-        { "facts", "SELECT CAST(t.id AS TEXT), t.updated_at, t.fact_key, t.fact_value, '' FROM facts t", "t.id",
+        { "facts", "SELECT CAST(t.id AS TEXT), t.updated_at, t.fact_key || ' [' || COALESCE((SELECT category || ', ' || "
+          "state FROM fact_meta WHERE fact_id = t.id), 'fact, active') || ']', t.fact_value, '' FROM facts t", "t.id",
           "SELECT rowid AS id, rank AS score FROM facts_fts WHERE facts_fts MATCH ?1",
           "t.fact_key LIKE ?1 ESCAPE '\\' OR t.fact_value LIKE ?1 ESCAPE '\\'", "t.id DESC" },
         { "tasks_reminders",
           "SELECT CAST(t.id AS TEXT), t.created_at, t.status, t.content, COALESCE(t.due_at, '') FROM tasks_reminders t",
           "t.id", "SELECT rowid AS id, rank AS score FROM tasks_reminders_fts WHERE tasks_reminders_fts MATCH ?1",
           "t.content LIKE ?1 ESCAPE '\\' OR t.status LIKE ?1 ESCAPE '\\'", "t.id DESC" },
+        { "fact_history", // replaced values, shown with the facts
+          "SELECT CAST(t.id AS TEXT), t.saved_at, t.fact_key || ' [' || t.category || ', ' || t.state || ']', t.fact_value, "
+          "'' FROM fact_history t", "t.id", nullptr,
+          "t.fact_key LIKE ?1 ESCAPE '\\' OR t.fact_value LIKE ?1 ESCAPE '\\'", "t.id DESC" },
         { "tool_logs",
           "SELECT CAST(t.id AS TEXT), t.created_at, t.tool_name, COALESCE(t.input_json, ''), t.status FROM tool_logs t",
           "t.id", nullptr, // diagnostics, not memory: substring search only
           "t.tool_name LIKE ?1 ESCAPE '\\' OR COALESCE(t.input_json,'') LIKE ?1 ESCAPE '\\'", "t.id DESC" },
     };
     for (const Source& source : sources) {
-        if (filter_table != "all" && filter_table != source.table) continue;
+        if (filter_table != "all" && filter_table != source.table &&
+            !(filter_table == "facts" && std::string(source.table) == "fact_history")) continue;
         const std::string select = source.select, recent = source.recent;
         if (query.empty()) {
             run(select + " ORDER BY " + recent + " LIMIT 100;", "", source.table);
@@ -382,6 +388,7 @@ bool Database::DeleteMemoryRow(const std::string& table_name, const std::string&
     std::string sql;
     if (table_name == "episodes") sql = "DELETE FROM episodes WHERE id = ?;";
     else if (table_name == "facts") sql = "DELETE FROM facts WHERE id = ?;";
+    else if (table_name == "fact_history") sql = "DELETE FROM fact_history WHERE id = ?;";
     else if (table_name == "tasks_reminders") sql = "DELETE FROM tasks_reminders WHERE id = ?;";
     else if (table_name == "tool_logs") sql = "DELETE FROM tool_logs WHERE id = ?;";
     else if (table_name == "sessions") sql = "DELETE FROM sessions WHERE session_id = ?;";
@@ -398,13 +405,50 @@ bool Database::DeleteMemoryRow(const std::string& table_name, const std::string&
     return ok;
 }
 
+bool Database::SaveFact(const std::string& key, const std::string& value, double confidence, long long source_episode,
+                        bool learned) {
+    const std::string sure = std::to_string(confidence), episode = std::to_string(source_episode);
+    // "Favorite color" and favorite_color are the same fact.
+    const auto old = Query("SELECT f.id, f.fact_key, lower(trim(f.fact_value)) = lower(trim(?2)), "
+        "COALESCE(m.state,'active'), f.confidence >= 1.0 FROM facts f LEFT JOIN fact_meta m ON m.fact_id = f.id "
+        "WHERE replace(lower(f.fact_key),' ','_') = replace(lower(?1),' ','_') LIMIT 1;", { key, value });
+    const bool same = !old.empty() && old[0][2] == "1";
+    if (same) { // a repeat confirms it
+        const std::string state = !learned ? "active" : old[0][3] == "candidate" ? "validated" : old[0][3];
+        return Run("UPDATE facts SET confidence = max(confidence, ?2), "
+                   "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1;", { old[0][0], sure }) &&
+               SetFactMeta(old[0][0], "", state);
+    }
+    if (!old.empty() && learned && old[0][4] == "1") {
+        return Run("INSERT INTO fact_history (fact_key, fact_value, state) SELECT ?1, ?2, 'candidate' WHERE NOT EXISTS "
+                   "(SELECT 1 FROM fact_history WHERE fact_key = ?1 AND fact_value = ?2);", { old[0][1], value });
+    }
+    const std::string name = old.empty() ? key : old[0][1];
+    if (!Run("INSERT INTO facts (fact_key, fact_value, confidence, source_episode_id) "
+             "VALUES (?1, ?2, ?3, NULLIF(?4, '0')) ON CONFLICT(fact_key) DO UPDATE SET fact_value = excluded.fact_value, "
+             "confidence = excluded.confidence, source_episode_id = excluded.source_episode_id, "
+             "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');", { name, value, sure, episode })) {
+        return false;
+    }
+    std::string category = ClassifyFact(name, value);
+    if (!old.empty() && category == "fact") category = "correction";
+    return SetFactMeta(Json("SELECT id FROM facts WHERE fact_key = ?;", { name }), category,
+        learned ? "candidate" : "active");
+}
+
+bool Database::SetFactMeta(const std::string& id, const std::string& category, const std::string& state) {
+    return Run("INSERT INTO fact_meta (fact_id, category, state) SELECT id, COALESCE(NULLIF(?2,''),'fact'), "
+        "COALESCE(NULLIF(?3,''),'active') FROM facts WHERE id = ?1 ON CONFLICT(fact_id) DO UPDATE SET "
+        "category = COALESCE(NULLIF(?2,''), category), state = COALESCE(NULLIF(?3,''), state);", { id, category, state });
+}
+
 bool Database::ClearMemory(bool episodes_sessions, bool facts, bool tasks, bool tool_logs) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!db_) return false;
     ++purges_;
     std::string sql = "BEGIN;";
     if (episodes_sessions) sql += "DELETE FROM episodes; DELETE FROM sessions;";
-    if (facts) sql += "DELETE FROM facts;";
+    if (facts) sql += "DELETE FROM facts; DELETE FROM fact_history;";
     if (tasks) sql += "DELETE FROM tasks_reminders;";
     if (tool_logs) sql += "DELETE FROM tool_logs;";
     sql += "COMMIT;";

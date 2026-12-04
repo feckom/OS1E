@@ -947,6 +947,25 @@ void SettingsWindow::RestoreSnapshot() {
 void SettingsWindow::DrawMemoryPage() {
     const float right = width_ - 28.0f;
     Button(Rect(right - 180, 24, 180, 30), L"Restore snapshot…", false, true, [this]() { RestoreSnapshot(); });
+    // A selected fact can be reclassified; its replaced values are listed under Facts.
+    if (!ShowingLog() && mem_sel_ >= 0 && mem_sel_ < static_cast<int>(mem_rows_.size()) &&
+        mem_rows_[mem_sel_].table_name == "facts") {
+        const std::string id = mem_rows_[mem_sel_].id;
+        auto pick = [&](int menu, float x, const wchar_t* label, std::vector<std::wstring> items, bool category) {
+            const D2D1_RECT_F r = Rect(x, 24, 124, 30);
+            Fill(r, !drop_.id && Hovered(r) ? kHover : kField, 7.0f);
+            Text(std::wstring(label) + L"  ▾", D2D1::RectF(r.left + 10, r.top, r.right - 6, r.bottom), f_body_.Get(), kText);
+            Dropdown next{ menu, r, items, -1, [this, id, items, category](int i) {
+                const std::string value = WideToUtf8(items[i]);
+                db_.SetFactMeta(id, category ? value : "", category ? "" : value);
+                RefreshMemoryList();
+            } };
+            hits_.push_back({ r, [this, next]() { drop_ = next; }, nullptr });
+        };
+        pick(7, right - 440, L"Category",
+            { L"fact", L"preference", L"temporary", L"event", L"correction", L"outdated" }, true);
+        pick(8, right - 310, L"State", { L"candidate", L"validated", L"active", L"superseded", L"archived" }, false);
+    }
     Field(edt_search_, D2D1::RectF(kLeft, 72, right - 220, 104));
     if (GetWindowTextLengthW(edt_search_) == 0 && GetFocus() != edt_search_) {
         // Placeholder sits where the hidden-until-focused text would be.

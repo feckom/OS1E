@@ -534,6 +534,37 @@ int main() {
             Check(!bare.Open(".cache/no_schema/t.db") && Has(bare.LastError(), "schema.sql is missing"),
                 "a database without any schema is reported");
         }
+        {
+            CreateDirectoryA(".cache\\facts_test", nullptr);
+            DeleteFileA(".cache\\facts_test\\t.db");
+            CopyFileA("memory\\schema.sql", ".cache\\facts_test\\schema.sql", FALSE);
+            Database f;
+            f.Open(".cache/facts_test/t.db");
+            auto one = [&](const std::string& sql) { return f.Json(sql, {}); };
+            const char* meta = "SELECT m.category || ',' || m.state FROM fact_meta m JOIN facts f ON f.id = m.fact_id "
+                               "WHERE f.fact_key = 'favorite_color';";
+            f.SaveFact("favorite_color", "green", 0.7, 0, true);
+            const bool candidate = one(meta) == "preference,candidate";
+            f.SaveFact("Favorite color", "Green", 0.7, 0, true);
+            Check(candidate && one(meta) == "preference,validated" && one("SELECT count(*) FROM facts;") == "1",
+                "a repeated guess is validated, not duplicated");
+            f.SaveFact("favorite_color", "blue", 1.0, 0, false);
+            f.SaveFact("favorite_color", "red", 0.7, 0, true);
+            Check(one("SELECT fact_value FROM facts;") == "blue" && one(meta) == "preference,active" &&
+                one("SELECT group_concat(fact_value || ':' || state) FROM (SELECT * FROM fact_history ORDER BY id);") ==
+                    "green:superseded,red:candidate", "a contradiction keeps history; a guess cannot overwrite");
+            Check(f.SearchMemory("facts", "").size() == 3 && ClassifyFact("plan", "tomorrow at noon") == "temporary" &&
+                ClassifyFact("birthday", "May 3") == "event", "history is listed with facts; categories");
+            const std::string usable = std::string("SELECT count(*) FROM facts f LEFT JOIN fact_meta m ON m.fact_id = f.id "
+                "WHERE ") + kUsableFact + ";";
+            const std::string id = one("SELECT id FROM facts;");
+            const bool before = one(usable) == "1";
+            f.SetFactMeta(id, "", "archived");
+            Check(before && one(usable) == "0", "archived facts are not given to the model");
+            f.DeleteMemoryRow("facts", id);
+            Check(one("SELECT count(*) FROM fact_history;") == "0" && one("SELECT count(*) FROM fact_meta;") == "0",
+                "deleting a fact deletes its history");
+        }
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");
         const auto rise = ListeningCueWav(true, 1.0f), fall = ListeningCueWav(false, 1.0f);

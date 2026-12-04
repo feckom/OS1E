@@ -636,10 +636,7 @@ std::string BuiltinTools::SearchWikipedia(const std::string& query) {
 ToolResult BuiltinTools::MemoryUpsertFact(const std::string& key, const std::string& value, long long source_episode) {
     if (key.empty() || value.empty()) return { false, "Both key and value are required." };
     if (IsTransientWeather(key, value)) return { false, "Weather is not stored in memory; ask for it live." };
-    const bool saved = db_.Run("INSERT INTO facts (fact_key, fact_value, confidence, source_episode_id) "
-        "VALUES (?1, ?2, 1.0, NULLIF(?3, '0')) ON CONFLICT(fact_key) DO UPDATE SET fact_value = excluded.fact_value, "
-        "confidence = 1.0, source_episode_id = excluded.source_episode_id, "
-        "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');", { key, value, std::to_string(source_episode) });
+    const bool saved = db_.SaveFact(key, value, 1.0, source_episode, false);
     if (!saved) return { false, "The fact could not be saved." };
     return { true, "Remembered " + key + ": " + value };
 }

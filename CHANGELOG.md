@@ -3,6 +3,11 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.51] - 2026-12-04
+### Added
+- Facts have a category and state; replaced values are kept as history until the fact is deleted;
+  guesses never overwrite stated facts; Memory Explorer shows and changes them.
+
 ## [0.2.50] - 2026-12-04
 ### Changed
 - Less per-frame and per-sentence allocation; timing of transcription, first sentence, synthesis and
@@ -382,3 +387,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 15:26] v0.2.48 (Changed) docs: mark Wikipedia fallback done in TODO
 - [2026-12-04 15:33] v0.2.49 (Added) feat: native zip memory snapshots with safe restore
 - [2026-12-04 15:38] v0.2.50 (Changed) perf: reuse tensors and Direct2D resources, log latency timings
+- [2026-12-04 15:45] v0.2.51 (Added) feat: memory categories, lifecycle states and fact history

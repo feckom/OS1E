@@ -140,10 +140,7 @@ void Brain::SetState(const char* state) {
 
 void Brain::UpsertFact(const std::string& key, const std::string& value, double confidence) {
     if (BuiltinTools::IsTransientWeather(key, value)) return;
-    db_.Query("INSERT INTO facts (fact_key, fact_value, confidence) VALUES (?, ?, ?) "
-        "ON CONFLICT(fact_key) DO UPDATE SET fact_value = excluded.fact_value, "
-        "confidence = excluded.confidence, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');",
-        { key, value, std::to_string(confidence) });
+    db_.SaveFact(key, value, confidence, 0, confidence < 1.0);
 }
 
 bool Brain::KnowsUserName() {
@@ -295,11 +292,16 @@ std::string Brain::SystemPrompt(const std::string& utterance) {
     const std::string match = FtsQuery(utterance);
     std::vector<std::vector<std::string>> facts;
     if (!match.empty()) {
-        facts = db_.Query("SELECT f.fact_key, f.fact_value FROM facts_fts JOIN facts f ON f.id = facts_fts.rowid "
-            "WHERE facts_fts MATCH ? ORDER BY rank LIMIT 8;", { match });
+        facts = db_.Query(std::string("SELECT f.fact_key, f.fact_value FROM facts_fts JOIN facts f ON "
+            "f.id = facts_fts.rowid LEFT JOIN fact_meta m ON m.fact_id = f.id WHERE facts_fts MATCH ? AND ") + kUsableFact +
+            // bm25 ranks are negative: a smaller weight moves a fact down.
+            " ORDER BY facts_fts.rank * f.confidence * CASE COALESCE(m.state,'active') WHEN 'candidate' THEN 0.5 "
+            "WHEN 'validated' THEN 0.9 ELSE 1.0 END LIMIT 8;", { match });
     }
     // Also carry the newest facts: "what is my name" may share no words with the stored fact.
-    for (auto& r : db_.Query("SELECT fact_key, fact_value FROM facts ORDER BY updated_at DESC LIMIT 6;")) {
+    for (auto& r : db_.Query(std::string("SELECT f.fact_key, f.fact_value FROM facts f LEFT JOIN fact_meta m ON "
+            "m.fact_id = f.id WHERE ") + kUsableFact +
+            " ORDER BY COALESCE(m.state,'active') = 'candidate', f.updated_at DESC LIMIT 6;")) {
         if (std::find(facts.begin(), facts.end(), r) == facts.end()) facts.push_back(r);
     }
     if (!facts.empty()) {
@@ -426,6 +428,8 @@ void Brain::ForgetLast() {
 void Brain::ForgetTopic(const std::string& topic) {
     const std::string phrase = "\"" + topic + "\"", like = LikeContains(topic);
     bool ok = db_.Run("DELETE FROM facts WHERE id IN (SELECT rowid FROM facts_fts WHERE facts_fts MATCH ?);", { phrase });
+    ok = db_.Run("DELETE FROM fact_history WHERE fact_key LIKE ?1 ESCAPE '\\' OR fact_value LIKE ?1 ESCAPE '\\';",
+        { like }) && ok;
     ok = db_.Run("DELETE FROM episodes WHERE id IN (SELECT rowid FROM episodes_fts WHERE episodes_fts MATCH ?);", { phrase }) && ok;
     ok = db_.Run("DELETE FROM tasks_reminders WHERE content LIKE ? ESCAPE '\\';", { like }) && ok;
     ok = db_.Run("DELETE FROM tool_logs WHERE input_json LIKE ? ESCAPE '\\';", { like }) && ok;

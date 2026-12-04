@@ -4,6 +4,7 @@
 #include <vector>
 #include <mutex>
 #include <atomic>
+#include <initializer_list>
 #include <sqlite3.h>
 
 namespace os1e {
@@ -34,6 +35,29 @@ struct MemoryRow {
     std::string content;
     std::string extra; // vision_summary, due_at, status, etc.
 };
+
+// The category a new fact starts with, from its wording.
+inline std::string ClassifyFact(const std::string& key, const std::string& value) {
+    std::string k = key, all = key + " " + value;
+    for (std::string* s : { &k, &all }) {
+        for (char& c : *s) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c == '_' ? ' ' : c;
+    }
+    auto has = [](const std::string& s, std::initializer_list<const char*> words) {
+        for (const char* w : words) {
+            if (s.find(w) != std::string::npos) return true;
+        }
+        return false;
+    };
+    if (has(k, { "favorite", "favourite", "like", "love", "prefer", "hate" })) return "preference";
+    if (has(all, { "today", "tonight", "tomorrow", "this week", "right now", "for now", "currently" })) return "temporary";
+    if (has(k, { "birthday", "anniversary", "meeting", "appointment", "event", "trip", "wedding" })) return "event";
+    return "fact";
+}
+
+// Facts worth giving to the model (`f` = facts, `m` = fact_meta, left joined).
+constexpr const char* kUsableFact =
+    "COALESCE(m.state,'active') NOT IN ('archived','superseded') AND COALESCE(m.category,'fact') <> 'outdated' "
+    "AND NOT (COALESCE(m.category,'fact') = 'temporary' AND julianday('now') - julianday(f.updated_at) > 7)";
 
 class Database {
 public:
@@ -67,6 +91,12 @@ public:
     int DeleteOlderThan(const std::string& filter_table, int days);
     // Changes whenever memory is deleted from outside the conversation.
     unsigned PurgeGeneration() const { return purges_.load(); }
+
+    // Saves or updates a fact. `learned`: guessed from a transcript rather than asked for; a guess
+    // never overwrites what the user stated, it is only noted in the history.
+    bool SaveFact(const std::string& key, const std::string& value, double confidence, long long source_episode,
+                  bool learned);
+    bool SetFactMeta(const std::string& id, const std::string& category, const std::string& state); // empty: keep
 
     // Dynamic voice-linked identity
     std::string GetActiveAssistantName();

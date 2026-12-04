@@ -50,6 +50,33 @@ CREATE TABLE IF NOT EXISTS tool_logs (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
+-- What kind of memory a fact is and where it stands; a fact without a row is an active 'fact'.
+CREATE TABLE IF NOT EXISTS fact_meta (
+    fact_id INTEGER PRIMARY KEY REFERENCES facts(id) ON DELETE CASCADE,
+    category TEXT NOT NULL DEFAULT 'fact'
+        CHECK(category IN ('fact', 'preference', 'temporary', 'event', 'correction', 'outdated')),
+    state TEXT NOT NULL DEFAULT 'active'
+        CHECK(state IN ('candidate', 'validated', 'active', 'superseded', 'archived'))
+);
+-- Replaced values are kept until their fact is deleted.
+CREATE TABLE IF NOT EXISTS fact_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fact_key TEXT NOT NULL,
+    fact_value TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'fact',
+    state TEXT NOT NULL DEFAULT 'superseded',
+    source_episode_id INTEGER,
+    saved_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE TRIGGER IF NOT EXISTS facts_history_au AFTER UPDATE OF fact_value ON facts WHEN old.fact_value <> new.fact_value BEGIN
+    INSERT INTO fact_history (fact_key, fact_value, category, source_episode_id, saved_at)
+    VALUES (old.fact_key, old.fact_value, COALESCE((SELECT category FROM fact_meta WHERE fact_id = old.id), 'fact'),
+            old.source_episode_id, old.updated_at);
+END;
+CREATE TRIGGER IF NOT EXISTS facts_history_ad AFTER DELETE ON facts BEGIN
+    DELETE FROM fact_history WHERE fact_key = old.fact_key;
+END;
+
 CREATE INDEX IF NOT EXISTS idx_episodes_session_time ON episodes(session_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_facts_key ON facts(fact_key);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks_reminders(status);
