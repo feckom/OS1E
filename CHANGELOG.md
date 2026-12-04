@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.47] - 2026-12-04
+### Changed
+- Speech keeps one event-driven output stream across sentences, reopened after a device change.
+
 ## [0.2.46] - 2026-12-04
 ### Fixed
 - Camera presence is not re-enumerated for every model round; unreadable search pages are logged;
@@ -361,3 +365,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 14:19] v0.2.44 (Fixed) fix: vision repetition loop, think-tag leak and spoken I see answers
 - [2026-12-04 14:35] v0.2.45 (Changed) feat: bounded lookahead sentence synthesis in SpeechEngine
 - [2026-12-04 14:44] v0.2.46 (Fixed) fix: cache camera presence, log unreadable search pages, report database setup errors
+- [2026-12-04 15:22] v0.2.47 (Changed) feat: persistent event-driven speech output stream

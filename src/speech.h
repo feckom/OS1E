@@ -54,6 +54,7 @@ public:
         return static_cast<unsigned>(ms > 2500 ? ms : 2500);
     }
     std::deque<std::string> RecentSpoken(); // last 3 texts queued, newest last
+    int StreamOpens() const { return opens_.load(); } // output streams initialised so far
 
 private:
     static constexpr size_t kMaxLookahead = 2;
@@ -71,6 +72,14 @@ private:
     void SynthProc();
     void WorkerProc();
     void Play(const std::vector<float>& pcm, const std::wstring& device, unsigned generation);
+    // The output stream stays open between sentences; only the playback thread touches it.
+    struct Output;
+    bool OpenOutput(const std::wstring& device);
+    void CloseOutput();
+    void PauseOutput(); // stops it and discards what is still buffered
+    std::unique_ptr<Output> output_;
+    void* wake_ = nullptr; // set by Stop() so that playback reacts at once
+    std::atomic<int> opens_{ 0 };
 
     WasapiAudioEngine& audio_;
     KokoroTts tts_;

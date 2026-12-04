@@ -198,6 +198,7 @@ std::vector<float> KokoroTts::Synthesize(const std::string& text, const std::str
 }
 
 SpeechEngine::SpeechEngine(WasapiAudioEngine& audio) : audio_(audio) {
+    wake_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     synth_worker_ = std::thread(&SpeechEngine::SynthProc, this);
     worker_ = std::thread(&SpeechEngine::WorkerProc, this);
 }
@@ -208,6 +209,7 @@ SpeechEngine::~SpeechEngine() {
     cv_.notify_all();
     if (synth_worker_.joinable()) synth_worker_.join();
     if (worker_.joinable()) worker_.join();
+    CloseHandle(wake_);
 }
 
 void SpeechEngine::Speak(const std::string& text, const std::string& voice, float speed, const std::wstring& device,
@@ -239,6 +241,7 @@ void SpeechEngine::Stop() {
     caption_.clear();
     busy_.store(false); // now, not when an in-flight synthesis finishes
     audio_.OutputRingBuffer().clear();
+    SetEvent(wake_);
     cv_.notify_all();
 }
 
@@ -308,6 +311,13 @@ void SpeechEngine::WorkerProc() {
     while (!quit_.load()) {
         PreparedJob prepared;
         {
+            // Nothing more to say: let the device rest, but keep it initialised.
+            bool idle = false;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                idle = jobs_.empty() && ready_.empty() && !synth_active_;
+            }
+            if (idle) PauseOutput();
             std::unique_lock<std::mutex> lock(mutex_);
             if (jobs_.empty() && ready_.empty() && !synth_active_) busy_.store(false);
             cv_.wait(lock, [this] {
@@ -335,21 +345,55 @@ void SpeechEngine::WorkerProc() {
         std::lock_guard<std::mutex> lock(mutex_);
         if (prepared.generation == generation_.load()) caption_until_ = GetTickCount64() + 2500;
     }
+    CloseOutput();
     CoUninitialize();
 }
 
-void SpeechEngine::Play(const std::vector<float>& pcm, const std::wstring& device_id, unsigned generation) {
-    if (generation != generation_.load() || quit_.load()) return;
-    using Microsoft::WRL::ComPtr;
-    ComPtr<IMMDeviceEnumerator> enumerator;
-    ComPtr<IMMDevice> device;
-    ComPtr<IAudioClient> client;
-    ComPtr<IAudioRenderClient> render;
-    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator)))) return;
-    if (device_id.empty() || device_id == L"default" || FAILED(enumerator->GetDevice(device_id.c_str(), &device))) {
-        if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device))) return;
+struct SpeechEngine::Output {
+    Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
+    Microsoft::WRL::ComPtr<IAudioClient> client;
+    Microsoft::WRL::ComPtr<IAudioRenderClient> render;
+    HANDLE ready = CreateEventW(nullptr, FALSE, FALSE, nullptr); // the device wants more
+    std::wstring requested, endpoint; // as asked for, and the device actually opened
+    UINT32 capacity = 0;
+    bool started = false;
+    ~Output() {
+        if (client && started) client->Stop();
+        CloseHandle(ready);
     }
-    if (FAILED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client))) return;
+};
+
+namespace {
+Microsoft::WRL::ComPtr<IMMDevice> ResolveOutput(IMMDeviceEnumerator* enumerator, const std::wstring& id) {
+    Microsoft::WRL::ComPtr<IMMDevice> device;
+    if (id.empty() || id == L"default" || FAILED(enumerator->GetDevice(id.c_str(), &device))) {
+        if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device))) return nullptr;
+    }
+    return device;
+}
+
+std::wstring EndpointId(IMMDevice* device) {
+    LPWSTR id = nullptr;
+    if (!device || FAILED(device->GetId(&id))) return L"";
+    const std::wstring out = id;
+    CoTaskMemFree(id);
+    return out;
+}
+} // namespace
+
+// Reuses the open stream unless another device was chosen or the default one changed.
+bool SpeechEngine::OpenOutput(const std::wstring& device_id) {
+    if (output_ && output_->requested == device_id &&
+        EndpointId(ResolveOutput(output_->enumerator.Get(), device_id).Get()) == output_->endpoint) {
+        return true;
+    }
+    CloseOutput();
+    auto next = std::make_unique<Output>();
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&next->enumerator)))) {
+        return false;
+    }
+    const auto device = ResolveOutput(next->enumerator.Get(), device_id);
+    if (!device || FAILED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &next->client))) return false;
 
     WAVEFORMATEX format{};
     format.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
@@ -358,36 +402,73 @@ void SpeechEngine::Play(const std::vector<float>& pcm, const std::wstring& devic
     format.wBitsPerSample = 32;
     format.nBlockAlign = 4;
     format.nAvgBytesPerSec = KokoroTts::kSampleRate * 4;
-    const DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-    UINT32 capacity = 0;
-    if (FAILED(client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1000000 /*100 ms*/, 0, &format, nullptr)) ||
-        FAILED(client->GetBufferSize(&capacity)) || FAILED(client->GetService(IID_PPV_ARGS(&render))) ||
-        FAILED(client->Start())) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        error_ = "Could not open the output device.";
-        return;
+    const DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY |
+        AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+    if (FAILED(next->client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1000000 /*100 ms*/, 0, &format, nullptr)) ||
+        FAILED(next->client->SetEventHandle(next->ready)) || FAILED(next->client->GetBufferSize(&next->capacity)) ||
+        FAILED(next->client->GetService(IID_PPV_ARGS(&next->render)))) {
+        return false;
     }
+    next->requested = device_id;
+    next->endpoint = EndpointId(device.Get());
+    output_ = std::move(next);
+    opens_.fetch_add(1);
+    return true;
+}
 
+void SpeechEngine::CloseOutput() { output_.reset(); }
+
+void SpeechEngine::PauseOutput() {
+    if (!output_ || !output_->started) return;
+    output_->started = false;
+    if (FAILED(output_->client->Stop()) || FAILED(output_->client->Reset())) CloseOutput();
+}
+
+void SpeechEngine::Play(const std::vector<float>& pcm, const std::wstring& device_id, unsigned generation) {
+    auto cancelled = [&] { return generation != generation_.load() || quit_.load(); };
+    ResetEvent(wake_); // before the check, so a Stop() from here on is seen
+    if (cancelled()) return;
     auto& meter = audio_.OutputRingBuffer();
     size_t pos = 0;
-    UINT32 padding = 0;
-    while (generation == generation_.load() && !quit_.load()) {
-        if (FAILED(client->GetCurrentPadding(&padding))) break;
-        if (pos >= pcm.size() && padding == 0) break;
-        const UINT32 frames = static_cast<UINT32>((std::min)(static_cast<size_t>(capacity - padding), pcm.size() - pos));
+    int failures = 0;
+    ULONGLONG progress = GetTickCount64();
+    while (!cancelled()) {
+        UINT32 padding = 0;
+        bool ok = (output_ || OpenOutput(device_id)) && SUCCEEDED(output_->client->GetCurrentPadding(&padding));
+        if (ok && pos >= pcm.size() && padding == 0) break;
+        const UINT32 frames = ok ? static_cast<UINT32>(
+            (std::min)(static_cast<size_t>(output_->capacity - padding), pcm.size() - pos)) : 0;
         if (frames) {
             BYTE* data = nullptr;
-            if (FAILED(render->GetBuffer(frames, &data))) break;
-            const float volume = audio_.GetOutputVolume();
-            float* out = reinterpret_cast<float*>(data);
-            for (UINT32 i = 0; i < frames; ++i) out[i] = pcm[pos + i] * volume;
-            meter.write(out, frames);
-            render->ReleaseBuffer(frames, 0);
-            pos += frames;
+            ok = SUCCEEDED(output_->render->GetBuffer(frames, &data));
+            if (ok) {
+                const float volume = audio_.GetOutputVolume();
+                float* out = reinterpret_cast<float*>(data);
+                for (UINT32 i = 0; i < frames; ++i) out[i] = pcm[pos + i] * volume;
+                meter.write(out, frames);
+                ok = SUCCEEDED(output_->render->ReleaseBuffer(frames, 0));
+                pos += frames;
+                progress = GetTickCount64();
+            }
         }
-        Sleep(10);
+        if (ok && !output_->started) ok = output_->started = SUCCEEDED(output_->client->Start());
+        if (ok && GetTickCount64() - progress > 2000) ok = false; // a stream that stopped moving
+        if (!ok) { // unplugged or taken away: open again, a few times at most
+            CloseOutput();
+            if (++failures > 2) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                error_ = "Could not open the output device.";
+                Debug("ERR", "speech: " + error_);
+                break;
+            }
+            progress = GetTickCount64();
+            WaitForSingleObject(wake_, 100);
+            continue;
+        }
+        const HANDLE events[2] = { wake_, output_->ready };
+        WaitForMultipleObjects(2, events, FALSE, 100);
     }
-    client->Stop(); // barge-in: whatever is still buffered is discarded with the client
+    if (cancelled()) PauseOutput(); // barge-in: whatever is still buffered is discarded
     const float silence[128]{};
     meter.clear();
     meter.write(silence, 128);

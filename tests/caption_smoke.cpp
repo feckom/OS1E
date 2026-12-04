@@ -29,6 +29,30 @@ int main() {
     Check(speech.Caption() == "Second one.", "then the next sentence");
     speech.Stop();
     Check(speech.Caption().empty(), "stop clears the caption");
+    // Playback, all but inaudible: one stream for consecutive sentences, and Stop() cuts in at once.
+    audio.SetOutputVolume(0.002f);
+    auto wait = [&] {
+        for (int i = 0; i < 2000 && speech.IsSpeaking(); ++i) Sleep(10);
+    };
+    speech.Speak("One. Two. Three.", "af_sky", 1.0f, L"default");
+    wait();
+    if (speech.LastError().empty()) {
+        speech.Speak("Four.", "af_sky", 1.0f, L"default");
+        wait();
+        Check(speech.StreamOpens() == 1, "output stream is opened once");
+        speech.Speak("This is a rather long sentence that keeps playing until somebody interrupts it, which happens soon.",
+            "af_sky", 1.0f, L"default");
+        for (int i = 0; i < 1000 && speech.Caption().empty(); ++i) Sleep(10);
+        Sleep(400);
+        speech.Stop();
+        const ULONGLONG stopped = GetTickCount64();
+        speech.Speak("Again.", "af_sky", 1.0f, L"default");
+        wait();
+        Check(GetTickCount64() - stopped < 4000 && speech.StreamOpens() == 1 && speech.LastError().empty(),
+            "stop cuts playback and the same stream plays on");
+    } else {
+        printf("skip playback: %s\n", speech.LastError().c_str());
+    }
     printf(failures ? "FAILED\n" : "PASS\n");
     return failures ? 1 : 0;
 }
