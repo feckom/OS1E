@@ -1136,18 +1136,6 @@ void SettingsWindow::DrawAdvancedPage() {
         autocommit_ = !autocommit_;
         db_.SetSetting("git.auto_commit", autocommit_ ? "1" : "0");
     });
-
-    Card(404, 108, L"Appearance & ambience");
-    Label(438, L"Dim and breathe when idle");
-    Toggle(438, ambient_dim_, [this]() {
-        ambient_dim_ = !ambient_dim_;
-        db_.SetSetting("ambient.dim", ambient_dim_ ? "1" : "0");
-    });
-    Label(476, L"Dim sooner at night", L"20:00-06:00, after 90 s");
-    Toggle(476, night_dim_, [this]() {
-        night_dim_ = !night_dim_;
-        db_.SetSetting("ambient.night_dim", night_dim_ ? "1" : "0");
-    });
 }
 
 void SettingsWindow::DrawScreenPage() {
@@ -1175,6 +1163,18 @@ void SettingsWindow::DrawScreenPage() {
     Toggle(340, ambient_quotes_, [this]() {
         ambient_quotes_ = !ambient_quotes_;
         db_.SetSetting("ambient.quotes", ambient_quotes_ ? "1" : "0");
+    });
+
+    Card(400, 108, L"Appearance & ambience");
+    Label(440, L"Dim and breathe when idle");
+    Toggle(440, ambient_dim_, [this]() {
+        ambient_dim_ = !ambient_dim_;
+        db_.SetSetting("ambient.dim", ambient_dim_ ? "1" : "0");
+    });
+    Label(478, L"Dim sooner at night", L"20:00-06:00, after 90 s");
+    Toggle(478, night_dim_, [this]() {
+        night_dim_ = !night_dim_;
+        db_.SetSetting("ambient.night_dim", night_dim_ ? "1" : "0");
     });
 }
 
