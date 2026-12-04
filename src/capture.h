@@ -22,6 +22,11 @@ bool CameraBusy(); // true while a camera is open
 // CaptureCamera() of the same device takes the latest frame instead of opening it again.
 class CameraPreview {
 public:
+    // While reserved, other previews must close so that this one can have the camera.
+    static void Reserve(bool on);
+    static bool Reserved();
+    unsigned Frames() const; // frames since the running preview opened
+
     ~CameraPreview();
     void Start(const std::wstring& device); // no-op while already running for this device
     void Stop();                            // does not wait; the camera closes within a frame

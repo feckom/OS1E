@@ -458,3 +458,6 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 - [2026-12-04 23:36] v0.2.70 (Changed) ui: on-screen time and date lower
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+- [2026-12-04 23:48] v0.2.71 (Added) feat: 3-second top-right camera preview before look_camera, cancellable
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>

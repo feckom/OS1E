@@ -260,6 +260,12 @@ ToolResult BuiltinTools::Look(const std::string& source, const std::string& ques
     std::wstring path;
     std::string error;
     if (!capture(source, path, error)) return { false, error };
+    if (Stopped()) { // the user moved on: never describe a frame nobody wants
+        DeleteFileW(path.c_str());
+        ToolResult stale{ false, "The request was cancelled." };
+        stale.cancelled = true;
+        return stale;
+    }
     const std::string seen = describe(path, question);
     DeleteFileW(path.c_str()); // only the description is kept
     if (seen.empty()) return { false, "The vision model could not describe the image." };

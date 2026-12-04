@@ -1,3 +1,4 @@
+#include "../src/countdown.h"
 #include <winsock2.h>
 #include "../src/island.h"
 #pragma comment(lib, "ws2_32.lib")
@@ -293,6 +294,64 @@ int main() {
             db.SetSetting("vision.camera_off", "0");
             Check(tools.OfferedSchema().find("look_camera") != std::string::npos, "camera on again");
             tools.can_look = can;
+        }
+        {
+            // A fake camera on a fake clock: 100 ms per step.
+            struct Fake {
+                unsigned long long t = 0;
+                int opened = 0, closed = 0, captured = 0, shown = -1;
+                unsigned long long cancel_at = ~0ULL, off_at = ~0ULL, stall_at = ~0ULL;
+                std::string digits, error;
+                bool Run() {
+                    CountdownCamera c;
+                    c.open = [this] { ++opened; };
+                    c.close = [this] { ++closed; };
+                    c.frames = [this] { return static_cast<unsigned>((std::min)(t, stall_at) / 100); };
+                    c.failed = [] { return false; };
+                    c.blocked = [this] { return std::string(t >= off_at ? "off" : ""); };
+                    c.cancelled = [this] { return t >= cancel_at; };
+                    c.capture = [this](std::string&) { ++captured; return true; };
+                    c.show = [this](int s) {
+                        if (s != shown) digits += std::to_string(s);
+                        shown = s;
+                    };
+                    c.now = [this] { return t; };
+                    c.wait = [this] { t += 100; };
+                    return RunCountdown(c, error);
+                }
+            };
+            Fake full, barge, off, never, stalled;
+            Check(full.Run() && full.digits == "3210" && full.captured == 1 && full.closed == 1 && full.t >= 3000,
+                "countdown shows 3 2 1, captures and releases");
+            barge.cancel_at = 1500;
+            Check(!barge.Run() && !barge.captured && barge.closed == 1 && barge.shown == 0, "countdown barge-in");
+            off.off_at = 0;
+            never.cancel_at = 0;
+            Check(!off.Run() && !off.opened && off.error == "off" && !never.Run() && !never.opened,
+                "camera off or turn already gone: never opened");
+            stalled.stall_at = 1000;
+            Check(!stalled.Run() && !stalled.captured && stalled.closed == 1, "stalled camera ends with an error");
+
+            auto can = tools.can_look;
+            auto capture = tools.capture;
+            auto describe = tools.describe;
+            auto cancel = tools.cancel;
+            bool stale = false;
+            int described = 0;
+            tools.can_look = [](const std::string&) { return true; };
+            tools.capture = [&](const std::string&, std::wstring& path, std::string&) {
+                path = L".cache\\stale-look.bmp";
+                stale = true; // the generation moved on during the capture
+                return true;
+            };
+            tools.describe = [&](const std::wstring&, const std::string&) { ++described; return std::string("x"); };
+            tools.cancel = [&] { return stale; };
+            const ToolResult dropped = tools.Look("camera", "");
+            Check(!dropped.ok && dropped.cancelled && !described, "stale look is never described");
+            tools.can_look = can;
+            tools.capture = capture;
+            tools.describe = describe;
+            tools.cancel = cancel;
         }
         {
             int rest = 0, total = 0;

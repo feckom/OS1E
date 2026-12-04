@@ -26,6 +26,7 @@ namespace os1e {
 namespace {
 
 std::atomic<bool> camera_busy{ false };
+std::atomic<bool> preview_reserved{ false };
 std::mutex camera_mutex; // one user of the camera at a time
 
 // The preview's latest frame.
@@ -220,6 +221,14 @@ void CameraPreview::Start(const std::wstring& device) {
 
 void CameraPreview::Stop() { stop_.store(true); }
 
+void CameraPreview::Reserve(bool on) { preview_reserved.store(on); }
+bool CameraPreview::Reserved() { return preview_reserved.load(); }
+
+unsigned CameraPreview::Frames() const {
+    std::lock_guard<std::mutex> frames(live.mutex);
+    return live.device.empty() ? 0 : live.count;
+}
+
 bool CameraPreview::Latest(std::vector<unsigned char>& pixels, int& width, int& height, unsigned& seen) const {
     std::lock_guard<std::mutex> frames(live.mutex);
     if (live.device.empty() || !live.count || live.sequence == seen) return false;
@@ -238,6 +247,13 @@ void CameraPreview::Run(std::wstring device) {
     UINT32 width = 0, height = 0;
     int stride = 0;
     bool open = false;
+    while (!stop_.load()) { // another preview may still be closing
+        {
+            std::lock_guard<std::mutex> frames(live.mutex);
+            if (live.device.empty()) break;
+        }
+        Sleep(10);
+    }
     {
         std::lock_guard<std::mutex> lock(camera_mutex); // not while a single capture holds it
         ForEachCamera([&](IMFActivate* activate, const std::wstring& name) {

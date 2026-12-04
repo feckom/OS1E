@@ -864,7 +864,7 @@ void SettingsWindow::DrawAudioPage() {
 }
 
 void SettingsWindow::UpdatePreview() {
-    if (active_tab_ == 1 && !IsIconic(hwnd_) && vision_ && !camera_off_ && cam_sel_ > 0 &&
+    if (!CameraPreview::Reserved() && active_tab_ == 1 && !IsIconic(hwnd_) && vision_ && !camera_off_ && cam_sel_ > 0 &&
         cam_sel_ <= static_cast<int>(cameras_.size())) {
         preview_.Start(cameras_[cam_sel_ - 1]); // a failed camera is retried on the next visit
     } else {

@@ -1,4 +1,5 @@
 #include "screen_info.h"
+#include "countdown.h"
 #include <future>
 #include "log.h"
 #include "ring_buffer.h"
@@ -158,7 +159,7 @@ public:
                 MultiByteToWideChar(CP_UTF8, 0, id.c_str(), -1, &name[0], static_cast<int>(name.size()));
                 name.resize(wcslen(name.c_str()));
             }
-            return CaptureCamera(name, path, error);
+            return LookWithCountdown(name, path, error);
         };
         music_.Start(
             [this] { return typing_.load() || listener_.UserActive() || brain_.IsBusy() || (speech_.IsSpeaking() && !speech_.IsSilentPacing()); },
@@ -680,6 +681,80 @@ public:
 
     void StopReply() { CancelActiveTurn(); }
 
+    // Brain thread. A three-second live preview, then the frame; the UI thread only draws it.
+    bool LookWithCountdown(std::wstring name, const std::wstring& path, std::string& error) {
+        if (name.empty()) {
+            const std::vector<std::wstring> cameras = ListCameras();
+            if (cameras.empty()) {
+                error = "No camera is available.";
+                return false;
+            }
+            name = cameras.front();
+        }
+        CountdownCamera camera;
+        camera.open = [&] {
+            CameraPreview::Reserve(true);
+            look_preview_.Start(name);
+        };
+        camera.close = [this] {
+            look_preview_.Stop();
+            CameraPreview::Reserve(false);
+        };
+        camera.frames = [this] { return look_preview_.Frames(); };
+        camera.failed = [this] { return look_preview_.Failed(); };
+        camera.blocked = [this]() -> std::string {
+            if (brain_.Tools().CameraOff()) return "The camera is currently turned off.";
+            if (!db_.GetSettingInt("vision.enabled", 1)) return "Vision is disabled in Settings.";
+            if (IsIconic(hwnd_)) return "Restore the OS1E window to see the camera preview first.";
+            return "";
+        };
+        camera.cancelled = [this] { return brain_.Tools().Stopped(); };
+        camera.capture = [&](std::string& why) { return CaptureCamera(name, path, why); };
+        camera.show = [this](int seconds) { look_seconds_.store(seconds); };
+        camera.now = [] { return static_cast<unsigned long long>(GetTickCount64()); };
+        camera.wait = [] { Sleep(20); };
+        const bool ok = RunCountdown(camera, error);
+        if (!ok) {
+            DeleteFileW(path.c_str());
+            if (!brain_.Tools().Stopped()) PostNote(shown_title_, error);
+        }
+        return ok;
+    }
+
+    // Top-right card: the live picture and the seconds left.
+    void DrawLookPreview(float w) {
+        const int seconds = look_seconds_.load();
+        if (!seconds) {
+            look_pixels_.clear();
+            return;
+        }
+        look_preview_.Latest(look_pixels_, look_width_, look_height_, look_seen_);
+        const D2D1_RECT_F card = D2D1::RectF(w - 212.0f, 12.0f, w - 12.0f, 132.0f);
+        brush_->SetColor(D2D1::ColorF(0.07f, 0.075f, 0.086f, 0.92f));
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(card, 8.0f, 8.0f), brush_.Get());
+        ComPtr<ID2D1Bitmap> picture;
+        if (!look_pixels_.empty() && SUCCEEDED(rt_->CreateBitmap(D2D1::SizeU(look_width_, look_height_),
+                look_pixels_.data(), look_width_ * 4, D2D1::BitmapProperties(D2D1::PixelFormat(
+                    DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE)), &picture))) {
+            const float scale = (std::min)(192.0f / look_width_, 112.0f / look_height_);
+            const float pw = look_width_ * scale, ph = look_height_ * scale;
+            const float x = (card.left + card.right - pw) / 2.0f, y = (card.top + card.bottom - ph) / 2.0f;
+            rt_->DrawBitmap(picture.Get(), D2D1::RectF(x, y, x + pw, y + ph));
+        }
+        ComPtr<IDWriteTextFormat> format;
+        if (dwrite_ && SUCCEEDED(dwrite_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_BOLD,
+                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 48.0f, L"en-us", &format))) {
+            format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            const wchar_t digit = static_cast<wchar_t>(L'0' + seconds);
+            brush_->SetColor(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.6f)); // shadow, readable on any picture
+            rt_->DrawText(&digit, 1, format.Get(), D2D1::RectF(card.left + 2, card.top + 2, card.right + 2,
+                card.bottom + 2), brush_.Get());
+            brush_->SetColor(Ink());
+            rt_->DrawText(&digit, 1, format.Get(), card, brush_.Get());
+        }
+    }
+
     // Asked for every model round, and listing devices is not free: remembered for 10 s.
     bool HasCamera() {
         std::lock_guard<std::mutex> lock(camera_list_mutex_);
@@ -858,6 +933,10 @@ private:
             return 0;
         case WM_KEYDOWN:
             Wake();
+            // Any key during the countdown calls the look off, then does its usual job.
+            if (look_seconds_.load() && wParam != VK_SHIFT && wParam != VK_CONTROL && wParam != VK_MENU) {
+                CancelActiveTurn();
+            }
             if (MusicKey(wParam)) return 0;
         {
             Action action = KeyAction(static_cast<int>(wParam));
@@ -909,6 +988,7 @@ private:
             return 0;
         }
         case WM_SIZE:
+            if (wParam == SIZE_MINIMIZED && look_seconds_.load()) CancelActiveTurn();
             if (rt_ && wParam != SIZE_MINIMIZED) {
                 RECT rc;
                 GetClientRect(hwnd_, &rc);
@@ -1475,6 +1555,8 @@ private:
                 D2D1::RectF(12.0f, h - 24.0f, 220.0f, h - 6.0f), brush_.Get());
         }
 
+        DrawLookPreview(w); // under the dimming and the icon bar, like the rest
+
         if (dim_ > 0.001f) {
             brush_->SetColor(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.28f * dim_));
             rt_->FillRectangle(D2D1::RectF(0, 0, w, h), brush_.Get());
@@ -1603,6 +1685,11 @@ private:
         float celsius = 0.0f;
     };
     ScreenInfo info_;
+    std::atomic<int> look_seconds_{ 0 }; // countdown on screen while above 0
+    CameraPreview look_preview_;
+    std::vector<unsigned char> look_pixels_; // UI thread only
+    int look_width_ = 0, look_height_ = 0;
+    unsigned look_seen_ = 0;
     BuiltinTools screen_weather_{ db_ }; // used only by weather_job_
     std::string weather_place_;
     float weather_wait_ = 0.0f, weather_age_ = 0.0f;

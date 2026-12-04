@@ -57,7 +57,8 @@ While typing, use Ctrl+F, Ctrl+D and Ctrl+T. With output volume at 0%, captions 
 
 ## Camera and screen
 
-"What do you see?" takes one camera frame and releases the camera at once. "What's on my screen?"
+"What do you see?" shows a live preview in the top-right corner with a 3-second countdown, takes one camera frame
+and releases the camera at once. Any key, speaking, typing or minimising the window cancels it. "What's on my screen?"
 captures the primary display. Both images are described locally and then deleted; only the text
 description is kept in memory. Turn this off with **Enable vision** in Settings.
 
