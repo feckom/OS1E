@@ -73,6 +73,8 @@ public:
     static std::string MapVoiceToName(const std::string& voice_id);
 
     // Memory Explorer queries
+    // User words as a safe FTS5 prefix query; empty when only a substring search makes sense.
+    static std::string FtsQuery(const std::string& query);
     std::vector<MemoryRow> SearchMemory(const std::string& filter_table, const std::string& query, int limit = 200);
     bool DeleteMemoryRow(const std::string& table_name, const std::string& id);
     bool ClearMemory(bool episodes_sessions, bool facts, bool tasks, bool tool_logs);

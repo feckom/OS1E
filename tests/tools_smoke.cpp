@@ -318,6 +318,40 @@ int main() {
             }
             Check(shapes, "each morph ends exactly on the wave");
         }
+        {
+            db.Query("INSERT INTO facts (fact_key, fact_value) VALUES ('home_town', 'Pre\xC5\xA1ov has a terracotta roof'),"
+                     " ('game', '\xC5\xBEol\xC3\xADky on Fridays'), ('lang', 'writes C++ and foo-bar, 50% done');");
+            db.Query("INSERT INTO tasks_reminders (content) VALUES ('Note: water the orange plant on Monday');");
+            db.Query("INSERT INTO episodes (session_id, role, transcript) VALUES (?, 'user', 'the green bicycle needs a new chain');",
+                { db.SessionId() });
+            db.Query("UPDATE sessions SET summary = 'talked about lighthouse keepers' WHERE session_id = ?;", { db.SessionId() });
+            auto count = [&](const char* table, const char* q) { return db.SearchMemory(table, q).size(); };
+            Check(count("facts", "roof terracotta") == 1 && count("tasks_reminders", "monday orange water") == 1 &&
+                  count("episodes", "chain bicycle") == 1 && count("sessions", "keepers lighthouse") == 1,
+                "full-text: several words in any order");
+            Check(count("facts", "terrac") == 1 && count("all", "lightho") == 1, "full-text: prefixes");
+            Check(count("facts", "presov") == 2 /* plus the stored "Presov" */ && count("facts", "zoliky") == 1 &&
+                  count("facts", "\xC5\xBEol\xC3\xADky") == 1, "full-text: accents ignored");
+            bool safe = true;
+            for (const char* q : { "C++", "50%", "default_location", "foo-bar", "OR", "AND NOT", "a:b", "(", "*", "\"quoted", "-" }) {
+                const std::string match = Database::FtsQuery(q);
+                safe = safe && (match.empty() || db.Run("SELECT rowid FROM facts_fts WHERE facts_fts MATCH ?;", { match }));
+                db.SearchMemory("all", q);
+            }
+            Check(safe && count("facts", "C++") == 1 && count("facts", "50%") == 1 && count("facts", "foo-bar") == 1 &&
+                  count("facts", "default_location") == 1, "full-text: special characters are harmless");
+            Check(count("facts", "rracot") == 1 && count("tasks_reminders", "rang") == 1, "mid-word substring fallback");
+            db.Query("UPDATE tasks_reminders SET content = 'replaced text' WHERE content LIKE 'Note: water%';");
+            db.Query("UPDATE sessions SET summary = '' WHERE session_id = ?;", { db.SessionId() });
+            db.Query("DELETE FROM facts WHERE fact_key IN ('home_town', 'game', 'lang');");
+            Check(count("tasks_reminders", "orange") == 0 && count("tasks_reminders", "replaced") == 1 &&
+                  count("sessions", "lighthouse") == 0 && count("facts", "terracotta") == 0 && db.Compact(),
+                "search index follows updates and deletes");
+        }
+        {
+            Database scratch; // no schema next to it and none built into a test program
+            Check(scratch.Open(":memory:") && scratch.Json("SELECT 1;", {}) == "1", "scratch database opens");
+        }
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");
         const auto rise = ListeningCueWav(true, 1.0f), fall = ListeningCueWav(false, 1.0f);

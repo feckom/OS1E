@@ -78,6 +78,46 @@ CREATE TRIGGER IF NOT EXISTS facts_au AFTER UPDATE OF fact_key, fact_value ON fa
     INSERT INTO facts_fts(rowid, fact_key, fact_value) VALUES (new.id, new.fact_key, new.fact_value);
 END;
 
+-- Memory Explorer search. The default tokenizer of the two tables above is unicode61 as well,
+-- so accents are ignored everywhere.
+CREATE VIRTUAL TABLE IF NOT EXISTS tasks_reminders_fts USING fts5(content, content='tasks_reminders', content_rowid='id',
+    tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER IF NOT EXISTS tasks_reminders_fts_ai AFTER INSERT ON tasks_reminders BEGIN
+    INSERT INTO tasks_reminders_fts(rowid, content) VALUES (new.id, new.content);
+END;
+CREATE TRIGGER IF NOT EXISTS tasks_reminders_fts_ad AFTER DELETE ON tasks_reminders BEGIN
+    INSERT INTO tasks_reminders_fts(tasks_reminders_fts, rowid, content) VALUES ('delete', old.id, old.content);
+END;
+CREATE TRIGGER IF NOT EXISTS tasks_reminders_fts_au AFTER UPDATE OF content ON tasks_reminders BEGIN
+    INSERT INTO tasks_reminders_fts(tasks_reminders_fts, rowid, content) VALUES ('delete', old.id, old.content);
+    INSERT INTO tasks_reminders_fts(rowid, content) VALUES (new.id, new.content);
+END;
+CREATE VIRTUAL TABLE IF NOT EXISTS vision_fts USING fts5(vision_summary, content='episodes', content_rowid='id',
+    tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER IF NOT EXISTS vision_fts_ai AFTER INSERT ON episodes BEGIN
+    INSERT INTO vision_fts(rowid, vision_summary) VALUES (new.id, new.vision_summary);
+END;
+CREATE TRIGGER IF NOT EXISTS vision_fts_ad AFTER DELETE ON episodes BEGIN
+    INSERT INTO vision_fts(vision_fts, rowid, vision_summary) VALUES ('delete', old.id, old.vision_summary);
+END;
+CREATE TRIGGER IF NOT EXISTS vision_fts_au AFTER UPDATE OF vision_summary ON episodes BEGIN
+    INSERT INTO vision_fts(vision_fts, rowid, vision_summary) VALUES ('delete', old.id, old.vision_summary);
+    INSERT INTO vision_fts(rowid, vision_summary) VALUES (new.id, new.vision_summary);
+END;
+-- Session recaps keep their own copy: sessions has no stable integer rowid to point at.
+CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(session_id UNINDEXED, summary,
+    tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER IF NOT EXISTS sessions_fts_ai AFTER INSERT ON sessions WHEN new.summary <> '' BEGIN
+    INSERT INTO sessions_fts(session_id, summary) VALUES (new.session_id, new.summary);
+END;
+CREATE TRIGGER IF NOT EXISTS sessions_fts_ad AFTER DELETE ON sessions BEGIN
+    DELETE FROM sessions_fts WHERE session_id = old.session_id;
+END;
+CREATE TRIGGER IF NOT EXISTS sessions_fts_au AFTER UPDATE OF summary ON sessions BEGIN
+    DELETE FROM sessions_fts WHERE session_id = old.session_id;
+    INSERT INTO sessions_fts(session_id, summary) SELECT new.session_id, new.summary WHERE new.summary <> '';
+END;
+
 -- Default OS1E Settings
 INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('window.width', '760'),

@@ -30,3 +30,7 @@ memory/quotes.md
 memory/snapshots/
 *.7z
 music/
+
+# personal backups
+backup/
+memory/*.old

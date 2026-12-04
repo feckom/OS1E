@@ -28,3 +28,7 @@ I am OS1E, a strictly local emulator built from Silero, Whisper, Qwen3-4B, Kokor
 
 I am OS1E—basically a few local models in a trench coat running offline on your PC, playing music and staying out of your way.
 
+\---
+
+I am OS1E, a local ambient assistant built in native C++ and Direct2D to run quietly on your hardware until needed. I run Qwen3-4B via llama-server, VisionPsy2-850M, Silero VAD, CUDA Whisper, Kokoro TTS with eSpeak-NG, SpeexDSP, and SQLite FTS5 memory — keeping voice, vision, and notes local, and using the web only for live search or weather.
+

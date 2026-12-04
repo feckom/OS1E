@@ -1,6 +1,8 @@
 #include "db.h"
 #include <windows.h>
 #include <algorithm>
+#include <sstream>
+#include <cctype>
 #include <fstream>
 #include <iterator>
 
@@ -39,12 +41,19 @@ bool Database::Open(const std::string& db_path) {
         ok = false;
     }
     // Index rows written before the FTS tables existed; skipped once they match.
-    for (const std::string table : { "episodes", "facts" }) {
+    static const char* indexes[][2] = { { "episodes_fts", "episodes" }, { "facts_fts", "facts" },
+        { "tasks_reminders_fts", "tasks_reminders" }, { "vision_fts", "episodes" } };
+    for (const auto& index : indexes) {
+        const std::string fts = index[0], table = index[1];
         std::vector<std::vector<std::string>> rows;
-        if (Step("SELECT (SELECT count(*) FROM " + table + ") <> (SELECT count(*) FROM " + table + "_fts_docsize);",
+        if (Step("SELECT (SELECT count(*) FROM " + table + ") <> (SELECT count(*) FROM " + fts + "_docsize);",
                 {}, &rows) && !rows.empty() && rows[0][0] == "1") {
-            ok = Step("INSERT INTO " + table + "_fts(" + table + "_fts) VALUES ('rebuild');", {}, nullptr) && ok;
+            ok = Step("INSERT INTO " + fts + "(" + fts + ") VALUES ('rebuild');", {}, nullptr) && ok;
         }
+    }
+    if (!schema.empty()) { // a scratch database (":memory:" in tools and tests) may have no tables
+        ok = Step("INSERT INTO sessions_fts(session_id, summary) SELECT session_id, summary FROM sessions "
+                  "WHERE summary <> '' AND session_id NOT IN (SELECT session_id FROM sessions_fts);", {}, nullptr) && ok;
     }
     return ok;
 }
@@ -151,6 +160,9 @@ bool Database::Compact() {
     if (!db_) return false;
     return sqlite3_exec(db_, "INSERT INTO episodes_fts(episodes_fts) VALUES('optimize');"
                              "INSERT INTO facts_fts(facts_fts) VALUES('optimize');"
+                             "INSERT INTO tasks_reminders_fts(tasks_reminders_fts) VALUES('optimize');"
+                             "INSERT INTO vision_fts(vision_fts) VALUES('optimize');"
+                             "INSERT INTO sessions_fts(sessions_fts) VALUES('optimize');"
                              "PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);",
         nullptr, nullptr, nullptr) == SQLITE_OK;
 }
@@ -246,68 +258,97 @@ std::string Database::GetActiveAssistantName() {
     return MapVoiceToName(voice);
 }
 
+std::string Database::FtsQuery(const std::string& query) {
+    // Symbols the index drops: "C++" or "50%" would otherwise match every "c" or "50".
+    if (query.find_first_of("+#%") != std::string::npos) return "";
+    std::istringstream in(query);
+    std::string match;
+    for (std::string term; in >> term;) {
+        bool word = false; // a letter, digit or non-ASCII byte
+        for (unsigned char ch : term) word = word || ch >= 0x80 || std::isalnum(ch);
+        if (!word) continue;
+        match += match.empty() ? "\"" : " \"";
+        for (char ch : term) {
+            if (ch == '"') match += '"';
+            match += ch;
+        }
+        match += "\"*";
+    }
+    return match;
+}
+
 std::vector<MemoryRow> Database::SearchMemory(const std::string& filter_table, const std::string& query, int limit) {
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<MemoryRow> rows;
     if (!db_) return rows;
 
-    const std::string like_q = LikeContains(query); // % and _ match literally
-    auto run_query = [&](const char* sql, const std::string& tbl) {
+    const std::string match = FtsQuery(query), like = LikeContains(query); // % and _ match literally
+    // Runs `sql` with ?1 = value (when it has a parameter); returns the number of rows it produced.
+    auto run = [&](const std::string& sql, const std::string& value, const char* table) {
         sqlite3_stmt* stmt = nullptr;
-        if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-            if (!query.empty()) {
-                sqlite3_bind_text(stmt, 1, like_q.c_str(), -1, SQLITE_TRANSIENT);
-                sqlite3_bind_text(stmt, 2, like_q.c_str(), -1, SQLITE_TRANSIENT);
-            }
-            while (sqlite3_step(stmt) == SQLITE_ROW && static_cast<int>(rows.size()) < limit) {
-                MemoryRow r;
-                r.table_name = tbl;
-                auto col = [&](int idx) -> std::string {
-                    const unsigned char* t = sqlite3_column_text(stmt, idx);
-                    return t ? reinterpret_cast<const char*>(t) : "";
-                };
-                r.id = col(0);
-                r.timestamp = col(1);
-                r.key_or_role = col(2);
-                r.content = col(3);
-                r.extra = col(4);
-                rows.push_back(std::move(r));
-            }
-            sqlite3_finalize(stmt);
+        int found = 0;
+        if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) return found;
+        if (sqlite3_bind_parameter_count(stmt)) sqlite3_bind_text(stmt, 1, value.c_str(), -1, SQLITE_TRANSIENT);
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            ++found;
+            if (static_cast<int>(rows.size()) >= limit) break;
+            auto col = [&](int idx) -> std::string {
+                const unsigned char* t = sqlite3_column_text(stmt, idx);
+                return t ? reinterpret_cast<const char*>(t) : "";
+            };
+            rows.push_back({});
+            MemoryRow& r = rows.back();
+            r.table_name = table;
+            r.id = col(0);
+            r.timestamp = col(1);
+            r.key_or_role = col(2);
+            r.content = col(3);
+            r.extra = col(4);
         }
+        sqlite3_finalize(stmt);
+        return found;
     };
 
-    if (filter_table == "all" || filter_table == "sessions") {
-        const std::string base = "SELECT session_id, started_at, 'session', "
-            "COALESCE(summary, CASE WHEN ended_at IS NULL THEN 'Active session' "
-            "ELSE 'Ended ' || substr(ended_at, 1, 10) || ' ' || substr(ended_at, 12, 5) END), '' FROM sessions ";
-        const std::string sql = base + (query.empty() ? "" : "WHERE started_at LIKE ? ESCAPE '\\' OR COALESCE(summary,'') LIKE ? ESCAPE '\\' ")
-            + "ORDER BY started_at DESC LIMIT 100;";
-        run_query(sql.c_str(), "sessions");
-    }
-    if (filter_table == "all" || filter_table == "episodes") {
-        const char* sql = query.empty()
-            ? "SELECT CAST(id AS TEXT), created_at, role, transcript, COALESCE(vision_summary, '') FROM episodes ORDER BY id DESC LIMIT 100;"
-            : "SELECT CAST(id AS TEXT), created_at, role, transcript, COALESCE(vision_summary, '') FROM episodes WHERE transcript LIKE ? ESCAPE '\\' OR COALESCE(vision_summary,'') LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 100;";
-        run_query(sql, "episodes");
-    }
-    if (filter_table == "all" || filter_table == "facts") {
-        const char* sql = query.empty()
-            ? "SELECT CAST(id AS TEXT), updated_at, fact_key, fact_value, '' FROM facts ORDER BY id DESC LIMIT 100;"
-            : "SELECT CAST(id AS TEXT), updated_at, fact_key, fact_value, '' FROM facts WHERE fact_key LIKE ? ESCAPE '\\' OR fact_value LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 100;";
-        run_query(sql, "facts");
-    }
-    if (filter_table == "all" || filter_table == "tasks_reminders") {
-        const char* sql = query.empty()
-            ? "SELECT CAST(id AS TEXT), created_at, status, content, COALESCE(due_at, '') FROM tasks_reminders ORDER BY id DESC LIMIT 100;"
-            : "SELECT CAST(id AS TEXT), created_at, status, content, COALESCE(due_at, '') FROM tasks_reminders WHERE content LIKE ? ESCAPE '\\' OR status LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 100;";
-        run_query(sql, "tasks_reminders");
-    }
-    if (filter_table == "all" || filter_table == "tool_logs") {
-        const char* sql = query.empty()
-            ? "SELECT CAST(id AS TEXT), created_at, tool_name, COALESCE(input_json, ''), status FROM tool_logs ORDER BY id DESC LIMIT 100;"
-            : "SELECT CAST(id AS TEXT), created_at, tool_name, COALESCE(input_json, ''), status FROM tool_logs WHERE tool_name LIKE ? ESCAPE '\\' OR COALESCE(input_json,'') LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 100;";
-        run_query(sql, "tool_logs");
+    // `ranked` yields (id, rank) for the words; `where` is the substring search used when the
+    // index finds nothing (mid-word fragments, punctuation).
+    struct Source { const char *table, *select, *key, *ranked, *where, *recent; };
+    static const Source sources[] = {
+        { "sessions",
+          "SELECT t.session_id, t.started_at, 'session', COALESCE(t.summary, CASE WHEN t.ended_at IS NULL THEN "
+          "'Active session' ELSE 'Ended ' || substr(t.ended_at, 1, 10) || ' ' || substr(t.ended_at, 12, 5) END), '' "
+          "FROM sessions t", "t.session_id",
+          "SELECT session_id AS id, rank AS score FROM sessions_fts WHERE sessions_fts MATCH ?1",
+          "t.started_at LIKE ?1 ESCAPE '\\' OR COALESCE(t.summary,'') LIKE ?1 ESCAPE '\\'", "t.started_at DESC" },
+        { "episodes",
+          "SELECT CAST(t.id AS TEXT), t.created_at, t.role, t.transcript, COALESCE(t.vision_summary, '') FROM episodes t",
+          "t.id",
+          "SELECT rowid AS id, rank AS score FROM episodes_fts WHERE episodes_fts MATCH ?1 "
+          "UNION ALL SELECT rowid, rank FROM vision_fts WHERE vision_fts MATCH ?1",
+          "t.transcript LIKE ?1 ESCAPE '\\' OR COALESCE(t.vision_summary,'') LIKE ?1 ESCAPE '\\'", "t.id DESC" },
+        { "facts", "SELECT CAST(t.id AS TEXT), t.updated_at, t.fact_key, t.fact_value, '' FROM facts t", "t.id",
+          "SELECT rowid AS id, rank AS score FROM facts_fts WHERE facts_fts MATCH ?1",
+          "t.fact_key LIKE ?1 ESCAPE '\\' OR t.fact_value LIKE ?1 ESCAPE '\\'", "t.id DESC" },
+        { "tasks_reminders",
+          "SELECT CAST(t.id AS TEXT), t.created_at, t.status, t.content, COALESCE(t.due_at, '') FROM tasks_reminders t",
+          "t.id", "SELECT rowid AS id, rank AS score FROM tasks_reminders_fts WHERE tasks_reminders_fts MATCH ?1",
+          "t.content LIKE ?1 ESCAPE '\\' OR t.status LIKE ?1 ESCAPE '\\'", "t.id DESC" },
+        { "tool_logs",
+          "SELECT CAST(t.id AS TEXT), t.created_at, t.tool_name, COALESCE(t.input_json, ''), t.status FROM tool_logs t",
+          "t.id", nullptr, // diagnostics, not memory: substring search only
+          "t.tool_name LIKE ?1 ESCAPE '\\' OR COALESCE(t.input_json,'') LIKE ?1 ESCAPE '\\'", "t.id DESC" },
+    };
+    for (const Source& source : sources) {
+        if (filter_table != "all" && filter_table != source.table) continue;
+        const std::string select = source.select, recent = source.recent;
+        if (query.empty()) {
+            run(select + " ORDER BY " + recent + " LIMIT 100;", "", source.table);
+            continue;
+        }
+        // Best match first (bm25: lower is better), newest first among equals.
+        if (source.ranked && !match.empty() &&
+            run(select + " JOIN (SELECT id, min(score) AS score FROM (" + source.ranked + ") GROUP BY id) m ON m.id = " +
+                    source.key + " ORDER BY m.score, " + recent + " LIMIT 100;", match, source.table)) continue;
+        run(select + " WHERE " + source.where + " ORDER BY " + recent + " LIMIT 100;", like, source.table);
     }
     return rows;
 }
