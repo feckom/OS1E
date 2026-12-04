@@ -74,6 +74,7 @@ public:
     std::string FormatForecast(const std::string& json, const std::string& place);
 
 private:
+    std::string SearchWikipedia(const std::string& query);
     std::string Get(const wchar_t* host, const std::string& path, int timeout_ms = 6000);
     std::string Arg(const std::string& json, const char* name);
     Database& db_;

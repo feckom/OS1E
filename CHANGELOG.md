@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.43] - 2026-12-04
+### Added
+- Web search falls back to Wikipedia when DuckDuckGo refuses or fails.
+
 ## [0.2.42] - 2026-12-04
 ### Fixed
 - Stopping a reply no longer closes a network handle another thread is using; exit cuts a reply short.
@@ -339,3 +343,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 12:46] v0.2.40 (Changed) feat: text-area selection and copy in Memory Explorer
 - [2026-12-04 12:57] v0.2.41 (Changed) Guaranteed priority user interruption for voice barge-in and instant typing preemption
 - [2026-12-04 13:14] v0.2.42 (Fixed) fix: audit findings in stream abort, threading, bounds and cleanup
+- [2026-12-04 14:06] v0.2.43 (Added) feat: Wikipedia fallback when web search is refused or fails

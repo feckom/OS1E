@@ -468,6 +468,33 @@ int main() {
             closesocket(listener);
             WSACleanup();
         }
+        {
+            Database scratch;
+            scratch.Open(":memory:");
+            BuiltinTools wiki(scratch);
+            std::vector<std::string> asked;
+            std::string search_page = "<html><div class=\"anomaly-modal\">bots use DuckDuckGo too</div></html>";
+            wiki.fetch = [&](const wchar_t* host, const std::string& path, int) -> std::string {
+                asked.push_back(path);
+                if (std::wstring(host) == L"html.duckduckgo.com") return search_page;
+                if (path.find("list=search") != std::string::npos) {
+                    return "{\"query\":{\"search\":[{\"title\":\"Eiffel Tower\"},{\"title\":\"Broken page\"}]}}";
+                }
+                if (path != "/api/rest_v1/page/summary/Eiffel_Tower") return "";
+                return "{\"title\":\"Eiffel Tower\",\"extract\":\"A tower in Paris, 330 m tall.\","
+                       "\"content_urls\":{\"desktop\":{\"page\":\"https://en.wikipedia.org/wiki/Eiffel_Tower\"}}}";
+            };
+            const char* args = "{\"query\":\"Eiffel Tower height\"}";
+            ToolResult r = wiki.Execute("web_search", args);
+            Check(r.ok && Has(r.output, "From Wikipedia only") && Has(r.output,
+                "1. Eiffel Tower\n   https://en.wikipedia.org/wiki/Eiffel_Tower\n   A tower in Paris, 330 m tall.") &&
+                !Has(r.output, "2. "), "challenge page falls back to Wikipedia summaries");
+            Check(asked.size() == 4 && Has(asked[1], "srsearch=Eiffel%20Tower%20height"), "Wikipedia search request");
+            search_page.clear(); // what a 202 or a failed request looks like to the tool
+            Check(wiki.Execute("web_search", args).ok, "failed request falls back to Wikipedia");
+            wiki.fetch = [](const wchar_t*, const std::string&, int) { return std::string("not json"); };
+            Check(!wiki.Execute("web_search", args).ok, "unreadable fallback is a failure");
+        }
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");
         const auto rise = ListeningCueWav(true, 1.0f), fall = ListeningCueWav(false, 1.0f);
