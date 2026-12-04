@@ -9,6 +9,8 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 #include <functional>
+#include <mutex>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -58,6 +60,7 @@ private:
     void DrawAudioPage();
     void PlaySample();
     void DrawVisionPage();
+    void TestCamera();
     void DrawMemoryPage();
     void DrawModelsPage();
     void DrawAdvancedPage();
@@ -116,7 +119,10 @@ private:
     int mem_sel_ = -1;
     int mem_scroll_ = 0;
 
-    bool downloading_ = false;
+    bool downloading_ = false, camera_testing_ = false;
+    std::thread camera_thread_;
+    std::mutex camera_mutex_;
+    std::wstring camera_note_;
     std::wstring download_note_;
 };
 

@@ -86,6 +86,7 @@ void WasapiAudioEngine::Stop() {
     if (capture_thread_.joinable()) {
         capture_thread_.join();
     }
+    mic_rms_.store(0.0f);
 }
 
 void WasapiAudioEngine::SetInputDevice(const std::wstring& device_id) {
@@ -166,14 +167,14 @@ void WasapiAudioEngine::CaptureThreadProc() {
                 BYTE* data = nullptr;
                 UINT32 num_frames = 0;
                 DWORD flags = 0;
-                if (FAILED(capture_client->GetBuffer(&data, &num_frames, &flags, nullptr, nullptr))) {
+                UINT64 qpc = 0;
+                if (FAILED(capture_client->GetBuffer(&data, &num_frames, &flags, nullptr, &qpc))) {
                     break;
                 }
 
                 mono_buf.resize(num_frames);
                 const bool muted = mic_muted_.load(std::memory_order_relaxed) || (flags & AUDCLNT_BUFFERFLAGS_SILENT);
                 const float gain = input_gain_.load(std::memory_order_relaxed);
-                double sum_sq = 0.0;
 
                 if (muted || !data) {
                     std::fill(mono_buf.begin(), mono_buf.end(), 0.0f);
@@ -182,15 +183,17 @@ void WasapiAudioEngine::CaptureThreadProc() {
                     for (UINT32 i = 0; i < num_frames; ++i) {
                         float s = fdata[i] * gain;
                         mono_buf[i] = (std::max)(-1.0f, (std::min)(1.0f, s));
-                        sum_sq += static_cast<double>(mono_buf[i]) * mono_buf[i];
                     }
                 }
 
-                if (num_frames > 0) {
+                if (!muted && processor_) processor_(mono_buf, qpc);
+                if (!mono_buf.empty()) {
                     mic_ring_buf_.clear(); // only the UI peeks at it; without this it fills up and stalls
-                    mic_ring_buf_.write(mono_buf.data(), num_frames);
-                    if (sink_) sink_(mono_buf.data(), num_frames);
-                    float rms = static_cast<float>(std::sqrt(sum_sq / num_frames));
+                    mic_ring_buf_.write(mono_buf.data(), mono_buf.size());
+                    if (sink_) sink_(mono_buf.data(), mono_buf.size());
+                    double sum_sq = 0.0; // after gain and echo cancellation
+                    for (float s : mono_buf) sum_sq += static_cast<double>(s) * s;
+                    float rms = static_cast<float>(std::sqrt(sum_sq / mono_buf.size()));
                     mic_rms_.store(rms, std::memory_order_relaxed);
                 }
 

@@ -39,6 +39,16 @@ public:
     void Stop(); // drops queued text and silences playback
     bool IsSpeaking() const { return busy_.load(); }
     std::string LastError();
+
+    // Caption: the sentence being spoken, kept briefly afterwards.
+    std::string Caption();
+    // With captions on and volume 0, sentences are paced by reading time instead of played.
+    void SetCaptions(bool on) { captions_.store(on); }
+    bool IsSilentPacing() const { return silent_.load(); }
+    static unsigned ReadingMs(size_t characters) {
+        const size_t ms = characters * 60;
+        return static_cast<unsigned>(ms > 2500 ? ms : 2500);
+    }
     std::deque<std::string> RecentSpoken(); // last 3 texts queued, newest last
 
 private:
@@ -55,7 +65,9 @@ private:
     std::mutex mutex_;
     std::condition_variable cv_;
     std::deque<Job> jobs_;
-    std::string error_;
+    std::string error_, caption_;
+    unsigned long long caption_until_ = 0; // 0 while the sentence is still current
+    std::atomic<bool> captions_{ false }, silent_{ false };
     std::deque<std::string> spoken_;
     std::atomic<unsigned> generation_{ 0 }; // bumped by Stop()
     std::atomic<bool> busy_{ false };

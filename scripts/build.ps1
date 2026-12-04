@@ -51,8 +51,17 @@ $SqliteObj = Join-Path $Build "sqlite3.obj"
 if (-not (Test-Path $SqliteObj)) {
     Invoke-Msvc "cl.exe /nologo /c /O2 /MD /DSQLITE_ENABLE_FTS5 /Fo`"$SqliteObj`" `"$Sqlite\sqlite3.c`""
 }
-$Common = "/nologo /utf-8 /std:c++17 /O2 /MD /EHsc /DUNICODE /D_UNICODE /DNOMINMAX /I`"$Sqlite`" /I`"$OrtInc`" /I`"$Build`" /I`"$Root\src`" /Fo`"$Build\\`""
-$Libs = "`"$SqliteObj`" `"$OrtLib\onnxruntime.lib`" ole32.lib user32.lib gdi32.lib"
+$Speex = Join-Path $BinDir "speexdsp\speexdsp-SpeexDSP-1.2.1"
+$SpeexLib = Join-Path $Build "speexdsp.lib"
+if (-not (Test-Path $SpeexLib)) {
+    $SpeexOut = Join-Path $Build "speex"
+    New-Item -ItemType Directory -Force -Path $SpeexOut | Out-Null
+    $Files = ("mdf", "preprocess", "filterbank", "fftwrap", "kiss_fft", "kiss_fftr" |
+        ForEach-Object { "`"$Speex\libspeexdsp\$_.c`"" }) -join " "
+    Invoke-Msvc "cl.exe /nologo /c /O2 /MD /DFLOATING_POINT /DUSE_KISS_FFT /DEXPORT= /I`"$Speex\include`" /I`"$Speex\libspeexdsp`" /Fo`"$SpeexOut\\`" $Files && lib.exe /nologo /OUT:`"$SpeexLib`" `"$SpeexOut\*.obj`""
+}
+$Common = "/I`"$Speex\include`" /nologo /utf-8 /std:c++17 /O2 /MD /EHsc /DUNICODE /D_UNICODE /DNOMINMAX /I`"$Sqlite`" /I`"$OrtInc`" /I`"$Build`" /I`"$Root\src`" /Fo`"$Build\\`""
+$Libs = "`"$SpeexLib`" `"$SqliteObj`" `"$OrtLib\onnxruntime.lib`" ole32.lib user32.lib gdi32.lib"
 $Res = Join-Path $Build "os1e.res"
 # A running instance locks the exe; Windows still allows renaming it out of the way.
 $Exe = Join-Path $BinDir "os1e.exe"
@@ -73,9 +82,13 @@ if ($Test) {
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\brain_smoke.exe`" $BrainSrc /link $Libs"
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\tools_smoke.exe`" `"$Root\tests\tools_smoke.cpp`" `"$Root\src\tools.cpp`" `"$Root\src\db.cpp`" /link $Libs"
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\music_smoke.exe`" `"$Root\tests\music_smoke.cpp`" `"$Root\src\music.cpp`" /link $Libs"
+    Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\vision_smoke.exe`" `"$Root\tests\vision_smoke.cpp`" `"$Root\src\echo.cpp`" `"$Root\src\capture.cpp`" /link $Libs"
+    Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\caption_smoke.exe`" `"$Root\tests\caption_smoke.cpp`" `"$Root\src\speech.cpp`" `"$Root\src\audio_wasapi.cpp`" /link $Libs"
     Push-Location $Root
     try {
         & "$BinDir\music_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "music_smoke failed" }
+        & "$BinDir\vision_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "vision_smoke failed" }
+        & "$BinDir\caption_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "caption_smoke failed" }
         & "$BinDir\tools_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "tools_smoke failed" }
         & "$BinDir\tts_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "tts_smoke failed" }
         & "$BinDir\listen_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "listen_smoke failed" }

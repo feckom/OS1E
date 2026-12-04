@@ -226,6 +226,10 @@ void SpeechEngine::Speak(const std::string& text, const std::string& voice, floa
 }
 
 void SpeechEngine::Stop() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        caption_.clear();
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     jobs_.clear();
     generation_.fetch_add(1);
@@ -234,6 +238,12 @@ void SpeechEngine::Stop() {
 std::string SpeechEngine::LastError() {
     std::lock_guard<std::mutex> lock(mutex_);
     return error_;
+}
+
+std::string SpeechEngine::Caption() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (caption_until_ && GetTickCount64() > caption_until_) caption_.clear();
+    return caption_;
 }
 
 std::deque<std::string> SpeechEngine::RecentSpoken() {
@@ -266,7 +276,24 @@ void SpeechEngine::WorkerProc() {
             std::lock_guard<std::mutex> lock(mutex_);
             error_ = error;
         }
-        if (generation == generation_.load() && !pcm.empty()) Play(pcm, job.device, generation);
+        if (generation != generation_.load()) continue;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            caption_ = job.text;
+            caption_until_ = 0;
+        }
+        if (captions_.load() && audio_.GetOutputVolume() <= 0.001f) {
+            // Silent reading: one sentence at a time, interruptible. Also works if synthesis failed.
+            silent_.store(true);
+            const ULONGLONG until = GetTickCount64() + ReadingMs(job.text.size());
+            while (GetTickCount64() < until && generation == generation_.load() && !quit_.load()) Sleep(20);
+            silent_.store(false);
+        } else if (!pcm.empty()) {
+            Play(pcm, job.device, generation);
+        }
+        std::lock_guard<std::mutex> lock(mutex_);
+        caption_until_ = GetTickCount64() + 2500;
+        if (generation != generation_.load()) caption_.clear(); // interrupted
     }
     CoUninitialize();
 }

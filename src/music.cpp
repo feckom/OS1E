@@ -241,7 +241,7 @@ void MusicPlayer::ThreadProc() {
                 if (!path.empty()) reader = OpenTrack(path);
             }
             const std::wstring wanted = active ? device_() : device;
-            if (!active || wanted != device) {
+            if (!active || wanted != device || reopen_.exchange(false)) {
                 if (client) client->Stop();
                 client.Reset();
                 render.Reset();

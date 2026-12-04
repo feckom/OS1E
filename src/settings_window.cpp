@@ -1,4 +1,6 @@
 #include "settings_window.h"
+#include "capture.h"
+#include "vision.h"
 #include "version.h"
 #include <windowsx.h>
 #include <dwmapi.h>
@@ -29,6 +31,7 @@ constexpr float kLabelW = 250.0f;         // label column inside a card
 
 constexpr UINT kTimer = 1;
 constexpr UINT kMsgDownloadDone = WM_APP + 1;
+constexpr UINT kMsgCameraDone = WM_APP + 21;
 
 const wchar_t* const kTabs[] = { L"Audio & Voice", L"Camera & Vision", L"Memory", L"Models", L"Advanced" };
 const char* const kVoiceIds[] = { "af_sky", "af_heart", "bf_emma", "am_michael", "bm_george" };
@@ -87,32 +90,6 @@ std::wstring Format(const wchar_t* fmt, double v) {
 
 D2D1_RECT_F Rect(float x, float y, float w, float h) { return D2D1::RectF(x, y, x + w, y + h); }
 
-std::vector<std::wstring> EnumerateCameras() {
-    std::vector<std::wstring> names;
-    if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return names;
-    IMFAttributes* attr = nullptr;
-    if (SUCCEEDED(MFCreateAttributes(&attr, 1))) {
-        attr->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
-        IMFActivate** devices = nullptr;
-        UINT32 count = 0;
-        if (SUCCEEDED(MFEnumDeviceSources(attr, &devices, &count))) {
-            for (UINT32 i = 0; i < count; ++i) {
-                WCHAR* name = nullptr;
-                UINT32 len = 0;
-                if (SUCCEEDED(devices[i]->GetAllocatedString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &name, &len))) {
-                    names.push_back(name);
-                    CoTaskMemFree(name);
-                }
-                devices[i]->Release();
-            }
-            CoTaskMemFree(devices);
-        }
-        attr->Release();
-    }
-    MFShutdown();
-    return names;
-}
-
 } // namespace
 
 SettingsWindow::SettingsWindow(Database& db, WasapiAudioEngine& audio, SpeechEngine& speech,
@@ -120,6 +97,7 @@ SettingsWindow::SettingsWindow(Database& db, WasapiAudioEngine& audio, SpeechEng
     : db_(db), audio_(audio), speech_(speech), gpu_(gpu) {}
 
 SettingsWindow::~SettingsWindow() {
+    if (camera_thread_.joinable()) camera_thread_.join();
     if (hwnd_ && IsWindow(hwnd_)) DestroyWindow(hwnd_);
     if (edit_font_) DeleteObject(edit_font_);
     if (edit_brush_) DeleteObject(edit_brush_);
@@ -165,7 +143,7 @@ void SettingsWindow::CreateWindowOnce(HWND parent) {
 
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     const UINT dpi = parent ? GetDpiForWindow(parent) : GetDpiForSystem();
-    RECT rc{ 0, 0, MulDiv(920, dpi, 96), MulDiv(700, dpi, 96) };
+    RECT rc{ 0, 0, MulDiv(920, dpi, 96), MulDiv(740, dpi, 96) };
     AdjustWindowRectExForDpi(&rc, style, FALSE, 0, dpi);
     const int w = rc.right - rc.left, h = rc.bottom - rc.top;
 
@@ -201,7 +179,7 @@ bool SettingsWindow::IsVisible() const {
 void SettingsWindow::LoadState() {
     in_devices_ = WasapiAudioEngine::EnumerateInputDevices();
     out_devices_ = WasapiAudioEngine::EnumerateOutputDevices();
-    cameras_ = EnumerateCameras();
+    cameras_ = ListCameras();
 
     auto device_index = [](const std::vector<AudioDeviceInfo>& list, const std::wstring& id) {
         for (size_t i = 0; i < list.size(); ++i) {
@@ -358,12 +336,16 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         return 0;
     case WM_TIMER: {
         const float target = (std::min)(1.0f, audio_.GetMicRmsLevel() * 4.0f);
-        const float next = mic_level_ + (target - mic_level_) * 0.5f;
+        const float next = mic_level_ + (target - mic_level_) * (target > mic_level_ ? 0.6f : 0.18f); // fast up, slow down
         mic_level_ = next;
         // The audio page repaints every tick for the meter and the Test Voice/Stop label.
         if (active_tab_ == 0 || (active_tab_ == 3 && downloading_)) Redraw();
         return 0;
     }
+    case kMsgCameraDone:
+        camera_testing_ = false;
+        Redraw();
+        return 0;
     case kMsgDownloadDone:
         downloading_ = false;
         download_note_ = wParam == 0 ? L"Download finished."
@@ -599,7 +581,7 @@ void SettingsWindow::DrawAudioPage() {
         audio_.SetOutputVolume(v);
     });
 
-    Card(428, 238, L"Voice & identity");
+    Card(428, 276, L"Voice & identity");
     Label(468, L"Kokoro voice");
     Select(3, 468, std::vector<std::wstring>(std::begin(kVoiceNames), std::end(kVoiceNames)), voice_sel_,
         [this](int i) {
@@ -620,6 +602,10 @@ void SettingsWindow::DrawAudioPage() {
     Label(588, L"Speech speed");
     Slider(588, speed_, 0.5f, 1.5f, Format(L"%.2fx", speed_), [this](float v) { speed_ = v; });
     Label(626, L"Greet me on startup");
+    Label(664, L"Captions (T)");
+    Toggle(664, db_.GetSettingInt("ui.captions", 0) != 0, [this]() {
+        db_.SetSetting("ui.captions", db_.GetSettingInt("ui.captions", 0) ? "0" : "1");
+    });
     Toggle(626, greet_, [this]() {
         greet_ = !greet_;
         db_.SetSetting("audio.greet_on_startup", greet_ ? "1" : "0");
@@ -647,12 +633,47 @@ void SettingsWindow::DrawVisionPage() {
         db_.SetSetting("vision.trigger_mode", kTriggers[i]);
     });
 
-    Card(254, 78, L"Status");
+    Card(254, 190, L"Status");
     const std::wstring status = cameras_.empty()
         ? L"No camera detected. Running in camera-less mode."
         : std::to_wstring(cameras_.size()) + L" camera(s) detected.";
     Text(status, D2D1::RectF(kLeft + 18, 292, width_ - 46.0f, 318), f_body_.Get(),
         cameras_.empty() ? kBad : kGood);
+    Button(Rect(kLeft + 18, 326, 140, 32), camera_testing_ ? L"Testing..." : L"Test Camera", true,
+        !camera_testing_ && vision_ && cam_sel_ > 0 && !cameras_.empty(), [this]() { TestCamera(); });
+    std::wstring note;
+    {
+        std::lock_guard<std::mutex> lock(camera_mutex_);
+        note = camera_note_;
+    }
+    Text(note, D2D1::RectF(kLeft + 18, 368, width_ - 46.0f, 436), f_small_.Get(), kMuted);
+}
+
+// One frame, described by VisionPsy2, then deleted.
+void SettingsWindow::TestCamera() {
+    if (camera_thread_.joinable()) camera_thread_.join();
+    camera_testing_ = true;
+    {
+        std::lock_guard<std::mutex> lock(camera_mutex_);
+        camera_note_ = L"Capturing one frame and loading VisionPsy2...";
+    }
+    const std::wstring device = cameras_[cam_sel_ - 1];
+    const HWND hwnd = hwnd_;
+    camera_thread_ = std::thread([this, device, hwnd]() {
+        CreateDirectoryW(L".cache", nullptr);
+        const wchar_t* path = L".cache\\camera-test.bmp";
+        std::string error, seen;
+        if (CaptureCamera(device, path, error)) {
+            seen = DescribeImage(path, "");
+            if (seen.empty()) error = "The frame was captured, but VisionPsy2 could not describe it.";
+        }
+        DeleteFileW(path);
+        {
+            std::lock_guard<std::mutex> lock(camera_mutex_);
+            camera_note_ = Utf8ToWide(seen.empty() ? error : "Camera works. It sees: " + seen);
+        }
+        PostMessageW(hwnd, kMsgCameraDone, 0, 0);
+    });
 }
 
 void SettingsWindow::DrawMemoryPage() {

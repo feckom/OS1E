@@ -22,6 +22,7 @@ public:
         std::string state = "starting";
         std::deque<std::string> replies; // last 3, newest last
         std::deque<std::string> tools;   // last 3 tool calls
+        std::string vision_source;       // file | camera | screen
         long long first_sentence_ms = 0;
         int turns = 0, memory_facts = 0;
     };

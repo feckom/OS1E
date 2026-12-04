@@ -27,6 +27,13 @@ public:
     ToolResult CheckOnline();
     std::string FormatWttr(const std::string& json, const std::string& place, int days);
 
+    // Vision hooks, set by the app and the brain. source: "camera" or "screen".
+    std::function<bool(const std::string& source)> can_look;
+    std::function<bool(const std::string& source, std::wstring& bmp_path, std::string& error)> capture;
+    std::function<std::string(const std::wstring& path, const std::string& question)> describe;
+    ToolResult Look(const std::string& source, const std::string& question);
+    std::string OfferedSchema(); // Schema() plus the vision tools that can work right now
+
     void SeedQuotes(); // writes a starter file when none exists
     // Weather is a live query, never a lasting fact.
     static bool IsTransientWeather(const std::string& key, const std::string& value);

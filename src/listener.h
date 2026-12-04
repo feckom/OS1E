@@ -22,6 +22,7 @@ public:
         std::function<void()> barge_in;          // user talked over the assistant
         std::function<void(const std::string&)> heard; // finished transcript
         std::function<float()> music_rms;        // level of the music stream
+        std::function<bool()> echo_cancelled;
     };
     struct Status {
         std::string state = "starting";

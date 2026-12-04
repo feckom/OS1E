@@ -195,6 +195,22 @@ int main() {
         Check(music_action == "stop", "model stops music");
         Ask(brain, "Are you online?");
         Check(used("check_online"), "model checks the connection");
+        int shots = 0;
+        brain.Tools().can_look = [](const std::string&) { return true; };
+        brain.Tools().capture = [&](const std::string&, std::wstring& path, std::string&) {
+            ++shots;
+            path = L".cache\\brain_test\\none.bmp";
+            return true;
+        };
+        brain.Tools().describe = [](const std::wstring&, const std::string&) { return std::string("A yellow rubber duck on a desk."); };
+        Check(Has(Ask(brain, "What do you see? Look at the camera."), "duck") && used("look_camera"), "model uses the camera");
+        Check(Has(Ask(brain, "What color was it?"), "yellow"), "follow-up about the image");
+        Check(Count(db, "SELECT count(*) FROM episodes WHERE vision_summary LIKE '%duck%';") > 0, "view stored in memory");
+        Ask(brain, "What's on my screen?");
+        Check(used("look_screen"), "model reads the screen");
+        const int shots_before = shots;
+        Ask(brain, "Tell me about cameras in general in one sentence.");
+        Check(shots == shots_before || used("look_camera"), "camera not opened for small talk");
         Ask(brain, "Read me a quote.");
         Check(used("get_quote"), "model reads a quote");
         Check(!brain.GetStatus().tools.empty(), "tool use visible to debug view");

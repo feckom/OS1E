@@ -23,6 +23,10 @@ public:
     // Receives 16 kHz mono capture. Set before Start().
     void SetCaptureSink(std::function<void(const float*, size_t)> sink) { sink_ = std::move(sink); }
 
+    // Rewrites captured blocks (echo cancellation) before anything sees them. Set before Start().
+    void SetProcessor(std::function<void(std::vector<float>&, unsigned long long qpc)> p) { processor_ = std::move(p); }
+    void Restart() { restart_capture_.store(true); } // reopen after sleep or device changes
+
     bool Start(const std::wstring& input_device_id = L"default");
     void Stop();
 
@@ -64,6 +68,7 @@ private:
     std::wstring target_output_id_ = L"default";
     std::thread capture_thread_;
     std::function<void(const float*, size_t)> sink_;
+    std::function<void(std::vector<float>&, unsigned long long)> processor_;
 
     LockFreeRingBuffer<4096> mic_ring_buf_;
     LockFreeRingBuffer<8192> output_ring_buf_;

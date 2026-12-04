@@ -169,12 +169,14 @@ void Listener::ProcessFrame() {
     const float threshold = threshold_.load();
     // Loud music raises the bar for starting speech, so it does not duck itself.
     const float music = !in_speech_ && hooks_.music_rms ? hooks_.music_rms() : 0.0f;
-    bool voiced = p >= (in_speech_ ? threshold - 0.15f : (std::min)(0.9f, threshold + (std::min)(0.3f, music * 2.0f)));
+    const bool cancelled = hooks_.echo_cancelled && hooks_.echo_cancelled();
+    const float boost = (std::min)(0.3f, music * (cancelled ? 1.0f : 2.0f));
+    bool voiced = p >= (in_speech_ ? threshold - 0.15f : (std::min)(0.9f, threshold + boost));
     if (playing && !in_speech_) {
         const float out = hooks_.output_rms ? hooks_.output_rms() : 0.0f;
         echo_rms_ = (std::max)(out, echo_rms_ * 0.85f); // covers speaker-to-mic delay
         const bool loud = mic > coupling_ * echo_rms_ * 2.0f + 0.012f;
-        voiced = p >= (std::max)(threshold, 0.75f) && loud;
+        voiced = p >= (std::max)(threshold, cancelled ? 0.65f : 0.75f) && loud;
         if (!voiced && echo_rms_ > 0.01f) coupling_ = (std::max)(mic / echo_rms_, coupling_ * 0.995f);
     }
 

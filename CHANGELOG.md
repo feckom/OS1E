@@ -3,6 +3,26 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.7] - 2026-12-04
+### Added
+- `look_camera` and `look_screen` tools: one image, described by VisionPsy2, deleted; the description is kept.
+- Test Camera button in Settings.
+- Echo cancellation (SpeexDSP) with a loopback reference, controlled by the Settings toggle.
+- Camera, AEC and vision source in the debug view. Audio streams reopen after sleep and device changes.
+- `README.md` with `-f` startup instructions.
+- Captions (`T`, `Ctrl+T` while typing, menu, Settings); paced by reading time when the volume is 0%.
+
+### Changed
+- Input level meter shows the level after gain and echo cancellation.
+
+### Fixed
+- Plain "what do you see", "what is on my screen" and "read me a quote" requests now require the tool call.
+
+### Verified
+- Automated tests: echo cancellation on a synthetic echo (24 dB), camera and screen capture, silent captions,
+  vision tools with a stand-in image, music ducking, tools and conversation.
+- Not yet tried by the user: real camera descriptions, echo cancellation over speakers, sleep and wake.
+
 ## [0.2.6] - 2026-12-04
 ### Added
 - Tool calling between Qwen3 and `src/tools.cpp`: date and time, Open-Meteo forecast, web search
@@ -107,3 +127,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 05:16] v0.2.4 (Added) feat: Silero VAD, CUDA Whisper speech-to-text and voice barge-in
 - [2026-12-04 05:39] v0.2.5 (Added) feat: Qwen3 conversation with multi-tier memory, text and image input
 - [2026-12-04 05:56] v0.2.6 (Added) feat: Qwen3 tools, quote library, music with ducking, -f fullscreen
+- [2026-12-04 06:13] v0.2.7 (Added) feat: camera and screen vision, echo cancellation, captions, sleep recovery

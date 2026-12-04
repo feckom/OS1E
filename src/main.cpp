@@ -7,6 +7,8 @@
 #include "listener.h"
 #include "brain.h"
 #include "music.h"
+#include "capture.h"
+#include "echo.h"
 #include "text_pill.h"
 #include <mmdeviceapi.h>
 #include <shellapi.h>
@@ -41,7 +43,8 @@ enum MenuIds {
     IDM_EXIT = 3005,
     IDM_FULLSCREEN = 3006,
     IDM_DEBUG = 3007,
-    IDM_TEXT_INPUT = 3008
+    IDM_TEXT_INPUT = 3008,
+    IDM_CAPTIONS = 3009
 };
 
 constexpr UINT kMsgDevicesChanged = WM_APP + 10;
@@ -103,8 +106,33 @@ public:
 
         audio_.SetInputGain(db_.GetSettingFloat("audio.input_gain", 1.0f));
         audio_.SetOutputVolume(db_.GetSettingFloat("audio.output_volume", 0.85f));
+        LoadCaptions();
+        echo_.SetEnabled(db_.GetSettingInt("audio.aec_enabled", 1) != 0);
+        echo_.Start([this] {
+            const std::string id = db_.GetSetting("audio.output_device_id", "default");
+            return std::wstring(id.begin(), id.end());
+        });
+        audio_.SetProcessor([this](std::vector<float>& block, unsigned long long qpc) { echo_.Process(block, qpc); });
+        brain_.Tools().can_look = [this](const std::string& source) {
+            if (!db_.GetSettingInt("vision.enabled", 1)) return false;
+            return source == "screen" ||
+                (db_.GetSetting("vision.device_id", "auto") != "none" && !ListCameras().empty());
+        };
+        brain_.Tools().capture = [this](const std::string& source, std::wstring& path, std::string& error) {
+            CreateDirectoryW(L".cache", nullptr);
+            path = L".cache\\look.bmp";
+            if (source == "screen") return CaptureScreen(path, error);
+            const std::string id = db_.GetSetting("vision.device_id", "auto");
+            std::wstring name;
+            if (id != "auto") {
+                name.resize(MultiByteToWideChar(CP_UTF8, 0, id.c_str(), -1, nullptr, 0));
+                MultiByteToWideChar(CP_UTF8, 0, id.c_str(), -1, &name[0], static_cast<int>(name.size()));
+                name.resize(wcslen(name.c_str()));
+            }
+            return CaptureCamera(name, path, error);
+        };
         music_.Start(
-            [this] { return listener_.UserActive() || brain_.IsBusy() || speech_.IsSpeaking(); },
+            [this] { return listener_.UserActive() || brain_.IsBusy() || (speech_.IsSpeaking() && !speech_.IsSilentPacing()); },
             [this] { return audio_.GetOutputVolume(); },
             [this] {
                 const std::string id = db_.GetSetting("audio.output_device_id", "default");
@@ -191,6 +219,15 @@ public:
         }
     }
 
+    void LoadCaptions() {
+        captions_ = db_.GetSettingInt("ui.captions", 0) != 0;
+        speech_.SetCaptions(captions_);
+    }
+    void ToggleCaptions() {
+        db_.SetSetting("ui.captions", captions_ ? "0" : "1");
+        LoadCaptions();
+    }
+
     // The pill shows without a mic (automatic) or after pressing I (manual).
     bool TextMode() const { return !voice_mode_ || manual_text_; }
 
@@ -209,7 +246,7 @@ public:
 
     void StartListener() {
         listener_.Start({
-            [this] { return speech_.IsSpeaking() || brain_.IsBusy(); },
+            [this] { return (speech_.IsSpeaking() && !speech_.IsSilentPacing()) || brain_.IsBusy(); },
             [this] {
                 float s[128]{};
                 audio_.OutputRingBuffer().peek_latest(s, 128);
@@ -219,7 +256,8 @@ public:
             },
             [this] { StopReply(); },
             [this](const std::string& text) { brain_.Submit(text); },
-            [this] { return music_.OutputRms(); } },
+            [this] { return music_.OutputRms(); },
+            [this] { return echo_.Active(); } },
             db_.GetSettingFloat("vad.threshold", 0.5f), db_.GetSettingInt("vad.trailing_silence_ms", 500));
     }
 
@@ -241,6 +279,8 @@ public:
         if (settings_win_) settings_win_->Hide();
         if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
         music_.Shutdown();
+        audio_.Stop();
+        echo_.Stop();
         brain_.Shutdown(); // recap first, then llama-server is killed
     }
 
@@ -270,6 +310,8 @@ public:
             if (config_age_ >= 1.0f) {
                 config_age_ = 0.0f;
                 UpdateInputMode(); // the input setting can change in Settings
+                LoadCaptions();
+                echo_.SetEnabled(db_.GetSettingInt("audio.aec_enabled", 1) != 0);
                 listener_.Configure(db_.GetSettingFloat("vad.threshold", 0.5f),
                     db_.GetSettingInt("vad.trailing_silence_ms", 500));
             }
@@ -341,7 +383,17 @@ private:
             }
             return 0;
         }
+        case WM_POWERBROADCAST:
+            if (wParam == PBT_APMRESUMEAUTOMATIC) { // streams may be dead without reporting it
+                audio_.Restart();
+                echo_.Restart();
+                music_.Restart();
+                UpdateInputMode();
+            }
+            return TRUE;
         case kMsgDevicesChanged:
+            audio_.Restart();
+            echo_.Restart();
             UpdateInputMode();
             return 0;
         case WM_KEYDOWN:
@@ -350,6 +402,7 @@ private:
                 const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
                 if (ctrl && wParam == 'V') pill_.Paste(hwnd);
                 else if (ctrl && wParam == 'F') ToggleFullscreen();
+                else if (ctrl && wParam == 'T') ToggleCaptions();
                 else if (ctrl && wParam == 'D') { show_debug_ = !show_debug_; debug_age_ = 1.0f; }
                 else if (wParam == VK_ESCAPE) {
                     if (!pill_.Empty()) {
@@ -368,6 +421,8 @@ private:
             } else if (wParam == 'D' && !(lParam & (1 << 30))) {
                 show_debug_ = !show_debug_;
                 debug_age_ = 1.0f; // refresh immediately
+            } else if (wParam == 'T' && !(lParam & (1 << 30))) {
+                ToggleCaptions();
             } else if (wParam == 'M') {
                 audio_.SetMicMuted(!audio_.IsMicMuted());
             }
@@ -394,6 +449,9 @@ private:
                 break;
             case IDM_FULLSCREEN:
                 ToggleFullscreen();
+                break;
+            case IDM_CAPTIONS:
+                ToggleCaptions();
                 break;
             case IDM_DEBUG:
                 show_debug_ = !show_debug_;
@@ -502,6 +560,9 @@ private:
         text += L"\n\nModules used: " + (used.empty() ? std::wstring(L"none") : used);
         section(L"Last tool calls", thought.tools);
         text += L"\nMusic: " + widen(music_.StatusText());
+        text += std::wstring(L"\nCamera: ") + (CameraBusy() ? L"capturing" : L"idle") + L"   AEC: " +
+            (echo_.Active() ? L"on" : L"off") + L"   Last vision: " +
+            (thought.vision_source.empty() ? std::wstring(L"none") : widen(thought.vision_source));
         version_font_->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
 
         ComPtr<ID2D1SolidColorBrush> panel, ink;
@@ -524,6 +585,7 @@ private:
         AppendMenuW(menu, MF_STRING | (TextMode() ? MF_CHECKED : 0) | (voice_mode_ ? 0 : MF_GRAYED),
             IDM_TEXT_INPUT, L"Keyboard && Image Input (I)");
         AppendMenuW(menu, MF_STRING | (fullscreen_ ? MF_CHECKED : 0), IDM_FULLSCREEN, L"Fullscreen (F)");
+        AppendMenuW(menu, MF_STRING | (captions_ ? MF_CHECKED : 0), IDM_CAPTIONS, L"Captions (T)");
         AppendMenuW(menu, MF_STRING | (show_debug_ ? MF_CHECKED : 0), IDM_DEBUG, L"Debug Info (D)");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, IDM_EXIT, L"Exit OS1E");
@@ -556,6 +618,34 @@ private:
         out_rms = std::sqrt(out_rms / 128.0f);
         float target_out = (std::min)(1.0f, out_rms * 5.0f);
         out_amp_ += (target_out - out_amp_) * (std::min)(1.0f, dt * 14.0f);
+    }
+
+    // White text on the app background between the two bands, one sentence at a time.
+    void DrawCaption(float w, float h) {
+        const std::string text = speech_.Caption();
+        if (text.empty() || !dwrite_) return;
+        std::wstring wide(MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0), 0);
+        MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), &wide[0], static_cast<int>(wide.size()));
+
+        const float width = (std::min)(w - 80.0f, 900.0f), room = h * 0.26f;
+        ComPtr<IDWriteTextLayout> layout;
+        DWRITE_TEXT_METRICS size{};
+        // Shrink long sentences until they fit.
+        for (float points = (std::max)(18.0f, h * 0.04f); points >= 11.0f; points -= 1.0f) {
+            ComPtr<IDWriteTextFormat> format;
+            if (FAILED(dwrite_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, points, L"en-us", &format))) return;
+            format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            layout.Reset();
+            if (FAILED(dwrite_->CreateTextLayout(wide.c_str(), static_cast<UINT32>(wide.size()), format.Get(), width,
+                    1000.0f, &layout)) || FAILED(layout->GetMetrics(&size))) return;
+            if (size.height <= room) break;
+        }
+        ComPtr<ID2D1SolidColorBrush> front; // no box: the app background shows through
+        rt_->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f), front.GetAddressOf());
+        if (!front) return;
+        const float left = (w - width) / 2.0f, top = h * 0.60f - size.height / 2.0f;
+        rt_->DrawTextLayout(D2D1::Point2F(left, top), layout.Get(), front.Get());
     }
 
     void Render() {
@@ -651,6 +741,8 @@ private:
             pill_.Draw(rt_.Get(), version_font_.Get(), w, h, std::fmod(time_sec_, 1.0f) < 0.55f);
         }
 
+        if (captions_) DrawCaption(w, h);
+
         // 5. App name and version, bottom-left corner
         ComPtr<ID2D1SolidColorBrush> text_brush;
         rt_->CreateSolidColorBrush(D2D1::ColorF(0.953f, 0.875f, 0.824f, 0.65f), text_brush.GetAddressOf());
@@ -676,6 +768,7 @@ private:
 
     Database db_;
     GpuTelemetry gpu_;
+    EchoCanceller echo_; // declared first: the capture thread uses it
     WasapiAudioEngine audio_;
     SpeechEngine speech_{ audio_ };
     Listener listener_;
@@ -690,7 +783,7 @@ private:
     bool always_on_top_ = true;
     bool fullscreen_ = false;
     RECT windowed_rect_{};
-    bool show_debug_ = false;
+    bool show_debug_ = false, captions_ = false;
     float fps_ = 0.0f;
     float debug_age_ = 0.0f;
     float config_age_ = 0.0f;

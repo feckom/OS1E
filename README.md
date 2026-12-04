@@ -1,0 +1,38 @@
+# OS1E
+
+Local English voice assistant for Windows 11 (NVIDIA GPU with 8 GB VRAM or more).
+
+## Run
+
+    scripts\download_models.ps1    (once)
+    run.bat                        (builds on first use, then starts)
+    run.bat -f                     (start directly in fullscreen; also --fullscreen)
+
+## Start in fullscreen with Windows
+
+1. Press Win+R, type `shell:startup`, press Enter.
+2. Create a shortcut there with the target `C:\path\to\OS1E\bin\os1e.exe -f`.
+3. In the shortcut's properties set **Start in** to the OS1E folder (not `bin`).
+   Models and memory are found relative to it.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| F | Fullscreen on/off |
+| D | Debug overlay |
+| I | Keyboard and image input |
+| T | Captions: replies as text, one sentence at a time |
+| Esc / Space | Stop speech |
+
+While typing, use Ctrl+F, Ctrl+D and Ctrl+T. With output volume at 0%, captions advance by reading time. Right-click opens the menu and Settings.
+
+## Camera and screen
+
+"What do you see?" takes one camera frame and releases the camera at once. "What's on my screen?"
+captures the primary display. Both images are described locally and then deleted; only the text
+description is kept in memory. Turn this off with **Enable vision** in Settings.
+
+## Personal data (never committed)
+
+`memory/assistant.db`, `memory/quotes.md`, `music/`, `.cache/`

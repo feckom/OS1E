@@ -23,6 +23,7 @@ public:
     void Start(std::function<bool()> should_duck, std::function<float()> volume, std::function<std::wstring()> device,
                std::wstring folder = L"music");
     void Shutdown();
+    void Restart() { reopen_.store(true); } // reopen the output after sleep
 
     // action: play | next | pause | resume | stop | status. Returns false with a reason in out.
     bool Control(const std::string& action, const std::string& query, std::string& out);
@@ -44,7 +45,7 @@ private:
     size_t index_ = 0;
     bool playing_ = false, paused_ = false;
     std::atomic<unsigned> change_{ 0 }; // bumped when the current track must be reopened
-    std::atomic<bool> quit_{ false };
+    std::atomic<bool> quit_{ false }, reopen_{ false };
     std::atomic<float> rms_{ 0.0f }, gain_{ 1.0f };
     std::thread thread_;
 };
