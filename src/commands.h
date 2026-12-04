@@ -1,0 +1,160 @@
+#pragma once
+
+// The one registry of keyboard shortcuts and voice/text commands. The parser (ambient.h), the
+// key handling (main.cpp) and the H overlay all read it, so help cannot drift from behaviour.
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+namespace os1e {
+
+struct Command {
+    enum Kind { None, Note, Reminder, Quiet, Theme, Music, Clock, Captions, Cues, Volume, Tasks, Done, LastNote,
+                Backup, Dim, Mute, CueVolume, Overlay, KindCount };
+    Kind kind = None;
+    // note or reminder text, theme id, music action, time | date | both, on | off (captions, cues, mute),
+    // volume up | down | percent, task text, or help_on | help_off | debug_on | debug_off
+    std::string text;
+    int minutes = 0; // quiet
+};
+
+// ---- keyboard
+
+enum class Action { None, Help, Debug, Captions, Fullscreen, TextInput, MuteMic, Stop, Paste,
+                    SeekBack, SeekForward, VolumeUp, VolumeDown, Count };
+
+struct Shortcut {
+    Action action;
+    int key, other; // virtual-key codes; 0 = none (TextInput arrives as a typed character)
+    const char* label;
+    const char* what;
+};
+
+inline const std::vector<Shortcut>& Shortcuts() {
+    static const std::vector<Shortcut> all = {
+        { Action::Help, 'H', 0, "H", "this help (Esc closes)" },
+        { Action::Debug, 'D', 0, "D", "debug information" },
+        { Action::Captions, 'T', 0, "T", "captions and lyrics" },
+        { Action::Fullscreen, 'F', 0, "F", "fullscreen" },
+        { Action::TextInput, 0, 0, "I", "type or attach an image (then Ctrl+H, D, T, F)" },
+        { Action::Paste, 'V', 0, "Ctrl+V", "paste text or image while typing" },
+        { Action::MuteMic, 'M', 0, "M", "mute the microphone" },
+        { Action::Stop, 0x1B, 0x20, "Esc / Space", "stop speaking" },
+        { Action::SeekBack, 0x25, 0, "Left", "music back 5 s" },
+        { Action::SeekForward, 0x27, 0, "Right", "music forward 5 s" },
+        { Action::VolumeUp, 0x26, 0, "Up", "music louder" },
+        { Action::VolumeDown, 0x28, 0, "Down", "music softer" },
+    };
+    return all;
+}
+
+inline Action KeyAction(int key) {
+    for (const Shortcut& s : Shortcuts()) {
+        if (key && (s.key == key || s.other == key)) return s.action;
+    }
+    return Action::None;
+}
+
+// ---- voice and typed commands
+
+struct Phrase {
+    const char* category;
+    Command::Kind kind; // None: handled by the language model, listed for help only
+    const char* text;   // what the command carries; empty when it comes from the words
+    // '|' separated. "…" stands for free text, "#" for a number.
+    const char* forms;
+    int shown; // how many forms the help lists
+    const char* what;
+};
+
+inline const std::vector<Phrase>& Phrases() {
+    using C = Command;
+    static const std::vector<Phrase> all = {
+        { "Captions & Cues", C::Captions, "on", "show captions|turn on captions|turn on the captions|turn captions on|show the captions|enable captions|captions on", 1, "captions" },
+        { "Captions & Cues", C::Captions, "off", "hide captions|turn off captions|turn off the captions|turn captions off|hide the captions|disable captions|captions off", 1, "captions" },
+        { "Captions & Cues", C::Cues, "on", "turn on audio cues|turn audio cues on", 1, "audio cues" },
+        { "Captions & Cues", C::Cues, "off", "turn off audio cues|turn audio cues off", 1, "audio cues" },
+        { "Captions & Cues", C::CueVolume, "up", "louder cues", 1, "cue volume" },
+        { "Captions & Cues", C::CueVolume, "down", "softer cues", 1, "cue volume" },
+        { "Captions & Cues", C::CueVolume, "", "cue volume #%|set cue volume to #", 1, "cue volume" },
+
+        { "Music", C::None, "", "play music|pause|resume|stop the music", 4, "playback" },
+        { "Music", C::Music, "status", "what's playing|what is playing|what song is this", 1, "current track" },
+        { "Music", C::Music, "next", "next track|next song|skip", 3, "change track" },
+        { "Music", C::Music, "previous", "previous track|previous song", 1, "change track" },
+        { "Music", C::Music, "restart", "restart song|restart the song", 1, "change track" },
+        { "Music", C::Volume, "up", "louder", 1, "music volume" },
+        { "Music", C::Volume, "down", "softer", 1, "music volume" },
+        { "Music", C::Volume, "", "music volume #%|set music volume to #", 1, "music volume" },
+        { "Music", C::Music, "shuffle_on", "shuffle on|on shuffle", 1, "shuffle" },
+        { "Music", C::Music, "shuffle_off", "shuffle off|off shuffle", 1, "shuffle" },
+        { "Music", C::Music, "repeat_on", "repeat on|repeat one|repeat one on|on repeat one", 2, "repeat one track" },
+        { "Music", C::Music, "repeat_off", "repeat off|repeat one off|off repeat one", 1, "repeat one track" },
+
+        { "Tasks, Notes & Backup", C::Note, "", "note: …|note, …|note - …|take a note: …|take a note, …|take a note that …", 1, "save a note" },
+        { "Tasks, Notes & Backup", C::Reminder, "", "remind me to …", 1, "save a reminder (no alarm)" },
+        { "Tasks, Notes & Backup", C::Tasks, "", "what are my tasks|read my reminders|what tasks do i have|what are my reminders|read my tasks", 2, "list open tasks" },
+        { "Tasks, Notes & Backup", C::Done, "", "done with …|complete …", 2, "finish a matching task" },
+        { "Tasks, Notes & Backup", C::LastNote, "", "read my last note", 1, "latest note" },
+        { "Tasks, Notes & Backup", C::Backup, "", "back up memory|backup memory|back up your memory", 1, "snapshot to memory/snapshots" },
+        { "Tasks, Notes & Backup", C::None, "", "forget that|forget everything about …", 2, "delete memories (asks first)" },
+
+        { "Screen & Audio", C::Theme, "", "night mode|focus mode|calm mood|default theme|switch to night mode", 4, "colours" },
+        { "Screen & Audio", C::Dim, "", "dim screen|go dark|dim the screen", 2, "dim until you return" },
+        { "Screen & Audio", C::Quiet, "", "quiet for # minutes|be quiet for # minutes", 1, "no unprompted speech" },
+        { "Screen & Audio", C::Mute, "on", "mute", 1, "OS1E sound" },
+        { "Screen & Audio", C::Mute, "off", "unmute", 1, "OS1E sound" },
+
+        { "Screen & Audio", C::Overlay, "help_on", "show help|help on|open help", 1, "help overlay" },
+        { "Screen & Audio", C::Overlay, "help_off", "hide help|help off|close help", 1, "help overlay" },
+        { "Screen & Audio", C::Overlay, "debug_on", "show debug|debug on|open debug", 1, "debug overlay" },
+        { "Screen & Audio", C::Overlay, "debug_off", "hide debug|debug off|close debug", 1, "debug overlay" },
+
+        { "Ask", C::Clock, "time", "what time is it|what the time is|what the time|what time it is|the time", 1, "time only" },
+        { "Ask", C::Clock, "date", "what's the date|what day is it|what the date|what todays date|what today's date|what date is it|what day of the week is it|what the day|what the date is|the date", 2, "date only" },
+        { "Ask", C::Clock, "both", "what's the date and time|what the date and time|what the time and date|the date and time|what day and time is it", 1, "both" },
+        { "Ask", C::None, "", "weather, web search, quotes, remember …", 1, "just ask" },
+        { "Ask", C::None, "", "what do you see|what's on my screen", 2, "camera or screen" },
+    };
+    return all;
+}
+
+inline std::vector<std::string> Forms(const char* forms) {
+    std::vector<std::string> out(1);
+    for (const char* c = forms; *c; ++c) {
+        if (*c == '|') out.emplace_back();
+        else out.back() += *c;
+    }
+    return out;
+}
+
+// ---- the H overlay
+
+struct HelpLine {
+    bool heading = false;
+    std::string keys, what;
+};
+
+// Neighbouring entries about the same thing share a line.
+inline std::vector<HelpLine> HelpLines() {
+    std::vector<HelpLine> lines{ { true, "Keyboard", "" } };
+    for (const Shortcut& s : Shortcuts()) lines.push_back({ false, s.label, s.what });
+    std::string category;
+    for (const Phrase& p : Phrases()) {
+        if (category != p.category) {
+            category = p.category;
+            lines.push_back({ true, category, "" });
+        }
+        const std::vector<std::string> forms = Forms(p.forms);
+        std::string said;
+        for (int i = 0; i < p.shown && i < static_cast<int>(forms.size()); ++i) {
+            said += (said.empty() ? "\"" : ", \"") + forms[i] + "\"";
+        }
+        if (!lines.back().heading && lines.back().what == p.what) lines.back().keys += ", " + said;
+        else lines.push_back({ false, said, p.what });
+    }
+    return lines;
+}
+
+} // namespace os1e

@@ -52,7 +52,8 @@ enum MenuIds {
     IDM_SHUFFLE = 3010,
     IDM_REPEAT_ONE = 3011,
     IDM_BACKUP = 3012,
-    IDM_LYRICS = 3013
+    IDM_LYRICS = 3013,
+    IDM_HELP = 3014
 };
 
 constexpr UINT kMsgDevicesChanged = WM_APP + 10;
@@ -173,6 +174,7 @@ public:
         }, L"music");
         brain_.Tools().mute = [this](bool on) { SetMuted(on); };
         brain_.Tools().dim = [this] { dim_request_.store(true); };
+        brain_.Tools().overlay = [this](const std::string& what) { PostNote(overlay_request_, what); };
         brain_.Tools().music = [this](const std::string& action, const std::string& query, std::string& out) {
             const bool ok = music_.Control(action, query, out);
             if (ok && action == "status") PostNote(shown_title_, out); // also readable when muted
@@ -297,11 +299,13 @@ public:
 
     // Left/Right seek 5 s, Up/Down change the music volume by 5 percent.
     bool MusicKey(WPARAM key) {
-        if (key != VK_LEFT && key != VK_RIGHT && key != VK_UP && key != VK_DOWN) return false;
+        const Action action = KeyAction(static_cast<int>(key));
+        if (action != Action::SeekBack && action != Action::SeekForward && action != Action::VolumeUp &&
+            action != Action::VolumeDown) return false;
         if (manual_text_ || !pill_.Empty() || !music_.IsPlaying()) return false; // typing owns the arrows
         char text[64]{};
-        if (key == VK_UP || key == VK_DOWN) {
-            const int step = static_cast<int>(music_volume_.load() * 20.0f + 0.5f) + (key == VK_UP ? 1 : -1);
+        if (action == Action::VolumeUp || action == Action::VolumeDown) {
+            const int step = static_cast<int>(music_volume_.load() * 20.0f + 0.5f) + (action == Action::VolumeUp ? 1 : -1);
             const int steps = (std::max)(0, (std::min)(20, step));
             music_volume_.store(steps / 20.0f);
             sprintf_s(text, "%.2f", steps / 20.0f);
@@ -309,7 +313,7 @@ public:
             sprintf_s(text, "Music volume: %d%%", steps * 5);
         } else {
             double at = 0.0, length = 0.0;
-            if (!music_.Seek(key == VK_RIGHT ? 5.0 : -5.0, at, length)) return true;
+            if (!music_.Seek(action == Action::SeekForward ? 5.0 : -5.0, at, length)) return true;
             const int a = static_cast<int>(at), l = static_cast<int>(length);
             sprintf_s(text, "Music: %02d:%02d / %02d:%02d", a / 60, a % 60, l / 60, l % 60);
         }
@@ -324,7 +328,7 @@ public:
     }
 
     void TakeNotes(float dt) {
-        std::string sound, title;
+        std::string sound, title, overlay;
         {
             std::lock_guard<std::mutex> lock(note_mutex_);
             if (!heard_text_.empty()) {
@@ -333,7 +337,11 @@ public:
             }
             sound.swap(heard_sound_);
             title.swap(shown_title_);
+            overlay.swap(overlay_request_);
         }
+        // Same state and mutual exclusion as the H and D keys; asking twice changes nothing.
+        if ((overlay == "help_on" && !show_help_) || (overlay == "help_off" && show_help_)) ToggleHelp();
+        if ((overlay == "debug_on" && !show_debug_) || (overlay == "debug_off" && show_debug_)) ToggleDebug();
         laugh_left_ = (std::max)(0.0f, laugh_left_ - dt);
         soft_left_ = (std::max)(0.0f, soft_left_ - dt);
         cough_wait_ -= dt;
@@ -352,6 +360,27 @@ public:
             speech_.Speak(sound == "sneeze" ? "Bless you." : "You okay?", db_.GetSetting("tts.voice_id", "af_sky"),
                 db_.GetSettingFloat("tts.speed", 1.0f), std::wstring(id.begin(), id.end()));
         }
+    }
+
+    // H and D are the same kind of layer; opening one closes the other.
+    void ToggleHelp() {
+        show_help_ = !show_help_;
+        if (show_help_) show_debug_ = false;
+        help_scroll_ = 0.0f;
+    }
+    void ToggleDebug() {
+        show_debug_ = !show_debug_;
+        if (show_debug_) show_help_ = false;
+        debug_age_ = 1.0f; // refresh immediately
+    }
+
+    void Perform(Action action) {
+        if (action == Action::Help) ToggleHelp();
+        else if (action == Action::Debug) ToggleDebug();
+        else if (action == Action::Captions) ToggleCaptions();
+        else if (action == Action::Fullscreen) ToggleFullscreen();
+        else if (action == Action::MuteMic) audio_.SetMicMuted(!audio_.IsMicMuted());
+        else if (action == Action::Stop) StopReply();
     }
 
     void UserDidSomething() { idle_for_ = 0.0f; ambient_text_.clear(); }
@@ -618,7 +647,7 @@ private:
             const wchar_t c = static_cast<wchar_t>(wParam);
             if (GetKeyState(VK_CONTROL) & 0x8000) return 0;
             if (!TextMode()) {
-                if (c == L'i' || c == L'I') SetManualText(true);
+                if (c == L'i' || c == L'I') SetManualText(true); // Action::TextInput
             } else if (manual_text_ && c == L'i' && pill_.Empty()) {
                 SetManualText(false); // Shift+I types a capital I instead
             } else if (pill_.Char(hwnd, c)) {
@@ -643,15 +672,20 @@ private:
         case WM_KEYDOWN:
             Wake();
             if (MusicKey(wParam)) return 0;
+        {
+            const Action action = KeyAction(static_cast<int>(wParam));
+            const bool repeat = (lParam & (1 << 30)) != 0; // toggles must not flicker while held
+            if (wParam == VK_ESCAPE && show_help_) {
+                show_help_ = false;
+                return 0;
+            }
+            const bool toggle = action == Action::Help || action == Action::Debug || action == Action::Captions ||
+                action == Action::Fullscreen;
             // While typing, letters belong to the pill; shortcuts need Ctrl.
             if (TextMode()) {
                 const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-                const bool repeat = (lParam & (1 << 30)) != 0;
-                if (ctrl && wParam == 'V') pill_.Paste(hwnd);
-                else if (ctrl && repeat) return 0; // toggles must not flicker while held
-                else if (ctrl && wParam == 'F') ToggleFullscreen();
-                else if (ctrl && wParam == 'T') ToggleCaptions();
-                else if (ctrl && wParam == 'D') { show_debug_ = !show_debug_; debug_age_ = 1.0f; }
+                if (ctrl && action == Action::Paste) pill_.Paste(hwnd);
+                else if (ctrl && toggle && !repeat) Perform(action);
                 else if (wParam == VK_ESCAPE) {
                     if (!pill_.Empty()) {
                         pill_.Escape();
@@ -662,18 +696,11 @@ private:
                 }
                 return 0;
             }
-            if (wParam == VK_ESCAPE || wParam == VK_SPACE) {
-                StopReply();
-            } else if (wParam == 'F' && !(lParam & (1 << 30))) { // ignore key auto-repeat
-                ToggleFullscreen();
-            } else if (wParam == 'D' && !(lParam & (1 << 30))) {
-                show_debug_ = !show_debug_;
-                debug_age_ = 1.0f; // refresh immediately
-            } else if (wParam == 'T' && !(lParam & (1 << 30))) {
-                ToggleCaptions();
-            } else if (wParam == 'M') {
-                audio_.SetMicMuted(!audio_.IsMicMuted());
-            }
+            if (!(toggle && repeat)) Perform(action);
+            return 0;
+        }
+        case WM_MOUSEWHEEL:
+            if (show_help_) help_scroll_ -= GET_WHEEL_DELTA_WPARAM(wParam) / 120.0f * 40.0f;
             return 0;
         case WM_COMMAND:
             switch (LOWORD(wParam)) {
@@ -702,8 +729,10 @@ private:
                 ToggleCaptions();
                 break;
             case IDM_DEBUG:
-                show_debug_ = !show_debug_;
-                debug_age_ = 1.0f;
+                ToggleDebug();
+                break;
+            case IDM_HELP:
+                ToggleHelp();
                 break;
             case IDM_SHUFFLE:
             case IDM_REPEAT_ONE: {
@@ -902,6 +931,76 @@ private:
         return layout;
     }
 
+    // Commands and shortcuts from the registry, in as many columns as fit. The text shrinks
+    // until it fits; below the smallest size the mouse wheel scrolls.
+    void BuildHelp(float width, float room) {
+        auto widen = [](const std::string& text) {
+            std::wstring w(MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0), L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), &w[0], static_cast<int>(w.size()));
+            return w;
+        };
+        const std::vector<HelpLine> lines = HelpLines();
+        const int columns = width >= 960.0f ? 4 : width >= 600.0f ? 3 : width >= 380.0f ? 2 : 1;
+        const float column = width / columns - 12.0f;
+        size_t total = 0;
+        for (const HelpLine& line : lines) total += line.keys.size() + line.what.size() + 12;
+        const float largest = (std::max)(11.0f, (std::min)(15.0f, width / 80.0f));
+        for (float points = largest; points >= 8.5f; points -= 0.5f) {
+            ComPtr<IDWriteTextFormat> format;
+            if (!dwrite_ || FAILED(dwrite_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, points, L"en-us", &format))) return;
+            std::vector<std::wstring> text(columns);
+            std::vector<std::vector<DWRITE_TEXT_RANGE>> bold(columns);
+            size_t done = 0;
+            int at = 0;
+            for (const HelpLine& line : lines) {
+                // Move on at a heading once this column has had its share.
+                if (at + 1 < columns && done >= total * (at + 1) / columns - (line.heading ? total / (columns * 4) : 0)) ++at;
+                done += line.keys.size() + line.what.size() + 12;
+                std::wstring& t = text[at];
+                if (!t.empty()) t += line.heading ? L"\n\n" : L"\n";
+                const std::wstring keys = widen(line.keys);
+                if (line.heading) bold[at].push_back({ static_cast<UINT32>(t.size()), static_cast<UINT32>(keys.size()) });
+                t += keys;
+                if (!line.heading) t += L"  \x2013  " + widen(line.what);
+            }
+            help_columns_.clear();
+            help_height_ = 0.0f;
+            for (int i = 0; i < columns; ++i) {
+                ComPtr<IDWriteTextLayout> layout;
+                if (FAILED(dwrite_->CreateTextLayout(text[i].c_str(), static_cast<UINT32>(text[i].size()), format.Get(),
+                        column, 4000.0f, &layout))) return;
+                for (const DWRITE_TEXT_RANGE& range : bold[i]) layout->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range);
+                DWRITE_TEXT_METRICS size{};
+                layout->GetMetrics(&size);
+                help_height_ = (std::max)(help_height_, size.height);
+                help_columns_.push_back(layout);
+            }
+            if (help_height_ <= room) break;
+        }
+    }
+
+    void DrawHelpOverlay(float w, float h, float limit) {
+        brush_->SetColor(D2D1::ColorF(0.07f, 0.075f, 0.086f, 0.88f));
+        rt_->FillRectangle(D2D1::RectF(0, 0, w, h), brush_.Get());
+        const float width = w - 32.0f, room = limit - 12.0f;
+        if (width < 50.0f || room < 30.0f) return;
+        if (width != help_width_ || room != help_room_ || help_columns_.empty()) {
+            help_width_ = width;
+            help_room_ = room;
+            BuildHelp(width, room);
+        }
+        if (help_columns_.empty()) return;
+        help_scroll_ = (std::max)(0.0f, (std::min)(help_scroll_, help_height_ - room));
+        brush_->SetColor(Ink(1.0f));
+        rt_->PushAxisAlignedClip(D2D1::RectF(0, 10.0f, w, limit), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        const float step = width / help_columns_.size();
+        for (size_t i = 0; i < help_columns_.size(); ++i) {
+            rt_->DrawTextLayout(D2D1::Point2F(16.0f + step * i, 12.0f - help_scroll_), help_columns_[i].Get(), brush_.Get());
+        }
+        rt_->PopAxisAlignedClip();
+    }
+
     // Full-window backdrop: recent activity on top, live telemetry at the bottom.
     void DrawDebugOverlay(float w, float h, float limit) {
         if (debug_age_ >= 0.25f) {
@@ -949,6 +1048,7 @@ private:
         AppendMenuW(menu, MF_STRING | (fullscreen_ ? MF_CHECKED : 0), IDM_FULLSCREEN, L"Fullscreen (F)");
         AppendMenuW(menu, MF_STRING | (speech_.Captions() ? MF_CHECKED : 0), IDM_CAPTIONS, L"Captions (T)");
         AppendMenuW(menu, MF_STRING | (show_debug_ ? MF_CHECKED : 0), IDM_DEBUG, L"Debug Info (D)");
+        AppendMenuW(menu, MF_STRING | (show_help_ ? MF_CHECKED : 0), IDM_HELP, L"Help (H)");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING | (music_.ShuffleOn() ? MF_CHECKED : 0), IDM_SHUFFLE, L"Music Shuffle");
         AppendMenuW(menu, MF_STRING | (music_.RepeatOne() ? MF_CHECKED : 0), IDM_REPEAT_ONE, L"Music Repeat One");
@@ -1155,14 +1255,15 @@ private:
         if (!status_text_.empty()) words = status_text_;
         const bool captioned = !words.empty();
         float caption_top = h * 0.53f, caption_bottom = TextMode() ? h * 0.76f - 26.0f : h * 0.72f;
-        if (show_debug_) {
+        if (show_debug_ || show_help_) {
             float limit = DebugLimit(h);
             if (captioned) {
                 caption_bottom = limit;
                 caption_top = limit - 48.0f;
                 limit = caption_top - 4.0f;
             }
-            DrawDebugOverlay(w, h, limit);
+            if (show_help_) DrawHelpOverlay(w, h, limit);
+            else DrawDebugOverlay(w, h, limit);
         }
         if (TextMode()) pill_.Draw(rt_.Get(), version_font_.Get(), w, h, std::fmod(time_sec_, 1.0f) < 0.55f);
         if (captioned) DrawCaption(words, w, caption_top, caption_bottom, h);
@@ -1222,7 +1323,9 @@ private:
     POINT mouse_at_{};
     ULONGLONG mouse_used_at_ = 0;
     RECT windowed_rect_{};
-    bool show_debug_ = false;
+    bool show_debug_ = false, show_help_ = false;
+    float help_scroll_ = 0.0f, help_width_ = 0.0f, help_room_ = 0.0f, help_height_ = 0.0f;
+    std::vector<ComPtr<IDWriteTextLayout>> help_columns_;
     float fps_ = 0.0f;
     float debug_age_ = 0.0f;
     float config_age_ = 0.0f;
@@ -1245,7 +1348,7 @@ private:
     CuePlayer cue_player_;
     float cue_volume_ = 0.7f;
     std::mutex note_mutex_;
-    std::string heard_text_, heard_sound_, shown_title_, caption_;
+    std::string heard_text_, heard_sound_, shown_title_, caption_, overlay_request_;
     unsigned long long heard_turn_ = 0; // under note_mutex_
     std::atomic<unsigned long long> reply_turn_{ 0 };
     CaptionGate gate_;

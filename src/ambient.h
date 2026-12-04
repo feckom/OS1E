@@ -2,6 +2,7 @@
 
 // Colour palettes, plainly worded commands and audio cues. No state, so all of it is testable.
 
+#include "commands.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -36,13 +37,6 @@ inline int PaletteIndex(const std::string& id) {
     return 0;
 }
 
-struct Command {
-    enum Kind { None, Note, Reminder, Quiet, Theme, Music, Clock, Captions, Cues, Volume, Tasks, Done, LastNote, Backup, Dim, Mute, CueVolume };
-    Kind kind = None;
-    std::string text; // note or reminder text, theme id, music action, time | date | both, on | off (captions, cues, mute), volume up | down | percent, or task text
-    int minutes = 0;  // quiet
-};
-
 namespace command_detail {
 
 inline bool Strip(std::string& s, const char* lead) {
@@ -65,6 +59,20 @@ inline int Number(const std::string& s) {
     return 0;
 }
 
+// The registry entry of `kind` that has exactly these words.
+inline bool Lookup(const std::string& said, Command::Kind kind, Command& command) {
+    for (const Phrase& p : Phrases()) {
+        if (p.kind != kind) continue;
+        for (const std::string& form : Forms(p.forms)) {
+            if (form != said) continue;
+            command.kind = p.kind;
+            command.text = p.text;
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace command_detail
 
 // Only whole requests count: "I could not sleep in night mode" stays ordinary conversation.
@@ -81,13 +89,16 @@ inline Command ParseCommand(const std::string& utterance) {
     for (const char* lead : { "please ", "please, ", "can you ", "could you " }) skip(lead);
 
     // Capture keeps the user's own capitals and wording.
-    for (const char* lead : { "note: ", "note, ", "note - ", "take a note: ", "take a note, ", "take a note that ",
-                              "remind me to " }) {
-        if (!skip(lead)) continue;
-        command.text = Trimmed(original);
-        while (!command.text.empty() && std::strchr(".!", command.text.back())) command.text.pop_back();
-        if (!command.text.empty()) command.kind = std::strcmp(lead, "remind me to ") ? Command::Note : Command::Reminder;
-        return command;
+    for (const Phrase& p : Phrases()) {
+        if (p.kind != Command::Note && p.kind != Command::Reminder) continue;
+        for (std::string form : Forms(p.forms)) {
+            form.erase(form.size() - 3); // the "…"
+            if (!skip(form.c_str())) continue;
+            command.text = Trimmed(original);
+            while (!command.text.empty() && std::strchr(".!", command.text.back())) command.text.pop_back();
+            if (!command.text.empty()) command.kind = p.kind;
+            return command;
+        }
     }
 
     std::string plain;
@@ -99,32 +110,10 @@ inline Command ParseCommand(const std::string& utterance) {
     if (s.size() > 7 && s.compare(s.size() - 7, 7, " please") == 0) s.erase(s.size() - 7);
 
     // Whole phrases only.
-    static const struct { const char* said; Command::Kind kind; const char* text; } fixed[] = {
-        { "turn on audio cues", Command::Cues, "on" }, { "turn audio cues on", Command::Cues, "on" },
-        { "turn off audio cues", Command::Cues, "off" }, { "turn audio cues off", Command::Cues, "off" },
-        { "louder cues", Command::CueVolume, "up" }, { "softer cues", Command::CueVolume, "down" },
-        { "what's playing", Command::Music, "status" }, { "what is playing", Command::Music, "status" },
-        { "what song is this", Command::Music, "status" },
-        { "next track", Command::Music, "next" }, { "next song", Command::Music, "next" },
-        { "skip", Command::Music, "next" }, { "previous track", Command::Music, "previous" },
-        { "previous song", Command::Music, "previous" }, { "restart song", Command::Music, "restart" },
-        { "restart the song", Command::Music, "restart" },
-        { "repeat on", Command::Music, "repeat_on" }, { "repeat off", Command::Music, "repeat_off" },
-        { "repeat one", Command::Music, "repeat_on" },
-        { "louder", Command::Volume, "up" }, { "softer", Command::Volume, "down" },
-        { "what are my tasks", Command::Tasks, "" }, { "what tasks do i have", Command::Tasks, "" },
-        { "what are my reminders", Command::Tasks, "" }, { "read my reminders", Command::Tasks, "" },
-        { "read my tasks", Command::Tasks, "" }, { "read my last note", Command::LastNote, "" },
-        { "back up memory", Command::Backup, "" }, { "backup memory", Command::Backup, "" },
-        { "back up your memory", Command::Backup, "" }, { "dim screen", Command::Dim, "" },
-        { "dim the screen", Command::Dim, "" }, { "go dark", Command::Dim, "" },
-        { "mute", Command::Mute, "on" }, { "unmute", Command::Mute, "off" } };
-    for (const auto& f : fixed) {
-        if (s == f.said) {
-            command.kind = f.kind;
-            command.text = f.text;
-            return command;
-        }
+    for (Command::Kind kind : { Command::Captions, Command::Cues, Command::CueVolume, Command::Music, Command::Volume,
+                                Command::Tasks, Command::LastNote, Command::Backup, Command::Dim, Command::Mute,
+                                Command::Overlay }) {
+        if (Lookup(s, kind, command)) return command;
     }
     std::string cue = s;
     if (Strip(cue, "cue volume ") || Strip(cue, "set cue volume to ")) {
@@ -153,15 +142,21 @@ inline Command ParseCommand(const std::string& utterance) {
         return command;
     }
     value = s;
-    if (Strip(value, "done with ") || Strip(value, "complete ")) {
-        Strip(value, "the task ");
-        Strip(value, "the ");
-        Strip(value, "my ");
-        if (value.size() >= 3) { // carried out only if an open task matches
-            command.kind = Command::Done;
-            command.text = value;
+    for (const Phrase& p : Phrases()) {
+        if (p.kind != Command::Done) continue;
+        for (std::string form : Forms(p.forms)) {
+            form.erase(form.size() - 3);
+            std::string task = s;
+            if (!Strip(task, form.c_str())) continue;
+            Strip(task, "the task ");
+            Strip(task, "the ");
+            Strip(task, "my ");
+            if (task.size() >= 3) { // carried out only if an open task matches
+                command.kind = Command::Done;
+                command.text = task;
+            }
+            return command;
         }
-        return command;
     }
 
     std::string rest = s;
@@ -198,20 +193,6 @@ inline Command ParseCommand(const std::string& utterance) {
         return command;
     }
 
-    static const struct { const char* said; const char* state; } captions[] = {
-        { "turn on captions", "on" }, { "turn on the captions", "on" }, { "turn captions on", "on" },
-        { "show captions", "on" }, { "show the captions", "on" }, { "enable captions", "on" }, { "captions on", "on" },
-        { "turn off captions", "off" }, { "turn off the captions", "off" }, { "turn captions off", "off" },
-        { "hide captions", "off" }, { "hide the captions", "off" }, { "disable captions", "off" },
-        { "captions off", "off" } };
-    for (const auto& c : captions) {
-        if (s == c.said) {
-            command.kind = Command::Captions;
-            command.text = c.state;
-            return command;
-        }
-    }
-
     // Plain clock questions, so the answer holds exactly what was asked.
     rest = s;
     for (const char* tail : { " right now", " now", " today" }) {
@@ -222,34 +203,22 @@ inline Command ParseCommand(const std::string& utterance) {
     for (const char* lead : { "what is ", "what's ", "whats " }) {
         if (Strip(rest, lead)) rest = "what " + rest;
     }
-    static const struct { const char* said; const char* part; } clock[] = {
-        { "what time is it", "time" }, { "what the time is", "time" }, { "what the time", "time" },
-        { "what time it is", "time" }, { "the time", "time" },
-        { "what the date", "date" }, { "what todays date", "date" }, { "what today's date", "date" },
-        { "what date is it", "date" }, { "what day is it", "date" }, { "what day of the week is it", "date" },
-        { "what the day", "date" }, { "what the date is", "date" }, { "the date", "date" },
-        { "what the date and time", "both" }, { "what the time and date", "both" },
-        { "the date and time", "both" }, { "what day and time is it", "both" } };
-    for (const auto& c : clock) {
-        if (rest == c.said) {
-            command.kind = Command::Clock;
-            command.text = c.part;
-            return command;
+    // The registry spells "what's ..." as people say it; compare in the same normal form.
+    for (const Phrase& p : Phrases()) {
+        if (p.kind != Command::Clock) continue;
+        for (std::string form : Forms(p.forms)) {
+            if (Strip(form, "what's ")) form = "what " + form;
+            if (form == rest) {
+                command.kind = p.kind;
+                command.text = p.text;
+                return command;
+            }
         }
     }
 
     rest = s;
     Strip(rest, "turn ");
-    static const struct { const char* said; const char* action; } music[] = {
-        { "shuffle on", "shuffle_on" }, { "on shuffle", "shuffle_on" }, { "shuffle off", "shuffle_off" },
-        { "off shuffle", "shuffle_off" }, { "repeat one on", "repeat_on" }, { "on repeat one", "repeat_on" },
-        { "repeat one off", "repeat_off" }, { "off repeat one", "repeat_off" } };
-    for (const auto& m : music) {
-        if (rest == m.said) {
-            command.kind = Command::Music;
-            command.text = m.action;
-        }
-    }
+    Lookup(rest, Command::Music, command);
     return command;
 }
 

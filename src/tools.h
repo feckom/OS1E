@@ -32,6 +32,7 @@ public:
     // Set by the app: mute or restore OS1E's output, dim the screen until the next interaction.
     std::function<void(bool)> mute;
     std::function<void()> dim;
+    std::function<void(const std::string&)> overlay; // help_on | help_off | debug_on | debug_off
 
     // Vision hooks, set by the app and the brain. source: "camera" or "screen".
     std::function<bool(const std::string& source)> can_look;

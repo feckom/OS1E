@@ -476,6 +476,9 @@ bool Brain::HandleCommand(const std::string& utterance) {
     } else if (command.kind == Command::Backup) {
         tool = "back_up_memory";
         arguments = "{}";
+    } else if (command.kind == Command::Overlay) {
+        tool = "show_overlay";
+        arguments = "{\"what\":\"" + command.text + "\"}";
     } else if (command.kind == Command::Dim) {
         tool = "dim_screen";
         arguments = "{}";

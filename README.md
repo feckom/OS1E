@@ -13,6 +13,7 @@ Commands (voice or typed): "Note: ...", "Remind me to ..." (stored as tasks; no 
 "Shuffle on|off", "Repeat one on|off", "Show captions" / "Hide captions" (same as `T`, lyrics included). The right-click menu has shuffle, repeat one and **Back Up Memory**,
 which copies the database and quotes to `memory/snapshots/`. Forgetting something does not remove it from
 older snapshots.
+Press `H` (Ctrl+H while typing) for the full list of shortcuts and commands; it comes from `src/commands.h`.
 More phrases: "Turn on|off audio cues", "What's playing", "Next track" / "Skip", "Previous track",
 "Restart song", "Louder" / "Softer" / "Music volume 40%", "Repeat on|off", "What are my tasks",
 "Done with <task>", "Read my last note", "Back up memory", "Dim screen" / "Go dark", "Mute" / "Unmute"

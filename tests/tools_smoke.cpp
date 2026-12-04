@@ -1,3 +1,4 @@
+#include <set>
 #include "../src/lyrics.h"
 #include "../src/ambient.h"
 // Offline parser and database checks, then live weather and search (reported separately).
@@ -147,6 +148,46 @@ int main() {
                 "old reply does not hide new input; slow reply replaces it at once");
             gate.Heard(3, "> quiet");
             Check(gate.Compose(5.0f, "", 2).empty(), "input fades without a reply");
+        }
+        {
+            // Every registered phrase must be recognised as registered, and be listed by H.
+            std::set<int> kinds;
+            std::string help;
+            for (const HelpLine& line : HelpLines()) help += line.keys + "\n";
+            bool parsed = true, listed = true;
+            for (const Phrase& p : Phrases()) {
+                kinds.insert(p.kind);
+                listed = listed && help.find("\"" + Forms(p.forms)[0] + "\"") != std::string::npos;
+                if (p.kind == Command::None) continue;
+                for (std::string form : Forms(p.forms)) {
+                    const size_t free_text = form.find("\xE2\x80\xA6"), number = form.find('#');
+                    if (free_text != std::string::npos) form.replace(free_text, 3, "buy milk");
+                    if (number != std::string::npos) form.replace(number, 1, "20");
+                    const Command got = ParseCommand(form);
+                    if (got.kind != p.kind || (*p.text && got.text != p.text)) {
+                        printf("  phrase: %s\n", form.c_str());
+                        parsed = false;
+                    }
+                }
+            }
+            for (int kind = Command::None + 1; kind < Command::KindCount; ++kind) listed = listed && kinds.count(kind);
+            for (int action = 1; action < static_cast<int>(Action::Count); ++action) {
+                bool found = false;
+                for (const Shortcut& s : Shortcuts()) {
+                    found = found || (s.action == static_cast<Action>(action) &&
+                        help.find(std::string(s.label) + "\n") != std::string::npos);
+                }
+                listed = listed && found;
+            }
+            std::string asked;
+            tools.overlay = [&](const std::string& what) { asked = what; };
+            Check(ParseCommand("Show help.").text == "help_on" && ParseCommand("Close debug").text == "debug_off" &&
+                  help.find("\"show debug\"") != std::string::npos &&
+                  tools.Execute("show_overlay", "{\"what\":\"debug_on\"}").ok && asked == "debug_on", "overlay commands");
+            Check(parsed, "every registered phrase is understood");
+            Check(listed, "help lists every command kind and shortcut");
+            Check(KeyAction('H') == Action::Help && KeyAction(0x20) == Action::Stop && KeyAction(0) == Action::None,
+                "keys map to actions");
         }
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");

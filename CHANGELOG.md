@@ -3,6 +3,11 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.21] - 2026-12-04
+### Added
+- `H` help overlay listing shortcuts and commands from the same registry the app uses.
+- "Show/hide help" and "show/hide debug" by voice or text.
+
 ## [0.2.20] - 2026-12-04
 ### Fixed
 - The listening cue plays only when speech capture ends, never at its start.
@@ -218,3 +223,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 07:54] v0.2.18 (Added) feat: natural commands, heard captions, non-speech reactions, routed audio cues with volume
 - [2026-12-04 07:58] v0.2.19 (Fixed) fix: caption order between user input and reply
 - [2026-12-04 08:02] v0.2.20 (Fixed) fix: listening cue plays only when capture ends
+- [2026-12-04 08:14] v0.2.21 (Added) feat: H help overlay from a shared command registry, with voice toggles for help and debug

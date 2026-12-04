@@ -361,6 +361,10 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
         const bool on = Arg(args, "state") == "on";
         if (mute) mute(on);
         result = { static_cast<bool>(mute), on ? "Muted." : "Sound restored." };
+    } else if (name == "show_overlay") {
+        const std::string what = Arg(args, "what");
+        if (overlay) overlay(what);
+        result = { static_cast<bool>(overlay), "Okay." };
     } else if (name == "dim_screen") {
         if (dim) dim();
         result = { static_cast<bool>(dim), "Okay." };
