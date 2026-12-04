@@ -571,6 +571,7 @@ public:
                 // Under the lock, so the input is registered before any frame can show its reply.
                 std::lock_guard<std::mutex> lock(note_mutex_);
                 heard_text_ = text;
+                end_cue_.store(true);
                 if (reply_audible_.exchange(false)) {
                     heard_turn_ = brain_.Submit(text);
                     return;
@@ -591,6 +592,7 @@ public:
         pill_.Take(text, image);
         CancelActiveTurn();
         reply_audible_.store(false);
+        end_cue_.store(false);
         brain_.Submit(text, image);
         gate_.Clear();
     }
@@ -617,6 +619,7 @@ public:
     // Unified thread-safe preemption: immediately aborts active LLM stream/tools and silences TTS.
     void CancelActiveTurn() {
         std::lock_guard<std::mutex> lock(preempt_mutex_);
+        end_cue_.store(false); // stopped replies end without a cue
         brain_.Interrupt();
         DropHeld(~0ULL);
         speech_.Stop();
@@ -1244,6 +1247,19 @@ private:
         // them back at once, and they stay for a few seconds so short pauses do not flicker.
         if (input || speech_.IsSpeaking()) quiet_for_ = 0.0f;
         else quiet_for_ += dt;
+        // The mic line leaves about a second into OS1E's own speech and is back the moment the
+        // user is heard. Short gaps between sentences do not count as the end.
+        const bool user = listener_.UserActive();
+        speech_gap_ = speaking ? 0.0f : speech_gap_ + dt;
+        if (user || speech_gap_ > 0.5f) spoken_for_ = 0.0f;
+        else if (speaking) spoken_for_ += dt;
+        if (user) mic_line_ = 1.0f;
+        else mic_line_ = (std::max)(0.0f, (std::min)(1.0f, mic_line_ + (spoken_for_ > 1.0f ? -4.0f : 4.0f) * dt));
+        // After a reply to something said aloud, the listening cue again: "your turn".
+        if (end_cue_ && reply_audible_ && !user && !brain_.IsBusy() && !speech_.IsSpeaking() && speech_gap_ > 0.3f) {
+            end_cue_ = false;
+            Cue(false, true);
+        }
         // From launch they stay hidden until the first speech or interaction; debug and
         // Settings show them meanwhile.
         morph_age_ += dt;
@@ -1366,7 +1382,7 @@ private:
         const float mic_left = w * 0.18f;
         const float mic_width = w * 0.64f;
 
-        float mic_alpha = chrome_ * (audio_.IsMicMuted() ? 0.22f : (0.55f + 0.40f * mic_amp_));
+        float mic_alpha = chrome_ * mic_line_ * (audio_.IsMicMuted() ? 0.22f : (0.55f + 0.40f * mic_amp_));
         brush_->SetColor(Ink(mic_alpha));
 
         ComPtr<ID2D1PathGeometry> mic_path;
@@ -1530,6 +1546,8 @@ private:
     BuiltinTools quotes_{ db_ }; // own instance: the brain's runs on another thread
     float mic_amp_ = 0.0f;
     float out_amp_ = 0.0f;
+    std::atomic<bool> end_cue_{ false };
+    float mic_line_ = 1.0f, spoken_for_ = 0.0f, speech_gap_ = 0.0f;
     float chrome_ = 0.0f, quiet_for_ = 0.0f; // mic line and version label opacity
     bool awaiting_user_ = true;
     Morph morph_ = Morph::Line;
