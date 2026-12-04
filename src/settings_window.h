@@ -4,9 +4,18 @@
 #include "gpu_info.h"
 #include "audio_wasapi.h"
 #include <windows.h>
+#include <d2d1.h>
+#include <dwrite.h>
+#include <wrl/client.h>
+#include <functional>
+#include <string>
+#include <vector>
 
 namespace os1e {
 
+// Custom-drawn (Direct2D + DirectWrite) settings window. Immediate-mode:
+// every paint lays out the active page and records its clickable regions.
+// Changes are saved as soon as they are made.
 class SettingsWindow {
 public:
     SettingsWindow(Database& db, WasapiAudioEngine& audio, const GpuTelemetry& gpu);
@@ -18,68 +27,93 @@ public:
     static bool AreRequiredModelsPresent();
 
 private:
+    struct Hit {
+        D2D1_RECT_F rect;
+        std::function<void()> click;
+        std::function<void(float)> drag; // receives mouse x in DIPs
+    };
+    struct Dropdown {
+        int id = 0; // 0 = closed
+        D2D1_RECT_F anchor{};
+        std::vector<std::wstring> items;
+        int selected = 0;
+        std::function<void(int)> pick;
+    };
+
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
-    void CreateControls(HWND hwnd);
-    void SwitchTab(int tab_index);
-    void LoadSettingsToUI();
-    void SaveAudioSettings();
-    void SaveVisionSettings();
-    void SaveAdvancedSettings();
+    void CreateWindowOnce(HWND parent);
+    void LoadState();
+    void SaveEdits();
+    void SwitchTab(int tab);
     void RefreshMemoryList();
-    void UpdateMicMeter();
+    void StartDownload();
+    void Redraw();
+
+    // Drawing
+    void Paint();
+    void DrawAudioPage();
+    void DrawVisionPage();
+    void DrawMemoryPage();
+    void DrawModelsPage();
+    void DrawAdvancedPage();
+    void DrawDropdownOverlay();
+
+    void Fill(const D2D1_RECT_F& r, UINT32 rgb, float radius = 0.0f, float alpha = 1.0f);
+    void Stroke(const D2D1_RECT_F& r, UINT32 rgb, float radius = 0.0f);
+    void Text(const std::wstring& s, const D2D1_RECT_F& r, IDWriteTextFormat* fmt, UINT32 rgb,
+              DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING);
+    bool Hovered(const D2D1_RECT_F& r) const;
+
+    // Widgets
+    void Card(float y, float height, const wchar_t* title);
+    void Label(float y, const wchar_t* title, const wchar_t* hint = nullptr);
+    void Button(const D2D1_RECT_F& r, const std::wstring& text, bool primary, bool enabled,
+                std::function<void()> click);
+    void Toggle(float y, bool value, std::function<void()> click);
+    void Select(int id, float y, const std::vector<std::wstring>& items, int selected,
+                std::function<void(int)> pick);
+    void Slider(float y, float value, float lo, float hi, const std::wstring& readout,
+                std::function<void(float)> set);
+    void Field(HWND edit, const D2D1_RECT_F& r);
 
     Database& db_;
     WasapiAudioEngine& audio_;
     GpuTelemetry gpu_;
 
     HWND hwnd_ = nullptr;
-    HWND parent_ = nullptr;
-    HFONT font_regular_ = nullptr;
-    HFONT font_bold_ = nullptr;
-    HBRUSH brush_bg_ = nullptr;
-    HBRUSH brush_card_ = nullptr;
-    HBRUSH brush_accent_ = nullptr;
+    HWND edt_name_ = nullptr, edt_weather_ = nullptr, edt_search_ = nullptr;
+    HFONT edit_font_ = nullptr;
+    HBRUSH edit_brush_ = nullptr;
 
+    Microsoft::WRL::ComPtr<ID2D1Factory> factory_;
+    Microsoft::WRL::ComPtr<IDWriteFactory> dwrite_;
+    Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> rt_;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> f_title_, f_head_, f_body_, f_small_;
+
+    std::vector<Hit> hits_;
+    std::vector<HWND> visible_edits_;
+    Dropdown drop_;
+    std::function<void(float)> dragging_;
+    D2D1_POINT_2F mouse_{ -1.0f, -1.0f };
+    float width_ = 0.0f, height_ = 0.0f;
     int active_tab_ = 0;
 
-    // Tab buttons
-    HWND btn_tab_[4]{};
+    // Settings state
+    std::vector<AudioDeviceInfo> in_devices_, out_devices_;
+    std::vector<std::wstring> cameras_;
+    int in_sel_ = 0, out_sel_ = 0, voice_sel_ = 0, cam_sel_ = 0, trigger_sel_ = 0, filter_sel_ = 0;
+    float vad_ = 0.5f, gain_ = 1.0f, volume_ = 0.85f, mic_level_ = 0.0f;
+    bool aec_ = true, vision_ = true, think_ = false, autocommit_ = true;
 
-    // Tab 0: Audio & Voice
-    HWND lbl_in_dev_ = nullptr, cmb_in_dev_ = nullptr;
-    HWND lbl_mic_lvl_ = nullptr, prg_mic_lvl_ = nullptr;
-    HWND lbl_vad_ = nullptr, edt_vad_ = nullptr;
-    HWND lbl_out_dev_ = nullptr, cmb_out_dev_ = nullptr;
-    HWND lbl_voice_ = nullptr, cmb_voice_ = nullptr;
-    HWND lbl_name_ = nullptr, edt_name_ = nullptr;
-    HWND chk_aec_ = nullptr, btn_save_audio_ = nullptr;
-
-    // Tab 1: Camera & Vision
-    HWND chk_vision_ = nullptr;
-    HWND lbl_cam_ = nullptr, cmb_cam_ = nullptr;
-    HWND lbl_vmode_ = nullptr, cmb_vmode_ = nullptr;
-    HWND btn_save_vision_ = nullptr;
-    HWND lbl_cam_status_ = nullptr;
-
-    // Tab 2: Memory Explorer
-    HWND edt_search_ = nullptr, cmb_mem_tbl_ = nullptr, btn_search_ = nullptr;
-    HWND lst_memory_ = nullptr;
-    HWND btn_del_sel_ = nullptr, btn_clear_all_ = nullptr;
-
-    // Tab 3: Advanced & Hardware
-    HWND lbl_gpu_info_ = nullptr;
-    HWND lbl_model_status_ = nullptr;
-    HWND btn_download_models_ = nullptr;
-    HWND chk_think_ = nullptr;
-    HWND lbl_weather_ = nullptr, edt_weather_ = nullptr;
-    HWND chk_autocommit_ = nullptr;
-    HWND btn_save_adv_ = nullptr;
-
-    std::vector<AudioDeviceInfo> in_devices_;
-    std::vector<AudioDeviceInfo> out_devices_;
     std::vector<MemoryRow> mem_rows_;
+    int mem_sel_ = -1;
+    int mem_scroll_ = 0;
+
+    bool downloading_ = false;
+    std::wstring download_note_;
 };
 
 } // namespace os1e

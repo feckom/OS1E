@@ -46,7 +46,11 @@ public:
         uint64_t min_vram = static_cast<uint64_t>(db_.GetSettingInt("gpu.min_vram_mb", 8192));
         gpu_ = QueryGpuTelemetry(min_vram);
 
-        audio_.Start(L"default");
+        const std::string in_id = db_.GetSetting("audio.input_device_id", "default");
+        std::wstring in_wide(in_id.begin(), in_id.end()); // endpoint IDs are ASCII
+        audio_.SetInputGain(db_.GetSettingFloat("audio.input_gain", 1.0f));
+        audio_.SetOutputVolume(db_.GetSettingFloat("audio.output_volume", 0.85f));
+        audio_.Start(in_wide);
         settings_win_ = std::make_unique<SettingsWindow>(db_, audio_, gpu_);
 
         if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory_.GetAddressOf()))) {
@@ -81,7 +85,7 @@ public:
 
         CreateDeviceResources();
         if (!SettingsWindow::AreRequiredModelsPresent()) {
-            settings_win_->Show(hwnd_, 3);
+            settings_win_->Show(hwnd_, 3); // Models page
         }
         return true;
     }

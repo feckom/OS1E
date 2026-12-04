@@ -1,16 +1,53 @@
 #include "settings_window.h"
-#include <commctrl.h>
+#include <windowsx.h>
+#include <dwmapi.h>
 #include <mfapi.h>
 #include <mfidl.h>
-#include <string>
+#include <algorithm>
+#include <cstdio>
+#include <thread>
 
-#pragma comment(lib, "comctl32.lib")
+#pragma comment(lib, "d2d1.lib")
+#pragma comment(lib, "dwrite.lib")
+#pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "mf.lib")
 #pragma comment(lib, "mfplat.lib")
+#pragma comment(lib, "mfuuid.lib")
 
 namespace os1e {
 
-static std::wstring Utf8ToWide(const std::string& s) {
+namespace {
+
+constexpr UINT32 kBg = 0x121316, kSidebar = 0x0D0E10, kCard = 0x1A1C20, kField = 0x24272D,
+                 kHover = 0x2E323A, kLine = 0x2A2D33, kText = 0xF3EDE9, kMuted = 0x969BA5,
+                 kAccent = 0xC4492B, kAccentHot = 0xD8573A, kGood = 0x4CC38A, kBad = 0xE5A04C;
+
+constexpr float kSide = 212.0f;           // sidebar width
+constexpr float kLeft = kSide + 28.0f;    // content left edge
+constexpr float kLabelW = 250.0f;         // label column inside a card
+
+constexpr UINT kTimer = 1;
+constexpr UINT kMsgDownloadDone = WM_APP + 1;
+
+const wchar_t* const kTabs[] = { L"Audio & Voice", L"Camera & Vision", L"Memory", L"Models", L"Advanced" };
+const char* const kVoiceIds[] = { "af_sky", "af_heart", "bf_emma", "am_michael", "bm_george" };
+const wchar_t* const kVoiceNames[] = { L"Sky  (af_sky)", L"Heart  (af_heart)", L"Emma  (bf_emma)",
+                                       L"Michael  (am_michael)", L"George  (bm_george)" };
+const char* const kTriggers[] = { "on_demand", "gesture_wake" };
+const char* const kTables[] = { "all", "episodes", "facts", "tasks_reminders", "tool_logs" };
+
+struct ModelInfo { const wchar_t* name; const wchar_t* path; bool required; };
+const ModelInfo kModels[] = {
+    { L"Qwen3-4B Instruct (language)", L"models\\llm\\*.gguf", true },
+    { L"Whisper small.en (speech to text)", L"models\\whisper\\*.bin", true },
+    { L"Silero VAD (voice activity)", L"models\\vad\\*.onnx", true },
+    { L"Kokoro (text to speech)", L"models\\tts\\*.onnx", true },
+    { L"Kokoro voice embeddings", L"models\\tts\\voices*.bin", true },
+    { L"VisionPsy2-850M (vision)", L"models\\visual\\VisionPsy2*.gguf", false },
+    { L"VisionPsy2 projector (mmproj)", L"models\\visual\\mmproj*.gguf", false },
+};
+
+std::wstring Utf8ToWide(const std::string& s) {
     if (s.empty()) return L"";
     int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
     std::wstring w(n > 0 ? n - 1 : 0, L'\0');
@@ -18,7 +55,7 @@ static std::wstring Utf8ToWide(const std::string& s) {
     return w;
 }
 
-static std::string WideToUtf8(const std::wstring& w) {
+std::string WideToUtf8(const std::wstring& w) {
     if (w.empty()) return "";
     int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
     std::string s(n > 0 ? n - 1 : 0, '\0');
@@ -26,96 +63,220 @@ static std::string WideToUtf8(const std::wstring& w) {
     return s;
 }
 
-enum ControlIds {
-    ID_TAB_AUDIO = 1001,
-    ID_TAB_VISION = 1002,
-    ID_TAB_MEMORY = 1003,
-    ID_TAB_ADV = 1004,
-    ID_SAVE_AUDIO = 1010,
-    ID_SAVE_VISION = 1020,
-    ID_MEM_SEARCH = 1030,
-    ID_MEM_DEL_SEL = 1031,
-    ID_MEM_CLEAR_ALL = 1032,
-    ID_SAVE_ADV = 1040,
-    ID_DOWNLOAD_MODELS = 1041,
-    ID_TIMER_MIC_METER = 2001
-};
-
-SettingsWindow::SettingsWindow(Database& db, WasapiAudioEngine& audio, const GpuTelemetry& gpu)
-    : db_(db), audio_(audio), gpu_(gpu) {
-    brush_bg_ = CreateSolidBrush(RGB(18, 19, 22));       // #121316
-    brush_card_ = CreateSolidBrush(RGB(26, 28, 32));     // #1A1C20
-    brush_accent_ = CreateSolidBrush(RGB(196, 73, 43));  // #C4492B
-    font_regular_ = CreateFontW(15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-    font_bold_ = CreateFontW(15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+std::wstring GetText(HWND h) {
+    WCHAR buf[256]{};
+    GetWindowTextW(h, buf, 256);
+    return buf;
 }
 
-SettingsWindow::~SettingsWindow() {
-    if (hwnd_) DestroyWindow(hwnd_);
-    if (brush_bg_) DeleteObject(brush_bg_);
-    if (brush_card_) DeleteObject(brush_card_);
-    if (brush_accent_) DeleteObject(brush_accent_);
-    if (font_regular_) DeleteObject(font_regular_);
-    if (font_bold_) DeleteObject(font_bold_);
-}
-
-static bool HasFileMatching(const wchar_t* pattern) {
+// Size in bytes of the first file matching the pattern, or -1 when absent.
+long long FileSizeMatching(const wchar_t* pattern) {
     WIN32_FIND_DATAW fd{};
     HANDLE h = FindFirstFileW(pattern, &fd);
-    if (h == INVALID_HANDLE_VALUE) return false;
+    if (h == INVALID_HANDLE_VALUE) return -1;
     FindClose(h);
-    return true;
+    return (static_cast<long long>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
+}
+
+std::wstring Format(const wchar_t* fmt, double v) {
+    wchar_t buf[64];
+    swprintf_s(buf, fmt, v);
+    return buf;
+}
+
+D2D1_RECT_F Rect(float x, float y, float w, float h) { return D2D1::RectF(x, y, x + w, y + h); }
+
+std::vector<std::wstring> EnumerateCameras() {
+    std::vector<std::wstring> names;
+    if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return names;
+    IMFAttributes* attr = nullptr;
+    if (SUCCEEDED(MFCreateAttributes(&attr, 1))) {
+        attr->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
+        IMFActivate** devices = nullptr;
+        UINT32 count = 0;
+        if (SUCCEEDED(MFEnumDeviceSources(attr, &devices, &count))) {
+            for (UINT32 i = 0; i < count; ++i) {
+                WCHAR* name = nullptr;
+                UINT32 len = 0;
+                if (SUCCEEDED(devices[i]->GetAllocatedString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &name, &len))) {
+                    names.push_back(name);
+                    CoTaskMemFree(name);
+                }
+                devices[i]->Release();
+            }
+            CoTaskMemFree(devices);
+        }
+        attr->Release();
+    }
+    MFShutdown();
+    return names;
+}
+
+} // namespace
+
+SettingsWindow::SettingsWindow(Database& db, WasapiAudioEngine& audio, const GpuTelemetry& gpu)
+    : db_(db), audio_(audio), gpu_(gpu) {}
+
+SettingsWindow::~SettingsWindow() {
+    if (hwnd_ && IsWindow(hwnd_)) DestroyWindow(hwnd_);
+    if (edit_font_) DeleteObject(edit_font_);
+    if (edit_brush_) DeleteObject(edit_brush_);
 }
 
 bool SettingsWindow::AreRequiredModelsPresent() {
-    return HasFileMatching(L"models\\llm\\*.gguf") &&
-           HasFileMatching(L"models\\vad\\*.onnx") &&
-           HasFileMatching(L"models\\whisper\\*.bin") &&
-           HasFileMatching(L"models\\tts\\*.onnx");
+    for (const auto& m : kModels) {
+        if (m.required && FileSizeMatching(m.path) < 0) return false;
+    }
+    return true;
+}
+
+void SettingsWindow::CreateWindowOnce(HWND parent) {
+    if (hwnd_) return;
+
+    D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory_.GetAddressOf());
+    DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+        reinterpret_cast<IUnknown**>(dwrite_.GetAddressOf()));
+
+    auto make_font = [&](float size, DWRITE_FONT_WEIGHT weight, Microsoft::WRL::ComPtr<IDWriteTextFormat>& out) {
+        dwrite_->CreateTextFormat(L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, size, L"en-us", out.GetAddressOf());
+        out->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        out->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        DWRITE_TRIMMING trim{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+        Microsoft::WRL::ComPtr<IDWriteInlineObject> ellipsis;
+        dwrite_->CreateEllipsisTrimmingSign(out.Get(), ellipsis.GetAddressOf());
+        out->SetTrimming(&trim, ellipsis.Get());
+    };
+    make_font(22.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, f_title_);
+    make_font(14.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, f_head_);
+    make_font(13.5f, DWRITE_FONT_WEIGHT_NORMAL, f_body_);
+    make_font(12.0f, DWRITE_FONT_WEIGHT_NORMAL, f_small_);
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = SettingsWindow::WndProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = L"OS1ESettingsWindow";
+    RegisterClassExW(&wc);
+
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+    const UINT dpi = parent ? GetDpiForWindow(parent) : GetDpiForSystem();
+    RECT rc{ 0, 0, MulDiv(920, dpi, 96), MulDiv(640, dpi, 96) };
+    AdjustWindowRectExForDpi(&rc, style, FALSE, 0, dpi);
+    const int w = rc.right - rc.left, h = rc.bottom - rc.top;
+
+    CreateWindowExW(0, L"OS1ESettingsWindow", L"OS1E Settings", style,
+        (std::max)(0, (GetSystemMetrics(SM_CXSCREEN) - w) / 2),
+        (std::max)(0, (GetSystemMetrics(SM_CYSCREEN) - h) / 2),
+        w, h, parent, nullptr, GetModuleHandleW(nullptr), this);
 }
 
 void SettingsWindow::Show(HWND parent, int initial_tab) {
-    parent_ = parent;
-    if (!hwnd_) {
-        INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_LISTVIEW_CLASSES | ICC_PROGRESS_CLASS };
-        InitCommonControlsEx(&icc);
-
-        WNDCLASSEXW wc{};
-        wc.cbSize = sizeof(wc);
-        wc.lpfnWndProc = SettingsWindow::WndProc;
-        wc.hInstance = GetModuleHandleW(nullptr);
-        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.hbrBackground = brush_bg_;
-        wc.lpszClassName = L"OS1ESettingsWindow";
-        RegisterClassExW(&wc);
-
-        hwnd_ = CreateWindowExW(
-            WS_EX_APPWINDOW,
-            L"OS1ESettingsWindow",
-            L"OS1E — Settings & Memory Explorer",
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-            CW_USEDEFAULT, CW_USEDEFAULT, 720, 520,
-            parent, nullptr, GetModuleHandleW(nullptr), this);
-    }
-    LoadSettingsToUI();
-    RefreshMemoryList();
-    if (initial_tab >= 0 && initial_tab < 4) SwitchTab(initial_tab);
-    ShowWindow(hwnd_, SW_SHOW);
+    CreateWindowOnce(parent);
+    if (!hwnd_) return;
+    if (!IsWindowVisible(hwnd_)) LoadState();
+    SwitchTab(initial_tab >= 0 && initial_tab < 5 ? initial_tab : active_tab_);
+    // The main window may be always-on-top; stay above it.
+    SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
     SetForegroundWindow(hwnd_);
-    SetTimer(hwnd_, ID_TIMER_MIC_METER, 50, nullptr);
+    SetTimer(hwnd_, kTimer, 50, nullptr);
 }
 
 void SettingsWindow::Hide() {
-    if (hwnd_) {
-        KillTimer(hwnd_, ID_TIMER_MIC_METER);
-        ShowWindow(hwnd_, SW_HIDE);
-    }
+    if (!hwnd_) return;
+    SaveEdits();
+    drop_.id = 0;
+    KillTimer(hwnd_, kTimer);
+    ShowWindow(hwnd_, SW_HIDE);
 }
 
 bool SettingsWindow::IsVisible() const {
     return hwnd_ && IsWindowVisible(hwnd_);
+}
+
+void SettingsWindow::LoadState() {
+    in_devices_ = WasapiAudioEngine::EnumerateInputDevices();
+    out_devices_ = WasapiAudioEngine::EnumerateOutputDevices();
+    cameras_ = EnumerateCameras();
+
+    auto device_index = [](const std::vector<AudioDeviceInfo>& list, const std::wstring& id) {
+        for (size_t i = 0; i < list.size(); ++i) {
+            if (list[i].id == id) return static_cast<int>(i) + 1;
+        }
+        return 0;
+    };
+    in_sel_ = device_index(in_devices_, Utf8ToWide(db_.GetSetting("audio.input_device_id", "default")));
+    out_sel_ = device_index(out_devices_, Utf8ToWide(db_.GetSetting("audio.output_device_id", "default")));
+
+    const std::string voice = db_.GetSetting("tts.voice_id", "af_sky");
+    voice_sel_ = 0;
+    for (int i = 0; i < 5; ++i) if (voice == kVoiceIds[i]) voice_sel_ = i;
+
+    const std::wstring cam = Utf8ToWide(db_.GetSetting("vision.device_id", "auto"));
+    cam_sel_ = cameras_.empty() ? 0 : 1;
+    if (cam == L"none") cam_sel_ = 0;
+    for (size_t i = 0; i < cameras_.size(); ++i) {
+        if (cameras_[i] == cam) cam_sel_ = static_cast<int>(i) + 1;
+    }
+    trigger_sel_ = db_.GetSetting("vision.trigger_mode", "on_demand") == kTriggers[1] ? 1 : 0;
+
+    vad_ = db_.GetSettingFloat("vad.threshold", 0.5f);
+    gain_ = db_.GetSettingFloat("audio.input_gain", 1.0f);
+    volume_ = db_.GetSettingFloat("audio.output_volume", 0.85f);
+    aec_ = db_.GetSettingInt("audio.aec_enabled", 1) != 0;
+    vision_ = db_.GetSettingInt("vision.enabled", 1) != 0;
+    think_ = db_.GetSettingInt("llm.think_mode", 0) != 0;
+    autocommit_ = db_.GetSettingInt("git.auto_commit", 1) != 0;
+
+    SetWindowTextW(edt_name_, Utf8ToWide(db_.GetSetting("identity.custom_name", "")).c_str());
+    SetWindowTextW(edt_weather_, Utf8ToWide(db_.GetSetting("weather.default_location", "Your City")).c_str());
+}
+
+void SettingsWindow::SaveEdits() {
+    db_.SetSetting("identity.custom_name", WideToUtf8(GetText(edt_name_)));
+    db_.SetSetting("weather.default_location", WideToUtf8(GetText(edt_weather_)));
+}
+
+void SettingsWindow::SwitchTab(int tab) {
+    active_tab_ = tab;
+    drop_.id = 0;
+    if (tab == 2) RefreshMemoryList();
+    SetFocus(hwnd_);
+    Redraw();
+}
+
+void SettingsWindow::RefreshMemoryList() {
+    mem_rows_ = db_.SearchMemory(kTables[filter_sel_], WideToUtf8(GetText(edt_search_)));
+    mem_sel_ = -1;
+    mem_scroll_ = 0;
+    Redraw();
+}
+
+void SettingsWindow::StartDownload() {
+    downloading_ = true;
+    download_note_ = L"Downloading missing models. This can take several minutes.";
+    const bool skip_vision = cameras_.empty();
+    HWND hwnd = hwnd_;
+    std::thread([hwnd, skip_vision]() {
+        std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\\download_models.ps1";
+        if (skip_vision) cmd += L" -SkipVision";
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        DWORD code = 1;
+        if (CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            WaitForSingleObject(pi.hProcess, INFINITE);
+            GetExitCodeProcess(pi.hProcess, &code);
+            CloseHandle(pi.hProcess);
+            CloseHandle(pi.hThread);
+        }
+        PostMessageW(hwnd, kMsgDownloadDone, code, 0);
+    }).detach();
+}
+
+void SettingsWindow::Redraw() {
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -123,6 +284,7 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
     if (msg == WM_NCCREATE) {
         auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
         self = reinterpret_cast<SettingsWindow*>(cs->lpCreateParams);
+        self->hwnd_ = hwnd;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
     } else {
         self = reinterpret_cast<SettingsWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -132,326 +294,539 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
 }
 
 LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    const float scale = GetDpiForWindow(hwnd) / 96.0f;
+    auto point = [&]() {
+        return D2D1::Point2F(GET_X_LPARAM(lParam) / scale, GET_Y_LPARAM(lParam) / scale);
+    };
+
     switch (msg) {
-    case WM_CREATE:
-        CreateControls(hwnd);
-        SwitchTab(0);
+    case WM_CREATE: {
+        // Dark title bar blended into the window (ignored on older builds).
+        const BOOL dark = TRUE;
+        const COLORREF caption = RGB(13, 14, 16);
+        DwmSetWindowAttribute(hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof(dark));
+        DwmSetWindowAttribute(hwnd, 35 /*DWMWA_CAPTION_COLOR*/, &caption, sizeof(caption));
+
+        edit_brush_ = CreateSolidBrush(RGB(36, 39, 45));
+        edit_font_ = CreateFontW(-MulDiv(14, GetDpiForWindow(hwnd), 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        for (HWND* edit : { &edt_name_, &edt_weather_, &edt_search_ }) {
+            *edit = CreateWindowW(L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 10, 10,
+                hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+            SendMessageW(*edit, WM_SETFONT, reinterpret_cast<WPARAM>(edit_font_), TRUE);
+            SendMessageW(*edit, EM_SETLIMITTEXT, 200, 0);
+        }
         return 0;
+    }
     case WM_CLOSE:
         Hide();
         return 0;
-    case WM_TIMER:
-        if (wParam == ID_TIMER_MIC_METER) UpdateMicMeter();
+    case WM_DESTROY:
+        rt_.Reset();
+        brush_.Reset();
+        hwnd_ = nullptr;
         return 0;
-    case WM_CTLCOLORSTATIC:
-    case WM_CTLCOLORBTN: {
-        HDC hdc = reinterpret_cast<HDC>(wParam);
-        SetTextColor(hdc, RGB(243, 223, 210));
-        SetBkColor(hdc, RGB(18, 19, 22));
-        return reinterpret_cast<LRESULT>(brush_bg_);
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        BeginPaint(hwnd, &ps);
+        Paint();
+        EndPaint(hwnd, &ps);
+        return 0;
     }
-    case WM_COMMAND: {
-        int id = LOWORD(wParam);
-        if (id >= ID_TAB_AUDIO && id <= ID_TAB_ADV) {
-            SwitchTab(id - ID_TAB_AUDIO);
-        } else if (id == ID_SAVE_AUDIO) {
-            SaveAudioSettings();
-        } else if (id == ID_SAVE_VISION) {
-            SaveVisionSettings();
-        } else if (id == ID_MEM_SEARCH) {
+    case WM_CTLCOLOREDIT: {
+        HDC hdc = reinterpret_cast<HDC>(wParam);
+        SetTextColor(hdc, RGB(243, 237, 233));
+        SetBkColor(hdc, RGB(36, 39, 45));
+        return reinterpret_cast<LRESULT>(edit_brush_);
+    }
+    case WM_COMMAND:
+        if (HIWORD(wParam) == EN_KILLFOCUS) SaveEdits();
+        if (HIWORD(wParam) == EN_CHANGE && reinterpret_cast<HWND>(lParam) == edt_search_ && active_tab_ == 2) {
             RefreshMemoryList();
-        } else if (id == ID_MEM_DEL_SEL) {
-            int sel = ListView_GetNextItem(lst_memory_, -1, LVNI_SELECTED);
-            if (sel >= 0 && sel < static_cast<int>(mem_rows_.size())) {
-                db_.DeleteMemoryRow(mem_rows_[sel].table_name, mem_rows_[sel].id);
-                RefreshMemoryList();
-            }
-        } else if (id == ID_MEM_CLEAR_ALL) {
-            if (MessageBoxW(hwnd, L"Clear ALL episodes, sessions, facts, tasks, and tool logs, then VACUUM?",
-                L"Confirm Clear Memory", MB_YESNO | MB_ICONWARNING) == IDYES) {
-                db_.ClearMemory(true, true, true, true);
-                db_.Vacuum();
-                RefreshMemoryList();
-            }
-        } else if (id == ID_SAVE_ADV) {
-            SaveAdvancedSettings();
-        } else if (id == ID_DOWNLOAD_MODELS) {
-            SetWindowTextW(lbl_model_status_, L"Downloading missing models via scripts/download_models.ps1...");
-            EnableWindow(btn_download_models_, FALSE);
-            HWND hStatus = lbl_model_status_;
-            HWND hBtn = btn_download_models_;
-            std::thread([hStatus, hBtn]() {
-                STARTUPINFOW si{ sizeof(si) };
-                PROCESS_INFORMATION pi{};
-                WCHAR cmd[] = L"powershell.exe -ExecutionPolicy Bypass -File scripts\\download_models.ps1";
-                if (CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-                    WaitForSingleObject(pi.hProcess, INFINITE);
-                    DWORD code = 1;
-                    GetExitCodeProcess(pi.hProcess, &code);
-                    CloseHandle(pi.hProcess);
-                    CloseHandle(pi.hThread);
-                    SetWindowTextW(hStatus, code == 0
-                        ? L"Models provisioned successfully! Ready for inference."
-                        : L"Model download finished with errors. Check scripts/download_models.ps1.");
-                } else {
-                    SetWindowTextW(hStatus, L"Failed to launch PowerShell downloader.");
-                }
-                EnableWindow(hBtn, TRUE);
-            }).detach();
         }
+        return 0;
+    case WM_TIMER: {
+        const float target = (std::min)(1.0f, audio_.GetMicRmsLevel() * 4.0f);
+        const float next = mic_level_ + (target - mic_level_) * 0.5f;
+        const bool moved = std::fabs(next - mic_level_) > 0.002f;
+        mic_level_ = next;
+        // Repaint for the live meter, or to track files arriving during a download.
+        if ((active_tab_ == 0 && moved) || (active_tab_ == 3 && downloading_)) Redraw();
+        return 0;
+    }
+    case kMsgDownloadDone:
+        downloading_ = false;
+        download_note_ = wParam == 0 ? L"Download finished."
+                                     : L"Download failed. Run scripts\\download_models.ps1 to see the error.";
+        Redraw();
+        return 0;
+    case WM_MOUSEMOVE: {
+        mouse_ = point();
+        if (dragging_) dragging_(mouse_.x);
+        TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
+        TrackMouseEvent(&tme);
+        Redraw();
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        mouse_ = D2D1::Point2F(-1.0f, -1.0f);
+        Redraw();
+        return 0;
+    case WM_LBUTTONDOWN: {
+        SetFocus(hwnd); // commits any text field being edited
+        mouse_ = point();
+        // Last registered region is drawn on top, so test in reverse.
+        for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
+            if (!Hovered(it->rect)) continue;
+            const Hit hit = *it; // the callback may trigger a relayout
+            if (hit.drag) {
+                dragging_ = hit.drag;
+                SetCapture(hwnd);
+                dragging_(mouse_.x);
+            } else if (hit.click) {
+                hit.click();
+            }
+            break;
+        }
+        Redraw();
+        return 0;
+    }
+    case WM_LBUTTONUP:
+        if (dragging_) {
+            dragging_ = nullptr;
+            ReleaseCapture();
+            db_.SetSetting("vad.threshold", WideToUtf8(Format(L"%.2f", vad_)));
+            db_.SetSetting("audio.input_gain", WideToUtf8(Format(L"%.2f", gain_)));
+            db_.SetSetting("audio.output_volume", WideToUtf8(Format(L"%.2f", volume_)));
+        }
+        return 0;
+    case WM_MOUSEWHEEL:
+        if (active_tab_ == 2 && !drop_.id) {
+            mem_scroll_ -= GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA * 3;
+            Redraw();
+        }
+        return 0;
+    case WM_KEYDOWN:
+        if (wParam == VK_ESCAPE) {
+            if (drop_.id) { drop_.id = 0; Redraw(); }
+            else Hide();
+        }
+        return 0;
+    case WM_DPICHANGED: {
+        const RECT* r = reinterpret_cast<const RECT*>(lParam);
+        SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
+            SWP_NOZORDER | SWP_NOACTIVATE);
+        rt_.Reset();
+        brush_.Reset();
         return 0;
     }
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-void SettingsWindow::CreateControls(HWND hwnd) {
-    HINSTANCE hInst = GetModuleHandleW(nullptr);
-    const wchar_t* tab_names[4] = { L"Audio & Voice", L"Camera & Vision", L"Memory Explorer", L"Advanced & GPU" };
-    for (int i = 0; i < 4; ++i) {
-        btn_tab_[i] = CreateWindowW(L"BUTTON", tab_names[i], WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            16 + i * 168, 14, 160, 32, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_TAB_AUDIO + i)), hInst, nullptr);
-        SendMessageW(btn_tab_[i], WM_SETFONT, reinterpret_cast<WPARAM>(font_bold_), TRUE);
+// ---------------------------------------------------------------- primitives
+
+void SettingsWindow::Fill(const D2D1_RECT_F& r, UINT32 rgb, float radius, float alpha) {
+    brush_->SetColor(D2D1::ColorF(rgb, alpha));
+    rt_->FillRoundedRectangle(D2D1::RoundedRect(r, radius, radius), brush_.Get());
+}
+
+void SettingsWindow::Stroke(const D2D1_RECT_F& r, UINT32 rgb, float radius) {
+    brush_->SetColor(D2D1::ColorF(rgb));
+    rt_->DrawRoundedRectangle(D2D1::RoundedRect(r, radius, radius), brush_.Get(), 1.0f);
+}
+
+void SettingsWindow::Text(const std::wstring& s, const D2D1_RECT_F& r, IDWriteTextFormat* fmt, UINT32 rgb,
+                          DWRITE_TEXT_ALIGNMENT align) {
+    brush_->SetColor(D2D1::ColorF(rgb));
+    fmt->SetTextAlignment(align);
+    rt_->DrawText(s.c_str(), static_cast<UINT32>(s.size()), fmt, r, brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+}
+
+bool SettingsWindow::Hovered(const D2D1_RECT_F& r) const {
+    return mouse_.x >= r.left && mouse_.x < r.right && mouse_.y >= r.top && mouse_.y < r.bottom;
+}
+
+// ------------------------------------------------------------------- widgets
+
+void SettingsWindow::Card(float y, float height, const wchar_t* title) {
+    const D2D1_RECT_F r = D2D1::RectF(kLeft, y, width_ - 28.0f, y + height);
+    Fill(r, kCard, 10.0f);
+    Stroke(r, kLine, 10.0f);
+    Text(title, Rect(kLeft + 18, y + 8, 400, 28), f_head_.Get(), kText);
+}
+
+void SettingsWindow::Label(float y, const wchar_t* title, const wchar_t* hint) {
+    if (hint) {
+        Text(title, Rect(kLeft + 18, y - 2, kLabelW, 20), f_body_.Get(), kText);
+        Text(hint, Rect(kLeft + 18, y + 17, kLabelW, 18), f_small_.Get(), kMuted);
+    } else {
+        Text(title, Rect(kLeft + 18, y, kLabelW, 32), f_body_.Get(), kText);
+    }
+}
+
+void SettingsWindow::Button(const D2D1_RECT_F& r, const std::wstring& text, bool primary, bool enabled,
+                            std::function<void()> click) {
+    const bool hot = enabled && !drop_.id && Hovered(r);
+    Fill(r, primary ? (hot ? kAccentHot : kAccent) : (hot ? kHover : kField), 7.0f, enabled ? 1.0f : 0.45f);
+    Text(text, r, f_head_.Get(), enabled ? kText : kMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+    if (enabled) hits_.push_back({ r, std::move(click), nullptr });
+}
+
+void SettingsWindow::Toggle(float y, bool value, std::function<void()> click) {
+    const D2D1_RECT_F r = Rect(width_ - 90, y + 5, 44, 22);
+    Fill(r, value ? kAccent : kHover, 11.0f);
+    brush_->SetColor(D2D1::ColorF(kText));
+    rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(value ? r.right - 11 : r.left + 11, r.top + 11), 7.5f, 7.5f),
+        brush_.Get());
+    hits_.push_back({ r, std::move(click), nullptr });
+}
+
+void SettingsWindow::Select(int id, float y, const std::vector<std::wstring>& items, int selected,
+                            std::function<void(int)> pick) {
+    const D2D1_RECT_F r = D2D1::RectF(kLeft + 18 + kLabelW, y, width_ - 46.0f, y + 32);
+    Fill(r, !drop_.id && Hovered(r) ? kHover : kField, 7.0f);
+    if (drop_.id == id) Stroke(r, kAccent, 7.0f);
+    if (selected >= 0 && selected < static_cast<int>(items.size())) {
+        Text(items[selected], D2D1::RectF(r.left + 12, r.top, r.right - 34, r.bottom), f_body_.Get(), kText);
+    }
+    Text(L"▾", D2D1::RectF(r.right - 30, r.top, r.right - 8, r.bottom), f_body_.Get(), kMuted,
+        DWRITE_TEXT_ALIGNMENT_CENTER);
+    Dropdown next{ id, r, items, selected, std::move(pick) };
+    hits_.push_back({ r, [this, next]() { drop_ = next; }, nullptr });
+}
+
+void SettingsWindow::Slider(float y, float value, float lo, float hi, const std::wstring& readout,
+                            std::function<void(float)> set) {
+    const float x0 = kLeft + 18 + kLabelW + 8, x1 = width_ - 116.0f, cy = y + 16;
+    const float t = (std::max)(0.0f, (std::min)(1.0f, (value - lo) / (hi - lo)));
+    Fill(D2D1::RectF(x0, cy - 2, x1, cy + 2), kHover, 2.0f);
+    Fill(D2D1::RectF(x0, cy - 2, x0 + (x1 - x0) * t, cy + 2), kAccent, 2.0f);
+    brush_->SetColor(D2D1::ColorF(kText));
+    rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x0 + (x1 - x0) * t, cy), 7.0f, 7.0f), brush_.Get());
+    Text(readout, D2D1::RectF(x1 + 10, y, width_ - 46.0f, y + 32), f_body_.Get(), kMuted,
+        DWRITE_TEXT_ALIGNMENT_TRAILING);
+    hits_.push_back({ D2D1::RectF(x0 - 8, y, x1 + 8, y + 32), nullptr, [x0, x1, lo, hi, set](float mx) {
+        const float u = (std::max)(0.0f, (std::min)(1.0f, (mx - x0) / (x1 - x0)));
+        set(lo + u * (hi - lo));
+    } });
+}
+
+void SettingsWindow::Field(HWND edit, const D2D1_RECT_F& r) {
+    Fill(r, kField, 7.0f);
+    if (GetFocus() == edit) Stroke(r, kAccent, 7.0f);
+    // A native child window would paint over the dropdown list, so hide it meanwhile.
+    if (drop_.id) {
+        Text(GetText(edit), D2D1::RectF(r.left + 10, r.top, r.right - 10, r.bottom), f_body_.Get(), kText);
+        return;
+    }
+    const float s = GetDpiForWindow(hwnd_) / 96.0f;
+    SetWindowPos(edit, nullptr, static_cast<int>((r.left + 10) * s), static_cast<int>((r.top + 6) * s),
+        static_cast<int>((r.right - r.left - 20) * s), static_cast<int>(20 * s), SWP_NOZORDER | SWP_NOACTIVATE);
+    visible_edits_.push_back(edit);
+    hits_.push_back({ r, [edit]() { SetFocus(edit); }, nullptr });
+}
+
+// --------------------------------------------------------------------- pages
+
+void SettingsWindow::DrawAudioPage() {
+    const float field_x = kLeft + 18 + kLabelW;
+
+    auto names = [](const std::vector<AudioDeviceInfo>& list) {
+        std::vector<std::wstring> v{ L"System default" };
+        for (const auto& d : list) v.push_back(d.name);
+        return v;
+    };
+
+    Card(72, 206, L"Devices");
+    Label(112, L"Microphone");
+    Select(1, 112, names(in_devices_), in_sel_, [this](int i) {
+        in_sel_ = i;
+        const std::wstring id = i > 0 ? in_devices_[i - 1].id : L"default";
+        db_.SetSetting("audio.input_device_id", WideToUtf8(id));
+        audio_.SetInputDevice(id);
+    });
+    Label(152, L"Speaker");
+    Select(2, 152, names(out_devices_), out_sel_, [this](int i) {
+        out_sel_ = i;
+        const std::wstring id = i > 0 ? out_devices_[i - 1].id : L"default";
+        db_.SetSetting("audio.output_device_id", WideToUtf8(id));
+        audio_.SetOutputDevice(id);
+    });
+    Label(192, L"Microphone gain");
+    Slider(192, gain_, 0.0f, 2.0f, Format(L"%.0f%%", gain_ * 100.0), [this](float v) {
+        gain_ = v;
+        audio_.SetInputGain(v);
+    });
+    Label(232, L"Input level");
+    const D2D1_RECT_F meter = D2D1::RectF(field_x, 244, width_ - 46.0f, 252);
+    Fill(meter, kHover, 4.0f);
+    Fill(D2D1::RectF(meter.left, meter.top, meter.left + (meter.right - meter.left) * mic_level_, meter.bottom),
+        kGood, 4.0f);
+
+    Card(290, 126, L"Listening & playback");
+    Label(330, L"Voice detection threshold", L"Higher ignores more background noise");
+    Slider(330, vad_, 0.1f, 0.9f, Format(L"%.2f", vad_), [this](float v) { vad_ = v; });
+    Label(374, L"Output volume");
+    Slider(374, volume_, 0.0f, 1.0f, Format(L"%.0f%%", volume_ * 100.0), [this](float v) {
+        volume_ = v;
+        audio_.SetOutputVolume(v);
+    });
+
+    Card(428, 168, L"Voice & identity");
+    Label(468, L"Kokoro voice");
+    Select(3, 468, std::vector<std::wstring>(std::begin(kVoiceNames), std::end(kVoiceNames)), voice_sel_,
+        [this](int i) {
+            voice_sel_ = i;
+            db_.SetSetting("tts.voice_id", kVoiceIds[i]);
+        });
+    Label(508, L"Assistant name", L"Leave blank to follow the voice");
+    Field(edt_name_, D2D1::RectF(field_x, 508, width_ - 46.0f, 540));
+    Label(550, L"Echo cancellation & barge-in");
+    Toggle(550, aec_, [this]() {
+        aec_ = !aec_;
+        db_.SetSetting("audio.aec_enabled", aec_ ? "1" : "0");
+    });
+}
+
+void SettingsWindow::DrawVisionPage() {
+    Card(72, 170, L"Camera");
+    Label(112, L"Enable vision", L"Optional. OS1E runs fine without it");
+    Toggle(112, vision_, [this]() {
+        vision_ = !vision_;
+        db_.SetSetting("vision.enabled", vision_ ? "1" : "0");
+    });
+
+    std::vector<std::wstring> cams{ L"None / disabled" };
+    cams.insert(cams.end(), cameras_.begin(), cameras_.end());
+    Label(154, L"Camera device");
+    Select(4, 154, cams, cam_sel_, [this](int i) {
+        cam_sel_ = i;
+        db_.SetSetting("vision.device_id", i > 0 ? WideToUtf8(cameras_[i - 1]) : "none");
+    });
+    Label(194, L"Trigger mode");
+    Select(5, 194, { L"On demand", L"Gesture wake" }, trigger_sel_, [this](int i) {
+        trigger_sel_ = i;
+        db_.SetSetting("vision.trigger_mode", kTriggers[i]);
+    });
+
+    Card(254, 78, L"Status");
+    const std::wstring status = cameras_.empty()
+        ? L"No camera detected. Running in camera-less mode."
+        : std::to_wstring(cameras_.size()) + L" camera(s) detected.";
+    Text(status, D2D1::RectF(kLeft + 18, 292, width_ - 46.0f, 318), f_body_.Get(),
+        cameras_.empty() ? kBad : kGood);
+}
+
+void SettingsWindow::DrawMemoryPage() {
+    const float right = width_ - 28.0f;
+    Field(edt_search_, D2D1::RectF(kLeft, 72, right - 220, 104));
+    if (GetWindowTextLengthW(edt_search_) == 0 && GetFocus() != edt_search_) {
+        // Placeholder sits where the hidden-until-focused text would be.
+        visible_edits_.pop_back();
+        Text(L"Search memory…", D2D1::RectF(kLeft + 10, 72, right - 230, 104), f_body_.Get(), kMuted);
     }
 
-    // --- Tab 0: Audio & Voice ---
-    lbl_in_dev_ = CreateWindowW(L"STATIC", L"Input Microphone (WASAPI):", WS_CHILD, 20, 68, 220, 20, hwnd, nullptr, hInst, nullptr);
-    cmb_in_dev_ = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL, 250, 65, 420, 200, hwnd, nullptr, hInst, nullptr);
-    lbl_mic_lvl_ = CreateWindowW(L"STATIC", L"Live Mic Level:", WS_CHILD, 20, 105, 220, 20, hwnd, nullptr, hInst, nullptr);
-    prg_mic_lvl_ = CreateWindowW(PROGRESS_CLASSW, L"", WS_CHILD, 250, 105, 420, 18, hwnd, nullptr, hInst, nullptr);
-    SendMessageW(prg_mic_lvl_, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
+    // The filter reuses Select with a custom left edge.
+    const D2D1_RECT_F filter = D2D1::RectF(right - 208, 72, right, 104);
+    const std::vector<std::wstring> filters{ L"Everything", L"Conversations", L"Facts", L"Tasks & reminders", L"Tool logs" };
+    Fill(filter, !drop_.id && Hovered(filter) ? kHover : kField, 7.0f);
+    Text(filters[filter_sel_], D2D1::RectF(filter.left + 12, 72, filter.right - 30, 104), f_body_.Get(), kText);
+    Text(L"▾", D2D1::RectF(filter.right - 30, 72, filter.right - 8, 104), f_body_.Get(), kMuted,
+        DWRITE_TEXT_ALIGNMENT_CENTER);
+    Dropdown next{ 6, filter, filters, filter_sel_, [this](int i) { filter_sel_ = i; RefreshMemoryList(); } };
+    hits_.push_back({ filter, [this, next]() { drop_ = next; }, nullptr });
 
-    lbl_vad_ = CreateWindowW(L"STATIC", L"Silero VAD Threshold (0.10 - 0.90):", WS_CHILD, 20, 142, 220, 20, hwnd, nullptr, hInst, nullptr);
-    edt_vad_ = CreateWindowW(L"EDIT", L"0.50", WS_CHILD | WS_BORDER | ES_AUTOHSCROLL, 250, 139, 100, 24, hwnd, nullptr, hInst, nullptr);
+    const D2D1_RECT_F list = D2D1::RectF(kLeft, 116, right, height_ - 72.0f);
+    Fill(list, kCard, 10.0f);
+    Stroke(list, kLine, 10.0f);
 
-    lbl_out_dev_ = CreateWindowW(L"STATIC", L"Output Speaker (WASAPI):", WS_CHILD, 20, 180, 220, 20, hwnd, nullptr, hInst, nullptr);
-    cmb_out_dev_ = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL, 250, 177, 420, 200, hwnd, nullptr, hInst, nullptr);
+    const float row_h = 46.0f;
+    const int visible = static_cast<int>((list.bottom - list.top - 8) / row_h);
+    const int count = static_cast<int>(mem_rows_.size());
+    mem_scroll_ = (std::max)(0, (std::min)(mem_scroll_, count - visible));
 
-    lbl_voice_ = CreateWindowW(L"STATIC", L"Kokoro Voice Persona:", WS_CHILD, 20, 218, 220, 20, hwnd, nullptr, hInst, nullptr);
-    cmb_voice_ = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | CBS_DROPDOWNLIST, 250, 215, 240, 160, hwnd, nullptr, hInst, nullptr);
-    const wchar_t* voices[] = { L"af_sky (Sky)", L"af_heart (Heart)", L"bf_emma (Emma)", L"am_michael (Michael)", L"bm_george (George)" };
-    for (auto* v : voices) SendMessageW(cmb_voice_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(v));
+    if (count == 0) {
+        Text(L"Nothing stored yet", list, f_body_.Get(), kMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+    for (int i = mem_scroll_; i < count && i < mem_scroll_ + visible; ++i) {
+        const MemoryRow& row = mem_rows_[i];
+        const D2D1_RECT_F r = Rect(list.left + 6, list.top + 4 + (i - mem_scroll_) * row_h, list.right - list.left - 16, row_h - 2);
+        if (i == mem_sel_) Fill(r, kAccent, 7.0f, 0.35f);
+        else if (!drop_.id && Hovered(r)) Fill(r, kField, 7.0f);
+        std::wstring content = Utf8ToWide(row.content);
+        std::replace(content.begin(), content.end(), L'\n', L' ');
+        Text(content, D2D1::RectF(r.left + 12, r.top + 3, r.right - 12, r.top + 23), f_body_.Get(), kText);
+        Text(Utf8ToWide(row.table_name + "  \xC2\xB7  " + row.key_or_role + "  \xC2\xB7  " + row.timestamp),
+            D2D1::RectF(r.left + 12, r.top + 23, r.right - 12, r.bottom - 2), f_small_.Get(), kMuted);
+        hits_.push_back({ r, [this, i]() { mem_sel_ = i; }, nullptr });
+    }
+    if (count > visible) {
+        const float track = list.bottom - list.top - 12;
+        const float thumb = track * visible / count;
+        Fill(Rect(list.right - 7, list.top + 6 + track * mem_scroll_ / count, 3, thumb), kHover, 1.5f);
+    }
 
-    lbl_name_ = CreateWindowW(L"STATIC", L"Custom Assistant Name (blank=auto):", WS_CHILD, 20, 256, 220, 20, hwnd, nullptr, hInst, nullptr);
-    edt_name_ = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_BORDER | ES_AUTOHSCROLL, 250, 253, 240, 24, hwnd, nullptr, hInst, nullptr);
-
-    chk_aec_ = CreateWindowW(L"BUTTON", L"Enable Acoustic Echo Cancellation (AEC) & Barge-In", WS_CHILD | BS_AUTOCHECKBOX,
-        250, 292, 420, 24, hwnd, nullptr, hInst, nullptr);
-    btn_save_audio_ = CreateWindowW(L"BUTTON", L"Apply & Save Audio Settings", WS_CHILD | BS_PUSHBUTTON,
-        250, 340, 220, 34, hwnd, reinterpret_cast<HMENU>(ID_SAVE_AUDIO), hInst, nullptr);
-
-    // --- Tab 1: Camera & Vision ---
-    chk_vision_ = CreateWindowW(L"BUTTON", L"Enable Optional Camera & VisionPsy2-850M", WS_CHILD | BS_AUTOCHECKBOX,
-        20, 70, 400, 24, hwnd, nullptr, hInst, nullptr);
-    lbl_cam_ = CreateWindowW(L"STATIC", L"Camera Device:", WS_CHILD, 20, 110, 180, 20, hwnd, nullptr, hInst, nullptr);
-    cmb_cam_ = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | CBS_DROPDOWNLIST, 210, 107, 450, 160, hwnd, nullptr, hInst, nullptr);
-    lbl_vmode_ = CreateWindowW(L"STATIC", L"Vision Trigger Mode:", WS_CHILD, 20, 150, 180, 20, hwnd, nullptr, hInst, nullptr);
-    cmb_vmode_ = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | CBS_DROPDOWNLIST, 210, 147, 240, 120, hwnd, nullptr, hInst, nullptr);
-    SendMessageW(cmb_vmode_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"on_demand"));
-    SendMessageW(cmb_vmode_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"gesture_wake"));
-    lbl_cam_status_ = CreateWindowW(L"STATIC", L"Camera status: Checking...", WS_CHILD, 20, 195, 640, 40, hwnd, nullptr, hInst, nullptr);
-    btn_save_vision_ = CreateWindowW(L"BUTTON", L"Save Vision Settings", WS_CHILD | BS_PUSHBUTTON,
-        210, 250, 200, 34, hwnd, reinterpret_cast<HMENU>(ID_SAVE_VISION), hInst, nullptr);
-
-    // --- Tab 2: Memory Explorer ---
-    edt_search_ = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_BORDER | ES_AUTOHSCROLL, 20, 65, 320, 24, hwnd, nullptr, hInst, nullptr);
-    cmb_mem_tbl_ = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | CBS_DROPDOWNLIST, 350, 65, 160, 160, hwnd, nullptr, hInst, nullptr);
-    const wchar_t* tbls[] = { L"all", L"episodes", L"facts", L"tasks_reminders", L"tool_logs" };
-    for (auto* t : tbls) SendMessageW(cmb_mem_tbl_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(t));
-    SendMessageW(cmb_mem_tbl_, CB_SETCURSEL, 0, 0);
-    btn_search_ = CreateWindowW(L"BUTTON", L"Search", WS_CHILD | BS_PUSHBUTTON, 520, 64, 150, 26, hwnd, reinterpret_cast<HMENU>(ID_MEM_SEARCH), hInst, nullptr);
-
-    lst_memory_ = CreateWindowW(WC_LISTVIEWW, L"", WS_CHILD | WS_BORDER | LVS_REPORT | LVS_SINGLESEL,
-        20, 100, 650, 310, hwnd, nullptr, hInst, nullptr);
-    ListView_SetExtendedListViewStyle(lst_memory_, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-    auto add_col = [&](int idx, const wchar_t* title, int w) {
-        LVCOLUMNW col{};
-        col.mask = LVCF_TEXT | LVCF_WIDTH;
-        col.pszText = const_cast<LPWSTR>(title);
-        col.cx = w;
-        ListView_InsertColumn(lst_memory_, idx, &col);
-    };
-    add_col(0, L"Table", 95);
-    add_col(1, L"Timestamp", 135);
-    add_col(2, L"Role / Key", 110);
-    add_col(3, L"Content", 300);
-
-    btn_del_sel_ = CreateWindowW(L"BUTTON", L"Delete Selected", WS_CHILD | BS_PUSHBUTTON,
-        20, 422, 160, 32, hwnd, reinterpret_cast<HMENU>(ID_MEM_DEL_SEL), hInst, nullptr);
-    btn_clear_all_ = CreateWindowW(L"BUTTON", L"Clear All Memory + VACUUM", WS_CHILD | BS_PUSHBUTTON,
-        195, 422, 220, 32, hwnd, reinterpret_cast<HMENU>(ID_MEM_CLEAR_ALL), hInst, nullptr);
-
-    // --- Tab 3: Advanced & Hardware ---
-    lbl_gpu_info_ = CreateWindowW(L"STATIC", L"GPU Telemetry...", WS_CHILD, 20, 70, 650, 50, hwnd, nullptr, hInst, nullptr);
-    lbl_model_status_ = CreateWindowW(L"STATIC", L"Checking required models...", WS_CHILD, 20, 125, 430, 36, hwnd, nullptr, hInst, nullptr);
-    btn_download_models_ = CreateWindowW(L"BUTTON", L"Download Missing Models", WS_CHILD | BS_PUSHBUTTON,
-        460, 125, 210, 32, hwnd, reinterpret_cast<HMENU>(ID_DOWNLOAD_MODELS), hInst, nullptr);
-    chk_think_ = CreateWindowW(L"BUTTON", L"Enable Qwen3 /think Mode (off = /no_think fast spoken)", WS_CHILD | BS_AUTOCHECKBOX,
-        20, 175, 460, 24, hwnd, nullptr, hInst, nullptr);
-    lbl_weather_ = CreateWindowW(L"STATIC", L"Default Weather Location:", WS_CHILD, 20, 215, 200, 20, hwnd, nullptr, hInst, nullptr);
-    edt_weather_ = CreateWindowW(L"EDIT", L"Your City", WS_CHILD | WS_BORDER | ES_AUTOHSCROLL, 230, 212, 280, 24, hwnd, nullptr, hInst, nullptr);
-    chk_autocommit_ = CreateWindowW(L"BUTTON", L"Enable Automated Git & CHANGELOG Milestone Commits", WS_CHILD | BS_AUTOCHECKBOX,
-        20, 255, 460, 24, hwnd, nullptr, hInst, nullptr);
-    btn_save_adv_ = CreateWindowW(L"BUTTON", L"Save Advanced Settings", WS_CHILD | BS_PUSHBUTTON,
-        20, 305, 200, 34, hwnd, reinterpret_cast<HMENU>(ID_SAVE_ADV), hInst, nullptr);
-
-    HWND all_ctrls[] = {
-        lbl_in_dev_, cmb_in_dev_, lbl_mic_lvl_, prg_mic_lvl_, lbl_vad_, edt_vad_, lbl_out_dev_, cmb_out_dev_,
-        lbl_voice_, cmb_voice_, lbl_name_, edt_name_, chk_aec_, btn_save_audio_,
-        chk_vision_, lbl_cam_, cmb_cam_, lbl_vmode_, cmb_vmode_, lbl_cam_status_, btn_save_vision_,
-        edt_search_, cmb_mem_tbl_, btn_search_, lst_memory_, btn_del_sel_, btn_clear_all_,
-        lbl_gpu_info_, lbl_model_status_, btn_download_models_, chk_think_, lbl_weather_, edt_weather_, chk_autocommit_, btn_save_adv_
-    };
-    for (HWND c : all_ctrls) SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(font_regular_), TRUE);
-}
-
-void SettingsWindow::SwitchTab(int tab_index) {
-    active_tab_ = tab_index;
-    auto show = [&](HWND h, bool vis) { ShowWindow(h, vis ? SW_SHOW : SW_HIDE); };
-
-    bool t0 = (tab_index == 0), t1 = (tab_index == 1), t2 = (tab_index == 2), t3 = (tab_index == 3);
-    show(lbl_in_dev_, t0); show(cmb_in_dev_, t0); show(lbl_mic_lvl_, t0); show(prg_mic_lvl_, t0);
-    show(lbl_vad_, t0); show(edt_vad_, t0); show(lbl_out_dev_, t0); show(cmb_out_dev_, t0);
-    show(lbl_voice_, t0); show(cmb_voice_, t0); show(lbl_name_, t0); show(edt_name_, t0);
-    show(chk_aec_, t0); show(btn_save_audio_, t0);
-
-    show(chk_vision_, t1); show(lbl_cam_, t1); show(cmb_cam_, t1); show(lbl_vmode_, t1);
-    show(cmb_vmode_, t1); show(lbl_cam_status_, t1); show(btn_save_vision_, t1);
-
-    show(edt_search_, t2); show(cmb_mem_tbl_, t2); show(btn_search_, t2);
-    show(lst_memory_, t2); show(btn_del_sel_, t2); show(btn_clear_all_, t2);
-
-    show(lbl_gpu_info_, t3); show(lbl_model_status_, t3); show(btn_download_models_, t3);
-    show(chk_think_, t3); show(lbl_weather_, t3);
-    show(edt_weather_, t3); show(chk_autocommit_, t3); show(btn_save_adv_, t3);
-}
-
-void SettingsWindow::LoadSettingsToUI() {
-    in_devices_ = WasapiAudioEngine::EnumerateInputDevices();
-    out_devices_ = WasapiAudioEngine::EnumerateOutputDevices();
-
-    SendMessageW(cmb_in_dev_, CB_RESETCONTENT, 0, 0);
-    SendMessageW(cmb_in_dev_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"System Default"));
-    for (const auto& d : in_devices_) SendMessageW(cmb_in_dev_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(d.name.c_str()));
-    SendMessageW(cmb_in_dev_, CB_SETCURSEL, 0, 0);
-
-    SendMessageW(cmb_out_dev_, CB_RESETCONTENT, 0, 0);
-    SendMessageW(cmb_out_dev_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"System Default"));
-    for (const auto& d : out_devices_) SendMessageW(cmb_out_dev_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(d.name.c_str()));
-    SendMessageW(cmb_out_dev_, CB_SETCURSEL, 0, 0);
-
-    SetWindowTextW(edt_vad_, Utf8ToWide(db_.GetSetting("vad.threshold", "0.50")).c_str());
-    SetWindowTextW(edt_name_, Utf8ToWide(db_.GetSetting("identity.custom_name", "")).c_str());
-    SendMessageW(chk_aec_, BM_SETCHECK, db_.GetSettingInt("audio.aec_enabled", 1) ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(cmb_voice_, CB_SETCURSEL, 0, 0);
-
-    // Camera enumeration (Media Foundation)
-    SendMessageW(cmb_cam_, CB_RESETCONTENT, 0, 0);
-    SendMessageW(cmb_cam_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"None / Disabled (Camera-Optional)"));
-    IMFAttributes* attr = nullptr;
-    IMFActivate** devices = nullptr;
-    UINT32 cam_count = 0;
-    if (SUCCEEDED(MFCreateAttributes(&attr, 1))) {
-        attr->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
-        if (SUCCEEDED(MFEnumDeviceSources(attr, &devices, &cam_count))) {
-            for (UINT32 i = 0; i < cam_count; ++i) {
-                WCHAR* name = nullptr;
-                UINT32 len = 0;
-                if (SUCCEEDED(devices[i]->GetAllocatedString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &name, &len))) {
-                    SendMessageW(cmb_cam_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
-                    CoTaskMemFree(name);
-                }
-                devices[i]->Release();
-            }
-            CoTaskMemFree(devices);
+    const float by = height_ - 58.0f;
+    Text(std::to_wstring(count) + L" item(s)", Rect(kLeft + 2, by, 160, 34), f_small_.Get(), kMuted);
+    Button(Rect(right - 366, by, 150, 34), L"Delete selected", false, mem_sel_ >= 0, [this]() {
+        db_.DeleteMemoryRow(mem_rows_[mem_sel_].table_name, mem_rows_[mem_sel_].id);
+        RefreshMemoryList();
+    });
+    Button(Rect(right - 204, by, 204, 34), L"Clear all + VACUUM", true, true, [this]() {
+        if (MessageBoxW(hwnd_, L"Clear ALL episodes, sessions, facts, tasks, and tool logs, then VACUUM?",
+                L"Confirm Clear Memory", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
+            db_.ClearMemory(true, true, true, true);
+            db_.Vacuum();
+            RefreshMemoryList();
         }
-        attr->Release();
+    });
+}
+
+void SettingsWindow::DrawModelsPage() {
+    Card(72, 372, L"Local models");
+    float y = 112;
+    for (const auto& m : kModels) {
+        const long long size = FileSizeMatching(m.path);
+        brush_->SetColor(D2D1::ColorF(size >= 0 ? kGood : (m.required ? kBad : kMuted)));
+        rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(kLeft + 24, y + 20), 5, 5), brush_.Get());
+        Text(m.name, Rect(kLeft + 40, y + 2, 360, 20), f_body_.Get(), kText);
+        Text(m.path, Rect(kLeft + 40, y + 22, 360, 18), f_small_.Get(), kMuted);
+        std::wstring state = m.required ? L"Missing" : L"Not installed (optional)";
+        if (size >= 0) {
+            state = size >= (1LL << 30) ? Format(L"%.2f GB", size / 1073741824.0)
+                                        : Format(L"%.1f MB", size / 1048576.0);
+        }
+        Text(state, D2D1::RectF(width_ - 260, y, width_ - 46.0f, y + 40), f_body_.Get(), kMuted,
+            DWRITE_TEXT_ALIGNMENT_TRAILING);
+        y += 46;
     }
-    SendMessageW(cmb_cam_, CB_SETCURSEL, cam_count > 0 ? 1 : 0, 0);
-    std::wstring cam_msg = cam_count > 0
-        ? L"Detected " + std::to_wstring(cam_count) + L" camera(s). VisionPsy2 loads on-demand only."
-        : L"No camera detected. OS1E runs in camera-less mode (VisionPsy2 unloaded, ~1.2 GB VRAM saved).";
-    SetWindowTextW(lbl_cam_status_, cam_msg.c_str());
-    SendMessageW(chk_vision_, BM_SETCHECK, db_.GetSettingInt("vision.enabled", 1) ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(cmb_vmode_, CB_SETCURSEL, 0, 0);
 
-    // Advanced & GPU
-    std::wstring gpu_txt = L"GPU: " + gpu_.adapter_name + L"\n" + gpu_.status_message +
-        L" (Free: " + std::to_wstring(gpu_.free_vram_mb) + L" MB / Total: " + std::to_wstring(gpu_.total_vram_mb) + L" MB)";
-    SetWindowTextW(lbl_gpu_info_, gpu_txt.c_str());
-    SetWindowTextW(lbl_model_status_, AreRequiredModelsPresent()
-        ? L"Models: All required models (LLM, VAD, Whisper, TTS) are present."
-        : L"Models: Some required models are missing. Click 'Download Missing Models'.");
-    SendMessageW(chk_think_, BM_SETCHECK, db_.GetSettingInt("llm.think_mode", 0) ? BST_CHECKED : BST_UNCHECKED, 0);
-    SetWindowTextW(edt_weather_, Utf8ToWide(db_.GetSetting("weather.default_location", "Your City")).c_str());
-    SendMessageW(chk_autocommit_, BM_SETCHECK, db_.GetSettingInt("git.auto_commit", 1) ? BST_CHECKED : BST_UNCHECKED, 0);
+    Button(Rect(kLeft, 458, 220, 36), downloading_ ? L"Downloading…" : L"Download missing models", true,
+        !downloading_, [this]() { StartDownload(); });
+    const std::wstring note = !download_note_.empty() ? download_note_
+        : (AreRequiredModelsPresent() ? L"All required models are installed." : L"Some required models are missing.");
+    Text(note, D2D1::RectF(kLeft, 504, width_ - 28.0f, 528), f_small_.Get(), kMuted);
 }
 
-void SettingsWindow::SaveAudioSettings() {
-    int in_idx = static_cast<int>(SendMessageW(cmb_in_dev_, CB_GETCURSEL, 0, 0));
-    std::wstring in_id = (in_idx > 0 && in_idx - 1 < static_cast<int>(in_devices_.size()))
-        ? in_devices_[in_idx - 1].id : L"default";
-    db_.SetSetting("audio.input_device_id", WideToUtf8(in_id));
-    audio_.SetInputDevice(in_id);
+void SettingsWindow::DrawAdvancedPage() {
+    Card(72, 134, L"Hardware");
+    Text(gpu_.adapter_name, D2D1::RectF(kLeft + 18, 108, width_ - 46.0f, 130), f_body_.Get(), kText);
+    Text(gpu_.status_message, D2D1::RectF(kLeft + 18, 132, width_ - 46.0f, 154), f_small_.Get(),
+        gpu_.meets_min_vram ? kGood : kBad);
+    const float used = gpu_.total_vram_mb
+        ? 1.0f - (std::min)(1.0f, static_cast<float>(gpu_.free_vram_mb) / gpu_.total_vram_mb) : 0.0f;
+    const D2D1_RECT_F bar = D2D1::RectF(kLeft + 18, 166, width_ - 230.0f, 174);
+    Fill(bar, kHover, 4.0f);
+    Fill(D2D1::RectF(bar.left, bar.top, bar.left + (bar.right - bar.left) * used, bar.bottom), kAccent, 4.0f);
+    Text(std::to_wstring(gpu_.free_vram_mb) + L" / " + std::to_wstring(gpu_.total_vram_mb) + L" MB free",
+        D2D1::RectF(width_ - 220.0f, 158, width_ - 46.0f, 182), f_small_.Get(), kMuted,
+        DWRITE_TEXT_ALIGNMENT_TRAILING);
 
-    WCHAR buf[256]{};
-    GetWindowTextW(edt_vad_, buf, 256);
-    db_.SetSetting("vad.threshold", WideToUtf8(buf));
-
-    GetWindowTextW(edt_name_, buf, 256);
-    db_.SetSetting("identity.custom_name", WideToUtf8(buf));
-
-    int aec = (SendMessageW(chk_aec_, BM_GETCHECK, 0, 0) == BST_CHECKED) ? 1 : 0;
-    db_.SetSetting("audio.aec_enabled", std::to_string(aec));
+    Card(218, 174, L"Behaviour");
+    Label(258, L"Qwen3 thinking mode", L"Off gives faster spoken replies");
+    Toggle(258, think_, [this]() {
+        think_ = !think_;
+        db_.SetSetting("llm.think_mode", think_ ? "1" : "0");
+    });
+    Label(304, L"Weather location");
+    Field(edt_weather_, D2D1::RectF(kLeft + 18 + kLabelW, 304, width_ - 46.0f, 336));
+    Label(346, L"Automatic milestone commits");
+    Toggle(346, autocommit_, [this]() {
+        autocommit_ = !autocommit_;
+        db_.SetSetting("git.auto_commit", autocommit_ ? "1" : "0");
+    });
 }
 
-void SettingsWindow::SaveVisionSettings() {
-    int vis = (SendMessageW(chk_vision_, BM_GETCHECK, 0, 0) == BST_CHECKED) ? 1 : 0;
-    db_.SetSetting("vision.enabled", std::to_string(vis));
-}
+void SettingsWindow::DrawDropdownOverlay() {
+    if (!drop_.id) return;
+    const float item_h = 32.0f;
+    const float h = item_h * drop_.items.size() + 8;
+    float top = drop_.anchor.bottom + 4;
+    if (top + h > height_ - 8) top = (std::max)(8.0f, drop_.anchor.top - 4 - h);
+    const D2D1_RECT_F panel = D2D1::RectF(drop_.anchor.left, top, drop_.anchor.right, top + h);
 
-void SettingsWindow::SaveAdvancedSettings() {
-    int think = (SendMessageW(chk_think_, BM_GETCHECK, 0, 0) == BST_CHECKED) ? 1 : 0;
-    db_.SetSetting("llm.think_mode", std::to_string(think));
+    // Clicking anywhere else closes the list.
+    hits_.push_back({ D2D1::RectF(0, 0, width_, height_), [this]() { drop_.id = 0; }, nullptr });
+    Fill(panel, kField, 9.0f);
+    Stroke(panel, kHover, 9.0f);
 
-    WCHAR buf[256]{};
-    GetWindowTextW(edt_weather_, buf, 256);
-    db_.SetSetting("weather.default_location", WideToUtf8(buf));
-
-    int ac = (SendMessageW(chk_autocommit_, BM_GETCHECK, 0, 0) == BST_CHECKED) ? 1 : 0;
-    db_.SetSetting("git.auto_commit", std::to_string(ac));
-}
-
-void SettingsWindow::RefreshMemoryList() {
-    WCHAR qbuf[256]{};
-    GetWindowTextW(edt_search_, qbuf, 256);
-    int tbl_idx = static_cast<int>(SendMessageW(cmb_mem_tbl_, CB_GETCURSEL, 0, 0));
-    const char* tbls[] = { "all", "episodes", "facts", "tasks_reminders", "tool_logs" };
-    std::string tbl = (tbl_idx >= 0 && tbl_idx < 5) ? tbls[tbl_idx] : "all";
-
-    mem_rows_ = db_.SearchMemory(tbl, WideToUtf8(qbuf));
-    ListView_DeleteAllItems(lst_memory_);
-    for (int i = 0; i < static_cast<int>(mem_rows_.size()); ++i) {
-        std::wstring wt = Utf8ToWide(mem_rows_[i].table_name);
-        std::wstring wts = Utf8ToWide(mem_rows_[i].timestamp);
-        std::wstring wk = Utf8ToWide(mem_rows_[i].key_or_role);
-        std::wstring wc = Utf8ToWide(mem_rows_[i].content);
-
-        LVITEMW item{};
-        item.mask = LVIF_TEXT;
-        item.iItem = i;
-        item.pszText = const_cast<LPWSTR>(wt.c_str());
-        ListView_InsertItem(lst_memory_, &item);
-        ListView_SetItemText(lst_memory_, i, 1, const_cast<LPWSTR>(wts.c_str()));
-        ListView_SetItemText(lst_memory_, i, 2, const_cast<LPWSTR>(wk.c_str()));
-        ListView_SetItemText(lst_memory_, i, 3, const_cast<LPWSTR>(wc.c_str()));
+    float y = top + 4;
+    for (int i = 0; i < static_cast<int>(drop_.items.size()); ++i, y += item_h) {
+        const D2D1_RECT_F r = D2D1::RectF(panel.left + 4, y, panel.right - 4, y + item_h);
+        if (Hovered(r)) Fill(r, kHover, 6.0f);
+        if (i == drop_.selected) Fill(D2D1::RectF(r.left + 2, r.top + 8, r.left + 5, r.bottom - 8), kAccent, 1.5f);
+        Text(drop_.items[i], D2D1::RectF(r.left + 12, r.top, r.right - 8, r.bottom), f_body_.Get(), kText);
+        auto pick = drop_.pick;
+        hits_.push_back({ r, [this, pick, i]() { drop_.id = 0; pick(i); }, nullptr });
     }
 }
 
-void SettingsWindow::UpdateMicMeter() {
-    if (active_tab_ != 0) return;
-    int pct = static_cast<int>((std::min)(100.0f, audio_.GetMicRmsLevel() * 400.0f));
-    SendMessageW(prg_mic_lvl_, PBM_SETPOS, pct, 0);
+void SettingsWindow::Paint() {
+    RECT rc;
+    GetClientRect(hwnd_, &rc);
+    if (!rt_) {
+        const float dpi = static_cast<float>(GetDpiForWindow(hwnd_));
+        auto props = D2D1::RenderTargetProperties();
+        props.dpiX = props.dpiY = dpi;
+        if (FAILED(factory_->CreateHwndRenderTarget(props,
+                D2D1::HwndRenderTargetProperties(hwnd_, D2D1::SizeU(rc.right, rc.bottom)), rt_.GetAddressOf()))) {
+            return;
+        }
+        rt_->CreateSolidColorBrush(D2D1::ColorF(kText), brush_.ReleaseAndGetAddressOf());
+    }
+    rt_->Resize(D2D1::SizeU(rc.right, rc.bottom));
+
+    hits_.clear();
+    visible_edits_.clear();
+    rt_->BeginDraw();
+    rt_->Clear(D2D1::ColorF(kBg));
+    width_ = rt_->GetSize().width;
+    height_ = rt_->GetSize().height;
+
+    // Sidebar
+    Fill(D2D1::RectF(0, 0, kSide, height_), kSidebar);
+    Text(L"OS1E", Rect(24, 18, 160, 30), f_title_.Get(), kText);
+    Text(Utf8ToWide(db_.GetActiveAssistantName()), Rect(24, 46, 160, 20), f_small_.Get(), kMuted);
+    for (int i = 0; i < 5; ++i) {
+        const D2D1_RECT_F r = Rect(12, 86.0f + i * 42, kSide - 24, 36);
+        const bool active = (i == active_tab_);
+        if (active) {
+            Fill(r, kField, 8.0f);
+            Fill(Rect(r.left, r.top + 9, 3, 18), kAccent, 1.5f);
+        } else if (!drop_.id && Hovered(r)) {
+            Fill(r, kCard, 8.0f);
+        }
+        Text(kTabs[i], D2D1::RectF(r.left + 16, r.top, r.right, r.bottom),
+            active ? f_head_.Get() : f_body_.Get(), active ? kText : kMuted);
+        hits_.push_back({ r, [this, i]() { SwitchTab(i); }, nullptr });
+    }
+    Text(L"Changes save automatically", Rect(24, height_ - 38, 180, 20), f_small_.Get(), kMuted);
+
+    Text(kTabs[active_tab_], Rect(kLeft, 18, 400, 36), f_title_.Get(), kText);
+    switch (active_tab_) {
+    case 0: DrawAudioPage(); break;
+    case 1: DrawVisionPage(); break;
+    case 2: DrawMemoryPage(); break;
+    case 3: DrawModelsPage(); break;
+    default: DrawAdvancedPage(); break;
+    }
+    DrawDropdownOverlay();
+
+    if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
+        rt_.Reset();
+        brush_.Reset();
+        Redraw();
+    }
+
+    for (HWND edit : { edt_name_, edt_weather_, edt_search_ }) {
+        const bool show = std::find(visible_edits_.begin(), visible_edits_.end(), edit) != visible_edits_.end();
+        if (show != ((GetWindowLongW(edit, GWL_STYLE) & WS_VISIBLE) != 0)) {
+            ShowWindow(edit, show ? SW_SHOWNA : SW_HIDE);
+        }
+    }
 }
 
 } // namespace os1e

@@ -27,7 +27,7 @@ $SrcFiles = @(
 ) -join '" "'
 
 $OutExe = Join-Path $BinDir "os1e.exe"
-$Cmd = "`"$VcVars`" && cl.exe /nologo /std:c++17 /O2 /EHsc /DUNICODE /D_UNICODE /I`"$SqliteInc`" /Fo`"$CacheBuild\\`" /Fe`"$OutExe`" `"$SrcFiles`" /link `"$SqliteLib`" /SUBSYSTEM:WINDOWS"
+$Cmd = "`"$VcVars`" && cl.exe /nologo /utf-8 /std:c++17 /O2 /EHsc /DUNICODE /D_UNICODE /I`"$SqliteInc`" /Fo`"$CacheBuild\\`" /Fe`"$OutExe`" `"$SrcFiles`" /link `"$SqliteLib`" /SUBSYSTEM:WINDOWS"
 
 cmd.exe /c $Cmd
 if ($LASTEXITCODE -ne 0) {

@@ -13,3 +13,4 @@ All notable changes to **OS1E (OS1 Emulator)** will be documented in this file.
 - [2026-12-04 04:47] (Added) feat: add WASAPI barge-in, built-in tools (datetime, Open-Meteo weather, DuckDuckGo search, memory/tasks, optional camera vision)
 - [2026-12-04 04:49] (Added) feat: add resumable model provisioning script and in-app startup/settings model verification
 - [2026-12-04 04:49] (Added) chore: add build.bat and run.bat convenience launchers
+- [2026-12-04 04:54] (Changed) feat: redesign settings window in Direct2D and fix model provisioning

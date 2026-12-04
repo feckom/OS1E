@@ -10,6 +10,7 @@ models/llm/*
 models/vad/*
 models/whisper/*
 models/visual/*
+models/tts/*
 !models/**/.gitkeep
 !bin/.gitkeep
 

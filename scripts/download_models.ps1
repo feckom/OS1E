@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 param(
     [switch]$SkipVision,
     [switch]$Force
@@ -31,7 +31,7 @@ function Download-Resumable {
     $StagePath = Join-Path $CacheDir "$FileName.part"
     Write-Host "[Downloading] $Label -> $DestPath" -ForegroundColor Cyan
 
-    & curl.exe -L -C - --retry 3 --retry-delay 2 -o $StagePath $Url
+    & curl.exe -L --fail -C - --retry 3 --retry-delay 2 -o $StagePath $Url
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to download $Label from $Url (exit code $LASTEXITCODE)"
     }
@@ -73,12 +73,12 @@ Download-Resumable `
 if (-not $SkipVision) {
     Write-Host "[Info] Vision provisioning enabled. Use -SkipVision to skip." -ForegroundColor Yellow
     Download-Resumable `
-        -Url "https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/main/SmolVLM-500M-Instruct-Q8_0.gguf" `
-        -DestPath (Join-Path $Root "models\visual\VisionPsy2-850M.gguf") `
+        -Url "https://huggingface.co/qvac/VisionPsy2-850M-GGUF/resolve/main/VisionPsy2-850M-q8_0.gguf" `
+        -DestPath (Join-Path $Root "models\visual\VisionPsy2-850M-q8_0.gguf") `
         -Label "Vision Model GGUF"
     Download-Resumable `
-        -Url "https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/main/mmproj-SmolVLM-500M-Instruct-f16.gguf" `
-        -DestPath (Join-Path $Root "models\visual\mmproj-VisionPsy2-850M-f16.gguf") `
+        -Url "https://huggingface.co/qvac/VisionPsy2-850M-GGUF/resolve/main/mmproj-VisionPsy2-850M-q8.gguf" `
+        -DestPath (Join-Path $Root "models\visual\mmproj-VisionPsy2-850M-q8.gguf") `
         -Label "Vision mmproj GGUF"
 } else {
     Write-Host "[Skipped] Optional Vision models (-SkipVision)." -ForegroundColor DarkGray
