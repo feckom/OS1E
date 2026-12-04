@@ -1,4 +1,5 @@
 #include "../src/island.h"
+#include "../src/startup_morph.h"
 #include "../src/server_process.h"
 #include <vector>
 #include <fstream>
@@ -296,6 +297,26 @@ int main() {
                 "<a class=\"result__a\" href=\"https://broken.example>No quote</a>"
                 "<a class=\"result__a\" href=\"//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fz\">Last</a>");
             Check(!Has(broken, "No quote") && Has(broken, "https://example.org/z\n"), "malformed search links");
+        }
+        {
+            bool never_repeats = true;
+            std::set<int> seen;
+            int last = -1;
+            for (unsigned i = 0; i < 300; ++i) {
+                const int next = PickMorph(last, i * 7919u + i / 3);
+                never_repeats = never_repeats && next != last && next >= 0 && next < 3;
+                seen.insert(next);
+                last = next;
+            }
+            Check(never_repeats && seen.size() == 3, "startup morph never repeats and uses all three");
+            bool shapes = true;
+            for (Morph kind : { Morph::Dot, Morph::Line, Morph::Square }) {
+                const MorphPoint start = MorphAt(kind, 1.0f, 0.0f, { 90.0f, 40.0f }, 100.0f);
+                const MorphPoint end = MorphAt(kind, 1.0f, kMorphSeconds, { 90.0f, 40.0f }, 100.0f);
+                shapes = shapes && std::fabs(start.y - 40.0f) > 5.0f && std::fabs(end.x - 90.0f) < 0.01f &&
+                    std::fabs(end.y - 40.0f) < 0.01f;
+            }
+            Check(shapes, "each morph ends exactly on the wave");
         }
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");

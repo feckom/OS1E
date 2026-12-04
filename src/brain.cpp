@@ -180,13 +180,6 @@ void Brain::WorkerProc() {
     last_prune_ = last_activity_;
     db_.Prune(db_.GetSettingInt("memory.retention_days", 0));
     seen_purge_ = db_.PurgeGeneration();
-    // Quiet by default: only an explicit setting makes the assistant speak first.
-    if (ready_.load() && db_.GetSettingInt("audio.greet_on_startup", 0) != 0) {
-        const bool ask = !KnowsUserName();
-        Say("Hello, I'm " + db_.GetActiveAssistantName() + " on OS1E." +
-            (ask ? " What should I call you?" : ""), generation_.load());
-        asked_name_ = awaiting_name_ = ask;
-    }
     if (ready_.load()) SummarizePending();
 
     while (!quit_.load()) {

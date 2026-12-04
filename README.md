@@ -64,6 +64,11 @@ description is kept in memory. Turn this off with **Enable vision** in Settings.
 
 `memory/assistant.db`, `memory/quotes.md`, `music/`, `.cache/`
 
+## Startup
+
+OS1E starts silently with one of three wave animations. The mic line and version label appear once
+you first speak or interact.
+
 ## Icon bar
 
 Right-click, or move the pointer to the top edge, for the icon bar: microphone, typing, captions,

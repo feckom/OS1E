@@ -12,6 +12,7 @@
 #include "ambient.h"
 #include "cue_player.h"
 #include "island.h"
+#include "startup_morph.h"
 #include "lyrics.h"
 #include "vision.h"
 #include "text_pill.h"
@@ -126,6 +127,9 @@ public:
         audio_.SetOutputVolume(db_.GetSettingFloat("audio.output_volume", 0.85f));
         LoadCaptions();
         LoadAmbience();
+        morph_ = static_cast<Morph>(PickMorph(db_.GetSettingInt("ui.startup_morph", -1),
+            static_cast<unsigned>(GetTickCount64() / 7 + GetCurrentProcessId() / 4)));
+        db_.SetSetting("ui.startup_morph", std::to_string(static_cast<int>(morph_)));
         echo_.SetEnabled(db_.GetSettingInt("audio.aec_enabled", 1) != 0);
         ApplyOutputDevice(); // before the audio threads start
         echo_.Start(output_device_);
@@ -418,6 +422,11 @@ public:
     }
 
     void UserDidSomething() { idle_for_ = 0.0f; ambient_text_.clear(); }
+    void Reveal() {
+        if (!awaiting_user_) return;
+        awaiting_user_ = false;
+        quiet_for_ = 0.0f;
+    }
     void Wake() {
         UserDidSomething();
         force_dim_ = false;
@@ -645,6 +654,12 @@ private:
     }
 
     LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+        switch (msg) { // a key, click, wheel or drop counts as the user's first interaction
+        case WM_KEYDOWN: case WM_CHAR: case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_NCLBUTTONDOWN:
+        case WM_NCRBUTTONDOWN: case WM_MOUSEWHEEL: case WM_DROPFILES:
+            Reveal();
+            break;
+        }
         switch (msg) {
         case WM_ACTIVATE:
             if (LOWORD(wParam) == WA_INACTIVE) ShowPointer();
@@ -1160,7 +1175,12 @@ private:
         // them back at once, and they stay for a few seconds so short pauses do not flicker.
         if (input || speech_.IsSpeaking()) quiet_for_ = 0.0f;
         else quiet_for_ += dt;
-        const float shown = quiet_for_ < 3.0f ? 1.0f : 0.0f;
+        // From launch they stay hidden until the first speech or interaction; debug and
+        // Settings show them meanwhile.
+        morph_age_ += dt;
+        if (listener_.UserActive() || input) Reveal();
+        const bool looking = show_debug_ || (settings_win_ && settings_win_->IsVisible());
+        const float shown = (awaiting_user_ ? looking : quiet_for_ < 3.0f) ? 1.0f : 0.0f;
         chrome_ += (shown - chrome_) * (std::min)(1.0f, dt * (shown > chrome_ ? 14.0f : 4.0f));
     }
 
@@ -1253,6 +1273,11 @@ private:
                     float x = out_cx + std::sin(t) * (w * 0.14f);
                     float y = out_cy + std::sin(2.0f * t + phase) * (h * 0.11f * breath)
                         + std::cos(3.0f * t - phase * 0.7f) * (h * 0.03f * breath);
+                    if (morph_age_ < kMorphSeconds) {
+                        const MorphPoint p = MorphAt(morph_, t, morph_age_, { x - out_cx, y - out_cy }, w * 0.14f);
+                        x = out_cx + p.x;
+                        y = out_cy + p.y;
+                    }
                     if (i == 0) sink->BeginFigure(D2D1::Point2F(x, y), D2D1_FIGURE_BEGIN_HOLLOW);
                     else sink->AddLine(D2D1::Point2F(x, y));
                 }
@@ -1421,7 +1446,10 @@ private:
     BuiltinTools quotes_{ db_ }; // own instance: the brain's runs on another thread
     float mic_amp_ = 0.0f;
     float out_amp_ = 0.0f;
-    float chrome_ = 1.0f, quiet_for_ = 0.0f; // mic line and version label opacity
+    float chrome_ = 0.0f, quiet_for_ = 0.0f; // mic line and version label opacity
+    bool awaiting_user_ = true;
+    Morph morph_ = Morph::Line;
+    float morph_age_ = 0.0f;
     const wchar_t* visual_source_ = L"idle";
     std::atomic<bool> typing_{ false }; // read by the music thread
 };

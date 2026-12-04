@@ -211,7 +211,6 @@ void SettingsWindow::LoadState() {
     turns_ = static_cast<float>(db_.GetSettingInt("llm.history_turns", 14));
     retention_ = static_cast<float>(db_.GetSettingInt("memory.retention_days", 0));
     auto_facts_ = db_.GetSettingInt("memory.auto_facts", 1) != 0;
-    greet_ = db_.GetSettingInt("audio.greet_on_startup", 0) != 0;
     cues_ = db_.GetSettingInt("audio.cues", 0) != 0;
     ambient_dim_ = db_.GetSettingInt("ambient.dim", 1) != 0;
     ambient_quotes_ = db_.GetSettingInt("ambient.quotes", 0) != 0;
@@ -629,23 +628,18 @@ void SettingsWindow::DrawAudioPage() {
     });
     Label(588, L"Speech speed");
     Slider(588, speed_, 0.5f, 1.5f, Format(L"%.2fx", speed_), [this](float v) { speed_ = v; });
-    Label(626, L"Greet me on startup");
-    Label(664, L"Captions (T)");
-    Toggle(664, captions_, [this]() {
+    Label(626, L"Captions (T)");
+    Toggle(626, captions_, [this]() {
         captions_ = !captions_;
         db_.SetSetting("ui.captions", captions_ ? "1" : "0");
         speech_.SetCaptions(captions_);
     });
-    Label(702, L"Soft audio cues & volume");
-    Slider(702, cue_volume_, 0.0f, 1.0f, Format(L"%.0f%%", cue_volume_ * 100.0),
+    Label(664, L"Soft audio cues & volume");
+    Slider(664, cue_volume_, 0.0f, 1.0f, Format(L"%.0f%%", cue_volume_ * 100.0),
         [this](float v) { cue_volume_ = v; }, 62.0f);
-    Toggle(702, cues_, [this]() {
+    Toggle(664, cues_, [this]() {
         cues_ = !cues_;
         db_.SetSetting("audio.cues", cues_ ? "1" : "0");
-    });
-    Toggle(626, greet_, [this]() {
-        greet_ = !greet_;
-        db_.SetSetting("audio.greet_on_startup", greet_ ? "1" : "0");
     });
 }
 

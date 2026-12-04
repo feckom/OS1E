@@ -102,7 +102,7 @@ INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('vision.device_id', 'auto'),
     ('vision.trigger_mode', 'on_demand'),
     ('app.author', ''),
-    ('audio.greet_on_startup', '0'),
+    ('ui.startup_morph', '-1'),
     ('llm.think_mode', '0'),
     ('llm.history_turns', '14'),
     ('llm.idle_summary_minutes', '30'),

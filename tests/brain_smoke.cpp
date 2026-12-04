@@ -101,14 +101,15 @@ int main() {
         Database db;
         db.Open(".cache/brain_test/t.db");
         db.Query("DELETE FROM facts WHERE fact_key = 'user_name';");
-        db.SetSetting("audio.greet_on_startup", "1");
+        db.SetSetting("audio.greet_on_startup", "1"); // an old setting: no longer spoken
         db.StartSession();
         Brain brain(db);
         said.clear();
         brain.Start(speak);
         Wait(brain);
         Sleep(500);
-        Check(!said.empty() && Has(said[0], "hello"), "optional greeting");
+        Check(said.empty(), "silent on startup even with the old greeting setting");
+        Ask(brain, "Hello there."); // the first reply asks for a name
         Ask(brain, "Call me Marek.");
         Check(db.Json("SELECT fact_value FROM facts WHERE fact_key = 'user_name';", {}) == "Marek", "name saved");
         db.SetSetting("audio.greet_on_startup", "0");

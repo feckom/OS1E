@@ -3,6 +3,16 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.36] - 2026-12-04
+### Added
+- Three silent startup wave animations, never the same twice in a row.
+
+### Changed
+- The mic line and version label stay hidden until you first speak or interact.
+
+### Removed
+- The optional spoken startup greeting and its setting.
+
 ## [0.2.35] - 2026-12-04
 ### Fixed
 - A track that started could be answered with "I couldn't play it".
@@ -299,3 +309,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 09:41] v0.2.33 (Changed) Fix empty lookup promises and incomplete web_search tool-call loop
 - [2026-12-04 09:59] v0.2.34 (Fixed) fix: forget data loss, server handle race and leak, tool ids, search parsing and LIKE escaping
 - [2026-12-04 11:41] v0.2.35 (Fixed) fix: confirm started music instead of claiming it could not play
+- [2026-12-04 11:56] v0.2.36 (Added) feat: silent random startup wave morphs; hide mic line until first activity
