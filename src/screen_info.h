@@ -107,7 +107,7 @@ inline void DrawScreenInfo(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, ID2D1B
 
     SYSTEMTIME now{};
     GetLocalTime(&now);
-    const float size = (std::max)(13.0f, h * 0.045f), icon = size * 1.2f; // weather matches the date
+    const float size = (std::max)(11.0f, h * 0.036f), icon = size * 1.2f; // weather matches the date
     Block clock, date, degrees;
     if (info.time) {
         wchar_t text[8]{};
@@ -126,7 +126,7 @@ inline void DrawScreenInfo(ID2D1RenderTarget* rt, IDWriteFactory* dwrite, ID2D1B
     }
 
     // The time on top; below it one row: date, a gap, then icon and temperature.
-    const float top = h * 0.025f;
+    const float top = h * 0.055f;
     if (clock.layout) {
         rt->DrawTextLayout(D2D1::Point2F((w - clock.width) / 2.0f, top), clock.layout.Get(), ink);
     }
