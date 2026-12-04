@@ -149,6 +149,17 @@ std::vector<MusicPlayer::Track> MusicPlayer::Scan() {
     return found;
 }
 
+bool MusicPlayer::Seek(double seconds, double& position, double& duration) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!playing_ || duration_ <= 0.0) return false;
+    // Stop just short of the end so the track still finishes by itself.
+    position_ = (std::max)(0.0, (std::min)(position_ + seconds, duration_ - 0.2));
+    seek_to_ = position_;
+    position = position_;
+    duration = duration_;
+    return true;
+}
+
 void MusicPlayer::Reorder() {
     if (playlist_.empty()) return;
     const std::wstring current = playlist_[index_].path;
@@ -265,6 +276,30 @@ void MusicPlayer::ThreadProc() {
                 reader.Reset();
                 pcm.clear();
                 if (!path.empty()) reader = OpenTrack(path);
+                double length = 0.0;
+                PROPVARIANT value;
+                PropVariantInit(&value);
+                if (reader && SUCCEEDED(reader->GetPresentationAttribute(
+                        static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE), MF_PD_DURATION, &value)) && value.vt == VT_UI8) {
+                    length = value.uhVal.QuadPart / 1e7;
+                }
+                PropVariantClear(&value);
+                std::lock_guard<std::mutex> lock(mutex_);
+                position_ = 0.0;
+                duration_ = length;
+                seek_to_ = -1.0;
+            }
+            double seek = -1.0;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                std::swap(seek, seek_to_);
+            }
+            if (seek >= 0.0 && reader) {
+                PROPVARIANT to;
+                PropVariantInit(&to);
+                to.vt = VT_I8;
+                to.hVal.QuadPart = static_cast<LONGLONG>(seek * 1e7);
+                if (SUCCEEDED(reader->SetCurrentPosition(GUID_NULL, to))) pcm.clear();
             }
             std::wstring wanted = device;
             if (active) {
@@ -319,6 +354,8 @@ void MusicPlayer::ThreadProc() {
                     rms_.store(std::sqrt(energy / (take * kChannels)));
                     gain_.store(gain);
                     failures = 0;
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (seek_to_ < 0.0 && change == change_.load()) position_ += static_cast<double>(take) / kRate;
                 } else {
                     client.Reset(); // reopen on the next pass
                     render.Reset();

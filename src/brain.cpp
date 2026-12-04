@@ -430,6 +430,7 @@ const char* Brain::RequiredTool(const std::string& said) {
     if (has({ "what do you see", "what can you see", "look at the camera", "look at me", "through the camera",
               "what am i holding", "what am i wearing" })) return "look_camera";
     if (has({ "read me a quote", "tell me a quote", "give me a quote", "another quote", "read a quote" })) return "get_quote";
+    if (has({ "what tasks do i have", "what are my tasks", "list my tasks", "what are my reminders" })) return "memory_manage_task";
     return nullptr;
 }
 

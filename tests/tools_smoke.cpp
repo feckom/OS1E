@@ -1,3 +1,4 @@
+#include "../src/lyrics.h"
 #include "../src/ambient.h"
 // Offline parser and database checks, then live weather and search (reported separately).
 #include "tools.h"
@@ -96,6 +97,13 @@ int main() {
             "clock phrases");
         Check(tools.GetCurrentDatetime("time").output.size() == 5 &&
               tools.GetCurrentDatetime("date").output.find(':') == std::string::npos, "time and date separately");
+        const auto timed = ParseLrc("[ar:x]\n[00:12.50]second\r\n[00:02.00][01:00.00]first\n");
+        Check(timed.size() == 3 && LyricAt(timed, 1.0).empty() && LyricAt(timed, 3.0) == "first" &&
+              LyricAt(timed, 13.0) == "second" && LyricAt(timed, 61.0) == "first", "lrc timing");
+        const auto sung = ParseSrt("1\n00:00:01,500 --> 00:00:03,000\n [Music]\n\n2\n00:00:04,000 --> 00:00:06,000\n hello there\n", 30.0);
+        Check(sung.size() == 1 && sung[0].text == "hello there" && LrcStamp(sung[0].at) == "[00:34.00]", "srt lines");
+        Check(BuildLrc(sung).find("instrumental") != std::string::npos && ParseLrc(BuildLrc(sung)).empty(),
+            "few words mean instrumental");
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");
     }

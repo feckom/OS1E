@@ -45,6 +45,9 @@ int main() {
     printf("  rms full %.5f ducked %.5f restored %.5f\n", full, low, back);
     Check(full > 0.001f && std::fabs(low / full - MusicPlayer::kDuckGain) < 0.04f, "ducks to 15 percent");
     Check(back > full * 0.9f, "restores full volume");
+    double at = -1.0, length = 0.0;
+    Check(player.Seek(100.0, at, length) && length > 1.0 && at <= length && at > length - 1.0, "seek clamps to the end");
+    Check(player.Seek(-100.0, at, length) && at == 0.0, "seek clamps to the start");
     Check(player.Control("pause", "", out) && player.StatusText().rfind("paused", 0) == 0, "pause");
     Check(player.Control("resume", "", out) && player.Control("next", "", out), "resume and next");
     Check(player.Control("stop", "", out) && player.StatusText().rfind("stopped", 0) == 0, "stop");

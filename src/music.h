@@ -30,6 +30,16 @@ public:
 
     // action: play | next | pause | resume | stop | status | shuffle_on/off | repeat_on/off. Returns false with a reason in out.
     bool Control(const std::string& action, const std::string& query, std::string& out);
+    // Moves within the current track, clamped to it. False when nothing can be sought.
+    bool Seek(double seconds, double& position, double& duration);
+    // File and position of the playing track; false when nothing plays.
+    bool Current(std::wstring& path, double& position) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!playing_ || paused_) return false;
+        path = playlist_[index_].path;
+        position = position_;
+        return true;
+    }
     bool ShuffleOn() const { return shuffle_.load(); }
     bool RepeatOne() const { return repeat_one_.load(); }
     float OutputRms() const { return rms_.load(); } // level being played, after gain
@@ -55,6 +65,7 @@ private:
     std::vector<Track> playlist_;
     void Reorder(); // mutex_ held; keeps the current track
     size_t index_ = 0;
+    double position_ = 0.0, duration_ = 0.0, seek_to_ = -1.0; // seconds in the current track
     bool playing_ = false, paused_ = false;
     std::atomic<bool> shuffle_{ true }, repeat_one_{ false };
     std::atomic<unsigned> change_{ 0 }; // bumped when the current track must be reopened

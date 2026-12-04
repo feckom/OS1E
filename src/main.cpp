@@ -10,6 +10,7 @@
 #include "capture.h"
 #include "echo.h"
 #include "ambient.h"
+#include "lyrics.h"
 #include <mmsystem.h>
 #pragma comment(lib, "winmm.lib")
 #include "vision.h"
@@ -51,7 +52,8 @@ enum MenuIds {
     IDM_CAPTIONS = 3009,
     IDM_SHUFFLE = 3010,
     IDM_REPEAT_ONE = 3011,
-    IDM_BACKUP = 3012
+    IDM_BACKUP = 3012,
+    IDM_LYRICS = 3013
 };
 
 constexpr UINT kMsgDevicesChanged = WM_APP + 10;
@@ -164,7 +166,12 @@ public:
         };
         music_.Start(
             [this] { return typing_.load() || listener_.UserActive() || brain_.IsBusy() || (speech_.IsSpeaking() && !speech_.IsSilentPacing()); },
-            [this] { return audio_.GetOutputVolume(); });
+            [this] { return audio_.GetOutputVolume() * music_volume_.load(); });
+        music_volume_.store((std::max)(0.0f, (std::min)(1.0f, db_.GetSettingFloat("music.volume", 1.0f))));
+        lyrics_.Start([this] {
+            return !typing_.load() && !listener_.UserActive() && !brain_.IsBusy() &&
+                (!speech_.IsSpeaking() || speech_.IsSilentPacing());
+        }, L"music");
         brain_.Tools().music = [this](const std::string& action, const std::string& query, std::string& out) {
             return music_.Control(action, query, out);
         };
@@ -259,6 +266,8 @@ public:
         cues_ = db_.GetSettingInt("audio.cues", 0) != 0;
         ambient_dim_ = db_.GetSettingInt("ambient.dim", 1) != 0;
         ambient_quotes_ = db_.GetSettingInt("ambient.quotes", 0) != 0;
+        lyrics_generate_ = db_.GetSettingInt("lyrics.generate", 1) != 0;
+        lyrics_.SetGenerate(lyrics_generate_);
         idle_after_ = 60.0f * (std::max)(1, db_.GetSettingInt("ambient.idle_minutes", 5));
         quote_every_ = 60.0f * (std::max)(5, db_.GetSettingInt("ambient.quote_minutes", 30));
     }
@@ -270,6 +279,35 @@ public:
         PlaySoundW(nullptr, nullptr, 0); // the buffer must not be in use while it changes
         cue_ = CueWav(on ? 520.0f : 700.0f, on ? 700.0f : 520.0f, volume);
         PlaySoundW(reinterpret_cast<LPCWSTR>(cue_.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    }
+
+    // A short status line shown even with captions off; it also wakes the quiet screen.
+    void ShowStatus(const std::string& text) {
+        status_text_ = text;
+        status_left_ = 2.5f;
+        quiet_for_ = 0.0f;
+    }
+
+    // Left/Right seek 5 s, Up/Down change the music volume by 5 percent.
+    bool MusicKey(WPARAM key) {
+        if (key != VK_LEFT && key != VK_RIGHT && key != VK_UP && key != VK_DOWN) return false;
+        if (manual_text_ || !pill_.Empty() || !music_.IsPlaying()) return false; // typing owns the arrows
+        char text[64]{};
+        if (key == VK_UP || key == VK_DOWN) {
+            const int step = static_cast<int>(music_volume_.load() * 20.0f + 0.5f) + (key == VK_UP ? 1 : -1);
+            const int steps = (std::max)(0, (std::min)(20, step));
+            music_volume_.store(steps / 20.0f);
+            sprintf_s(text, "%.2f", steps / 20.0f);
+            db_.SetSetting("music.volume", text);
+            sprintf_s(text, "Music volume: %d%%", steps * 5);
+        } else {
+            double at = 0.0, length = 0.0;
+            if (!music_.Seek(key == VK_RIGHT ? 5.0 : -5.0, at, length)) return true;
+            const int a = static_cast<int>(at), l = static_cast<int>(length);
+            sprintf_s(text, "Music: %02d:%02d / %02d:%02d", a / 60, a % 60, l / 60, l % 60);
+        }
+        ShowStatus(text);
+        return true;
     }
 
     void UserDidSomething() { idle_for_ = 0.0f; ambient_text_.clear(); }
@@ -292,6 +330,8 @@ public:
         const float target = idle && ambient_dim_ ? 1.0f : 0.0f;
         dim_ += (target - dim_) * (std::min)(1.0f, dt * (target > dim_ ? 0.5f : 12.0f));
 
+        status_left_ -= dt;
+        if (status_left_ <= 0.0f) status_text_.clear();
         ambient_left_ -= dt;
         if (ambient_left_ <= 0.0f) ambient_text_.clear();
         since_quote_ += dt;
@@ -395,6 +435,7 @@ public:
         // The session recap takes a moment (bounded); get the windows out of the way first.
         if (settings_win_) settings_win_->Hide();
         if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
+        lyrics_.Shutdown();
         music_.Shutdown();
         echo_.Stop();
         brain_.Shutdown(); // recap first, then llama-server is killed
@@ -526,6 +567,7 @@ private:
             return 0;
         case WM_KEYDOWN:
             UserDidSomething();
+            if (MusicKey(wParam)) return 0;
             // While typing, letters belong to the pill; shortcuts need Ctrl.
             if (TextMode()) {
                 const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
@@ -596,6 +638,10 @@ private:
                 Cue(true);
                 break;
             }
+            case IDM_LYRICS:
+                db_.SetSetting("lyrics.generate", lyrics_generate_ ? "0" : "1");
+                LoadAmbience();
+                break;
             case IDM_BACKUP:
                 BackUpMemory();
                 break;
@@ -746,7 +792,7 @@ private:
             L"\nCamera " + (CameraBusy() ? L"capturing" : L"idle") + L"   AEC " + (echo_.Active() ? L"on" : L"off") +
             L"   Visualizer " + visual_source_ + (chrome_ < 0.5f ? L" (quiet screen)" : L"") + L"   Last vision " +
             (thought.vision_source.empty() ? std::wstring(L"none") : widen(thought.vision_source)) +
-            L"\nMusic " + widen(music_.StatusText()) + L"\nTheme " + Palettes()[theme_].label + L"   Idle " +
+            L"\nMusic " + widen(music_.StatusText()) + L"\nLyrics " + widen(lyrics_.Status()) + L"   Theme " + Palettes()[theme_].label + L"   Idle " +
             std::to_wstring(static_cast<int>(idle_for_)) + L" s" + (idle_for_ >= idle_after_ ? L" (ambient)" : L"") +
             (brain_.QuietSeconds() ? L"   Quiet " + std::to_wstring(brain_.QuietSeconds() / 60) + L" min " +
                 std::to_wstring(brain_.QuietSeconds() % 60) + L" s left" : std::wstring());
@@ -831,6 +877,7 @@ private:
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING | (music_.ShuffleOn() ? MF_CHECKED : 0), IDM_SHUFFLE, L"Music Shuffle");
         AppendMenuW(menu, MF_STRING | (music_.RepeatOne() ? MF_CHECKED : 0), IDM_REPEAT_ONE, L"Music Repeat One");
+        AppendMenuW(menu, MF_STRING | (lyrics_generate_ ? MF_CHECKED : 0), IDM_LYRICS, L"Generate Missing Lyrics");
         AppendMenuW(menu, MF_STRING, IDM_BACKUP, L"Back Up Memory");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, IDM_EXIT, L"Exit OS1E");
@@ -881,6 +928,10 @@ private:
         }
         out_amp_ += (target_out - out_amp_) * (std::min)(1.0f, dt * 14.0f);
         UpdateAmbience(dt, input);
+        std::wstring track;
+        double position = 0.0;
+        if (!music_.Current(track, position)) track.clear();
+        lyric_ = lyrics_.Line(track, position);
         // Idle: the same waves, moving more slowly with a deeper, calmer breath.
         wave_time_ += dt * (1.0f - 0.7f * dim_);
         breath_phase_ += dt * (1.6f - 0.8f * dim_);
@@ -1021,7 +1072,9 @@ private:
 
         // The overlay keeps clear of a caption strip and the pill, which are drawn above it.
         std::string words = speech_.Captions() ? speech_.Caption() : std::string();
+        if (words.empty() && speech_.Captions()) words = lyric_;
         if (words.empty()) words = ambient_text_;
+        if (!status_text_.empty()) words = status_text_;
         const bool captioned = !words.empty();
         float caption_top = h * 0.53f, caption_bottom = TextMode() ? h * 0.76f - 26.0f : h * 0.72f;
         if (show_debug_) {
@@ -1077,6 +1130,9 @@ private:
     Listener listener_;
     Brain brain_{ db_ };
     MusicPlayer music_;
+    Lyrics lyrics_;
+    bool lyrics_generate_ = true;
+    std::string lyric_;
     TextPill pill_;
     DeviceWatcher* watcher_ = nullptr;
     bool voice_mode_ = true, mode_known_ = false;
@@ -1104,7 +1160,9 @@ private:
     bool was_heard_ = false, ambient_speaking_ = false;
     float idle_for_ = 0.0f, idle_after_ = 300.0f, dim_ = 0.0f;
     float since_quote_ = 0.0f, quote_every_ = 1800.0f, ambient_left_ = 0.0f;
-    std::string ambient_text_;
+    std::string ambient_text_, status_text_;
+    float status_left_ = 0.0f;
+    std::atomic<float> music_volume_{ 1.0f }; // on top of the output volume
     std::vector<uint8_t> cue_;
     POINT ambient_mouse_{};
     BuiltinTools quotes_{ db_ }; // own instance: the brain's runs on another thread

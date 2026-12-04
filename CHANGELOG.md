@@ -3,6 +3,14 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.15] - 2026-12-04
+### Added
+- Arrow keys seek (Left/Right, 5 s) and set the music volume (Up/Down, 5%) while music plays.
+- Timed lyrics from `.lrc` files; missing ones are generated in the background with Whisper.
+
+### Fixed
+- Plain "what tasks do I have" requests always use the task tool.
+
 ## [0.2.14] - 2026-12-04
 ### Added
 - Colour themes (terracotta, night, focus, calm), from Settings or by voice.
@@ -180,3 +188,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 07:03] v0.2.12 (Changed) feat: hide the mouse pointer in fullscreen
 - [2026-12-04 07:06] v0.2.13 (Changed) feat: fullscreen pointer hides only when the mouse is idle
 - [2026-12-04 07:18] v0.2.14 (Added) feat: themes, ambient idle, quiet timer, notes, music toggles, cues, backup, time/date only
+- [2026-12-04 07:37] v0.2.15 (Added) feat: arrow-key seek and volume, local lrc lyrics with Whisper

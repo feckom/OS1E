@@ -14,6 +14,13 @@ Commands (voice or typed): "Note: ...", "Remind me to ..." (stored as tasks; no 
 which copies the database and quotes to `memory/snapshots/`. Forgetting something does not remove it from
 older snapshots. Idle dimming, idle quotes (off by default), themes and audio cues (off by default) are in
 Settings; cues play on the Windows default output device.
+While music plays and you are not typing, Left/Right seek 5 seconds and Up/Down change the music volume.
+Timed lyrics come from `<track>.lrc` next to the audio file and show when captions are on. At startup, and when
+a track plays, missing files are generated one by one with Whisper while nobody is talking (right-click
+**Generate Missing Lyrics** to turn off). Work is written to `.lrc.tmp` and renamed when complete; an
+interrupted track starts over next time. Existing non-empty `.lrc` files are never replaced. The model is
+English only and singing is hard for it, so expect mistakes; a track with almost no words gets an
+"instrumental" marker. Delete the `.lrc` to generate it again.
 
     clean_build_archive.bat        (clean build, tests, portable .7z in this folder; needs 7z on PATH)
 
