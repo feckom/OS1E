@@ -35,8 +35,11 @@ public:
     explicit SpeechEngine(WasapiAudioEngine& audio);
     ~SpeechEngine();
 
-    void Speak(const std::string& text, const std::string& voice, float speed, const std::wstring& device_id);
+    // If expected_generation != 0 and does not match Generation(), the text is discarded immediately.
+    void Speak(const std::string& text, const std::string& voice, float speed, const std::wstring& device_id,
+               unsigned expected_generation = 0);
     void Stop(); // drops queued text and silences playback
+    unsigned Generation() const { return generation_.load(); }
     bool IsSpeaking() const { return busy_.load(); }
     std::string LastError();
 
@@ -70,7 +73,7 @@ private:
     unsigned long long caption_until_ = 0; // 0 while the sentence is still current
     std::atomic<bool> captions_{ false };
     std::deque<std::string> spoken_;
-    std::atomic<unsigned> generation_{ 0 }; // bumped by Stop()
+    std::atomic<unsigned> generation_{ 1 }; // bumped by Stop(); starts at 1 so 0 means "unfiltered"
     std::atomic<bool> busy_{ false };
     std::atomic<bool> quit_{ false };
     std::thread worker_;

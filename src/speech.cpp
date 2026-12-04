@@ -208,9 +208,11 @@ SpeechEngine::~SpeechEngine() {
     if (worker_.joinable()) worker_.join();
 }
 
-void SpeechEngine::Speak(const std::string& text, const std::string& voice, float speed, const std::wstring& device) {
+void SpeechEngine::Speak(const std::string& text, const std::string& voice, float speed, const std::wstring& device,
+                         unsigned expected_generation) {
     // One job per sentence so playback starts early and stops promptly.
     std::lock_guard<std::mutex> lock(mutex_);
+    if (expected_generation != 0 && expected_generation != generation_.load()) return;
     if (!busy_.load()) caption_.clear(); // a lingering sentence must not pass for the new reply
     spoken_.push_back(text);
     if (spoken_.size() > 3) spoken_.pop_front();
@@ -234,6 +236,7 @@ void SpeechEngine::Stop() {
     caption_.clear();
     busy_.store(false); // now, not when an in-flight synthesis finishes
     audio_.OutputRingBuffer().clear();
+    cv_.notify_all();
 }
 
 std::string SpeechEngine::LastError() {

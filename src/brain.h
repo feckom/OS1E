@@ -39,7 +39,8 @@ public:
     // Returns the turn number, counting up from 1.
     unsigned long long Submit(const std::string& utterance, const std::wstring& image = L"");
     unsigned long long AnsweringTurn() const { return answering_.load(); }
-    void Interrupt(); // barge-in: abandon the reply being generated
+    unsigned ActiveGeneration() const { return generation_.load(); }
+    void Interrupt(); // barge-in: abandon the reply being generated and abort active HTTP stream
     bool IsBusy() const { return busy_.load(); }
     // Tool that a plainly worded request (lower case) requires, or nullptr.
     static const char* RequiredTool(const std::string& said);

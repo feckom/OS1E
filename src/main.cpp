@@ -534,6 +534,7 @@ public:
     // The mic is muted while typing by choice, so room noise cannot start a reply.
     void SetManualText(bool on) {
         if (on == manual_text_ || (on && !voice_mode_)) return;
+        if (on) CancelActiveTurn(); // instant preemption when switching to typing
         manual_text_ = on;
         ShowPointer();
         Cue(on);
@@ -573,7 +574,7 @@ public:
         std::string text;
         std::wstring image;
         pill_.Take(text, image);
-        StopReply();
+        CancelActiveTurn();
         brain_.Submit(text, image);
         gate_.Clear();
     }
@@ -597,10 +598,14 @@ public:
         DeleteTemporaryImages();
     }
 
-    void StopReply() {
+    // Unified thread-safe preemption: immediately aborts active LLM stream/tools and silences TTS.
+    void CancelActiveTurn() {
+        std::lock_guard<std::mutex> lock(preempt_mutex_);
         brain_.Interrupt();
         speech_.Stop();
     }
+
+    void StopReply() { CancelActiveTurn(); }
 
     int Run() {
         MSG msg{};
@@ -732,8 +737,9 @@ private:
                 if (c == L'i' || c == L'I') SetManualText(true); // Action::TextInput
             } else if (manual_text_ && c == L'i' && pill_.Empty()) {
                 SetManualText(false); // Shift+I types a capital I instead
-            } else if (pill_.Char(hwnd, c)) {
-                SendTyped();
+            } else {
+                if (brain_.IsBusy() || speech_.IsSpeaking()) CancelActiveTurn();
+                if (pill_.Char(hwnd, c)) SendTyped();
             }
             return 0;
         }
@@ -771,7 +777,10 @@ private:
             // While typing, letters belong to the pill; shortcuts need Ctrl.
             if (TextMode()) {
                 const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-                if (ctrl && action == Action::Paste) pill_.Paste(hwnd);
+                if (ctrl && action == Action::Paste) {
+                    if (brain_.IsBusy() || speech_.IsSpeaking()) CancelActiveTurn();
+                    pill_.Paste(hwnd);
+                }
                 else if (ctrl && toggle && !repeat) Perform(action);
                 else if (wParam == VK_ESCAPE) {
                     if (!pill_.Empty()) {
@@ -1397,6 +1406,7 @@ private:
     bool lyrics_generate_ = true;
     std::string lyric_;
     TextPill pill_;
+    std::mutex preempt_mutex_;
     DynamicIsland island_;
     DeviceWatcher* watcher_ = nullptr;
     bool voice_mode_ = true, mode_known_ = false;

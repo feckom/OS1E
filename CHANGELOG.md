@@ -330,3 +330,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 12:32] v0.2.38 (Added) feat: in-memory debug log view in Memory Explorer
 - [2026-12-04 12:37] v0.2.39 (Fixed) fix: carry out memory snapshot requests in natural phrasing
 - [2026-12-04 12:46] v0.2.40 (Changed) feat: text-area selection and copy in Memory Explorer
+- [2026-12-04 12:57] v0.2.41 (Changed) Guaranteed priority user interruption for voice barge-in and instant typing preemption

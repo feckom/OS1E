@@ -35,6 +35,54 @@ int main() {
     if (run(true, 0.0f, 1.0f, false).barge_ins != 1) { printf("FAIL barge-in\n"); return 1; }
     // Faint leakage of our own playback must not interrupt.
     if (run(true, 0.2f, 0.03f, false).barge_ins != 0) { printf("FAIL echo gate\n"); return 1; }
+
+    // Sustained multi-sentence TTS playback with echo leakage + brief pauses, followed by
+    // natural user speech: must NOT self-trigger during leakage, then MUST barge in immediately,
+    // abort playback, discard remaining queued sentences, and transcribe the interrupting speech.
+    for (bool aec : { false, true }) {
+        os1e::Listener listener;
+        int interrupts = 0;
+        int queued_sentences = 3;
+        float current_out_rms = 0.20f;
+        std::string heard;
+        listener.Start({
+            [&] { return queued_sentences > 0; },
+            [&] { return queued_sentences > 0 ? current_out_rms : 0.0f; },
+            [&] { ++interrupts; queued_sentences = 0; current_out_rms = 0.0f; },
+            [&](const std::string& t) { heard = t; },
+            nullptr,
+            [&] { return aec; }
+        }, 0.5f, 500);
+        for (int i = 0; i < 400 && listener.GetStatus().state != "listening"; ++i) Sleep(250);
+
+        // Phase 1: 3 seconds of sustained playback with faint leakage and brief sentence pauses.
+        std::vector<float> leakage(audio.begin(), audio.begin() + (std::min)(audio.size(), size_t(48000)));
+        for (float& v : leakage) v *= 0.03f;
+        for (size_t i = 0; i < leakage.size(); i += 512) {
+            // Simulate a brief pause dip between sentences (which previously latched coupling_ high).
+            current_out_rms = ((i / 512) % 30 == 29) ? 0.015f : 0.20f;
+            listener.Feed(&leakage[i], (leakage.size() - i < 512) ? leakage.size() - i : 512);
+        }
+        if (interrupts != 0 || queued_sentences != 3) {
+            printf("FAIL sustained leakage self-triggered (aec=%d, interrupts=%d)\n", aec, interrupts);
+            return 1;
+        }
+
+        // Phase 2: User speaks over active playback -> must barge in immediately and transcribe.
+        current_out_rms = 0.20f;
+        for (size_t i = 0; i < audio.size(); i += 160) {
+            listener.Feed(&audio[i], (audio.size() - i < 160) ? audio.size() - i : 160);
+        }
+        for (int i = 0; i < 200 && heard.empty(); ++i) Sleep(100);
+        const auto st = listener.GetStatus();
+        printf("sustained barge-in (aec=%d): barge_ins=%d queued=%d transcript=\"%s\"\n",
+            aec, st.barge_ins, queued_sentences, heard.c_str());
+        if (st.barge_ins != 1 || queued_sentences != 0 || heard.find("fox") == std::string::npos) {
+            printf("FAIL sustained barge-in (aec=%d)\n", aec);
+            return 1;
+        }
+    }
+
     printf("PASS\n");
     return 0;
 }

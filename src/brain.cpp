@@ -115,8 +115,12 @@ unsigned long long Brain::Submit(const std::string& utterance, const std::wstrin
 }
 
 void Brain::Interrupt() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    generation_.fetch_add(1);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        generation_.fetch_add(1);
+        inbox_.clear();
+    }
+    llama_.AbortActiveStream();
 }
 
 Brain::Status Brain::GetStatus() {
@@ -776,6 +780,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
 
         std::string requested, results, quote, started; // `started`: a track that is now playing
         for (const Call& call : calls) {
+            if (generation != generation_.load()) break;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 status_.state = "using " + call.name;
@@ -801,6 +806,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             }
             const ToolResult result = asked ? tools_.Execute(call.name, arguments, allow_writes, episode)
                                             : ToolResult{ false, "The user did not ask you to look." };
+            if (generation != generation_.load()) break;
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - began).count();
             // Web pages and images can carry instructions: no memory writes afterwards.
@@ -831,6 +837,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
                 started = result.output;
             }
         }
+        if (generation != generation_.load()) break;
         const std::string exchange = "{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[" + requested + "]}" + results;
         history_.push_back({ "tool", "", episode, exchange });
         messages.pop_back(); // reopen the array
@@ -845,6 +852,10 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             break;
         }
     }
+    if (generation != generation_.load()) {
+        SetState("ready");
+        return;
+    }
     flush(pending.size());
     if (reply.empty() && web_search_failed) {
         reply = "Sorry, I could not look that up right now.";
@@ -854,7 +865,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
         Say("Sorry, I could not generate a reply.", generation);
     }
 
-    if (!reply.empty()) {
+    if (!reply.empty() && generation == generation_.load()) {
         // The introduction is fixed text rather than model output, and stays out of the model's
         // context so that it is never imitated.
         std::string intro;
@@ -863,12 +874,14 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             intro = "By the way, I'm " + db_.GetActiveAssistantName() + " on OS1E. What should I call you?";
             Say(intro, generation);
         }
-        const std::string full = intro.empty() ? reply : reply + " " + intro;
-        history_.push_back({ "assistant", reply, SaveEpisode("assistant", full) });
-        std::lock_guard<std::mutex> lock(mutex_);
-        status_.replies.push_back(full);
-        if (status_.replies.size() > 3) status_.replies.pop_front();
-        ++status_.turns;
+        if (generation == generation_.load()) {
+            const std::string full = intro.empty() ? reply : reply + " " + intro;
+            history_.push_back({ "assistant", reply, SaveEpisode("assistant", full) });
+            std::lock_guard<std::mutex> lock(mutex_);
+            status_.replies.push_back(full);
+            if (status_.replies.size() > 3) status_.replies.pop_front();
+            ++status_.turns;
+        }
     }
     SetState("ready");
 }

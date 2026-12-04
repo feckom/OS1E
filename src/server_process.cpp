@@ -157,6 +157,16 @@ int ServerProcess::Request(const wchar_t* method, const wchar_t* path, const std
     return static_cast<int>(status);
 }
 
+void ServerProcess::AbortActiveStream() const {
+    HINTERNET req = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(handles_);
+        req = static_cast<HINTERNET>(active_request_);
+        active_request_ = nullptr;
+    }
+    if (req) WinHttpCloseHandle(req);
+}
+
 int ServerProcess::Stream(const wchar_t* path, const std::string& body,
                           const std::function<bool(const std::string&)>& on_line) const {
     DWORD status = 0, size = sizeof(status);
@@ -164,6 +174,10 @@ int ServerProcess::Stream(const wchar_t* path, const std::string& body,
     HINTERNET connect = session ? WinHttpConnect(session, L"127.0.0.1", static_cast<INTERNET_PORT>(port_), 0) : nullptr;
     HINTERNET request = connect ? WinHttpOpenRequest(connect, L"POST", path, nullptr, nullptr, nullptr, 0) : nullptr;
     if (request) {
+        {
+            std::lock_guard<std::mutex> lock(handles_);
+            active_request_ = request;
+        }
         WinHttpSetTimeouts(request, 2000, 2000, 30000, 60000);
         if (WinHttpSendRequest(request, L"Content-Type: application/json", static_cast<DWORD>(-1L),
                 const_cast<char*>(body.data()), static_cast<DWORD>(body.size()),
@@ -188,7 +202,15 @@ int ServerProcess::Stream(const wchar_t* path, const std::string& body,
             }
             if (keep && finished) DeliverLines(buffer, true, on_line);
         }
-        WinHttpCloseHandle(request); // closing early makes the server stop generating
+        HINTERNET to_close = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(handles_);
+            if (active_request_ == request) {
+                to_close = request;
+                active_request_ = nullptr;
+            }
+        }
+        if (to_close) WinHttpCloseHandle(to_close); // closing early makes the server stop generating
     }
     if (connect) WinHttpCloseHandle(connect);
     if (session) WinHttpCloseHandle(session);

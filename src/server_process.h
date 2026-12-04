@@ -41,11 +41,14 @@ public:
     // POSTs JSON and delivers the response line by line; returning false aborts.
     int Stream(const wchar_t* path, const std::string& body,
                const std::function<bool(const std::string&)>& on_line) const;
+    // Immediately closes any in-flight Stream() WinHTTP request so it unblocks at once.
+    void AbortActiveStream() const;
 
 private:
     mutable std::mutex handles_; // Kill() and Running() against Start()/Stop()
     HANDLE job_ = nullptr;
     HANDLE process_ = nullptr;
+    mutable void* active_request_ = nullptr; // HINTERNET of in-flight Stream()
     int port_ = 0;
 };
 

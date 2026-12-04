@@ -89,6 +89,8 @@ void Listener::Start(Hooks hooks, float threshold, int trailing_silence_ms) {
     preroll_.clear();
     in_speech_ = false;
     voiced_run_ = playback_tail_ = 0;
+    coupling_ = 0.0f;
+    echo_rms_ = 0.0f;
     queue_.clear();
     try {
         auto vad = std::make_unique<Vad>();
@@ -156,6 +158,7 @@ void Listener::Feed(const float* samples, size_t count) {
     if (!count) { // capture closed: forget what was being collected
         in_speech_ = false;
         voiced_run_ = 0;
+        echo_rms_ = 0.0f;
         segment_.clear();
         preroll_.clear();
         frame_.clear();
@@ -191,9 +194,16 @@ void Listener::ProcessFrame() {
     if (playing && !in_speech_) {
         const float out = hooks_.output_rms ? hooks_.output_rms() : 0.0f;
         echo_rms_ = (std::max)(out, echo_rms_ * 0.85f); // covers speaker-to-mic delay
-        const bool loud = mic > coupling_ * echo_rms_ * 2.0f + 0.012f;
-        voiced = p >= (std::max)(threshold, cancelled ? 0.65f : 0.75f) && loud;
-        if (!voiced && echo_rms_ > 0.01f) coupling_ = (std::max)(mic / echo_rms_, coupling_ * 0.995f);
+        // Learn speaker-to-mic leakage only during active playback when VAD sees no speech,
+        // using a clamped EMA so brief pauses or user speech onset never latch coupling_ high.
+        if (out > 0.02f && p < threshold && echo_rms_ > 0.01f) {
+            const float ratio = (std::min)(cancelled ? 0.25f : 0.8f, mic / echo_rms_);
+            coupling_ = coupling_ == 0.0f ? ratio : coupling_ * 0.92f + ratio * 0.08f;
+        }
+        const float margin = cancelled ? 1.35f : 1.6f;
+        const float floor_rms = cancelled ? 0.008f : 0.012f;
+        const bool loud = mic > coupling_ * echo_rms_ * margin + floor_rms;
+        voiced = p >= (std::max)(threshold, cancelled ? 0.55f : 0.65f) && loud;
     }
 
     {
@@ -205,8 +215,8 @@ void Listener::ProcessFrame() {
         preroll_.insert(preroll_.end(), frame_.begin(), frame_.end());
         while (preroll_.size() > 16000 * 4 / 10) preroll_.pop_front();
         voiced_run_ = voiced ? voiced_run_ + 1 : 0;
-        // Interrupting needs a longer run (~190 ms) than starting from silence (~96 ms).
-        if (voiced_run_ >= (playing ? 6 : 3)) {
+        // Interrupting needs a slightly longer run (~160 ms) than starting from silence (~96 ms).
+        if (voiced_run_ >= (playing ? 5 : 3)) {
             in_speech_ = true;
             segment_.assign(preroll_.begin(), preroll_.end());
             voiced_frames_ = voiced_run_;
@@ -214,6 +224,7 @@ void Listener::ProcessFrame() {
             if (playing && hooks_.barge_in) {
                 hooks_.barge_in();
                 playback_tail_ = 0;
+                echo_rms_ = 0.0f;
                 std::lock_guard<std::mutex> lock(mutex_);
                 ++status_.barge_ins;
             }

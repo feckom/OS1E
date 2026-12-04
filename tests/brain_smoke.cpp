@@ -1,5 +1,6 @@
 // End to end on a throwaway database: spoken question (Kokoro -> VAD -> Whisper) -> Qwen3 ->
 // sentences, then restart persistence, facts, forget commands, pruning and shutdown timing.
+#include "audio_wasapi.h"
 #include "brain.h"
 #include "listener.h"
 #include "speech.h"
@@ -245,6 +246,36 @@ int main() {
         brain.Interrupt();
         for (int i = 0; i < 200 && brain.IsBusy(); ++i) Sleep(10);
         Check(!brain.IsBusy() && GetTickCount64() - t < 2000, "barge-in aborts generation");
+        const size_t spoken_after_abort = said.size();
+        Sleep(300);
+        Check(said.size() == spoken_after_abort, "no stale LLM chunks spoken after preemption");
+
+        // Stale TTS generation guard + typing preemption mid-stream/mid-speech:
+        {
+            WasapiAudioEngine audio;
+            audio.SetOutputVolume(0.0f); // silent pacing so test is deterministic without speakers
+            SpeechEngine speech(audio);
+            const unsigned stale_gen = speech.Generation();
+            speech.Speak("First sentence of a long explanation. Second sentence that must be dropped.", "af_sky", 1.0f, L"default", stale_gen);
+            Sleep(50);
+            speech.Stop();
+            Check(!speech.IsSpeaking(), "speech stops immediately on preemption");
+            speech.Speak("Stale sentence from aborted turn.", "af_sky", 1.0f, L"default", stale_gen);
+            Sleep(50);
+            Check(!speech.IsSpeaking() && speech.Caption().empty(), "stale TTS turn_id discarded");
+
+            // Simulate typing preemption (I / submit) mid-stream: start a long turn, preempt, submit new prompt.
+            said.clear();
+            brain.Submit("Explain the entire history of the Roman Empire in great detail.");
+            for (int i = 0; i < 300 && said.empty(); ++i) Sleep(20);
+            brain.Interrupt();
+            speech.Stop();
+            for (int i = 0; i < 200 && brain.IsBusy(); ++i) Sleep(10);
+            said.clear();
+            const std::string preempted_reply = Ask(brain, "What is two plus two?");
+            Check(Has(preempted_reply, "4") || Has(preempted_reply, "four"), "typing preemption processes new input cleanly");
+        }
+
         brain.Submit("Tell me another very long story.");
         Sleep(500);
         Check(TimedShutdown(brain) < 5500, "exit while generating stays within budget");
