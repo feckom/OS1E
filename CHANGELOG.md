@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.48] - 2026-12-04
+### Changed
+- TODO list: the Wikipedia search fallback was already in place since 0.2.43.
+
 ## [0.2.47] - 2026-12-04
 ### Changed
 - Speech keeps one event-driven output stream across sentences, reopened after a device change.
@@ -366,3 +370,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 14:35] v0.2.45 (Changed) feat: bounded lookahead sentence synthesis in SpeechEngine
 - [2026-12-04 14:44] v0.2.46 (Fixed) fix: cache camera presence, log unreadable search pages, report database setup errors
 - [2026-12-04 15:22] v0.2.47 (Changed) feat: persistent event-driven speech output stream
+- [2026-12-04 15:26] v0.2.48 (Changed) docs: mark Wikipedia fallback done in TODO

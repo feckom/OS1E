@@ -1,7 +1,7 @@
 # TODO
 
 - [x] **1. Persistent WASAPI Playback:** Keep `IAudioClient` / `IAudioRenderClient` open across consecutive TTS sentences using event-driven waiting instead of `Sleep(10)`, handle device changes/disconnects cleanly, and preserve immediate barge-in and buffer flushing on `Stop()`.
-- [ ] **2. Wikipedia Web Search Fallback:** When DuckDuckGo returns HTTP 202 / bot challenge or fails, fall back to Wikipedia search/summary via MediaWiki/REST API with a proper `User-Agent` and clear source labeling.
+- [x] **2. Wikipedia Web Search Fallback:** When DuckDuckGo returns HTTP 202 / bot challenge or fails, fall back to Wikipedia search/summary via MediaWiki/REST API with a proper `User-Agent` and clear source labeling.
 - [ ] **3. Native C++ `.zip` Memory Snapshots:** Write manual memory snapshots internally as `.zip` archives in `memory/snapshots/` without external CLI tools or temporary/WAL artifacts, and support safe restore with pre-restore backup.
 - [ ] **4. Audio, ONNX & Direct2D Caching + Latency Metrics:** Reuse `Ort::Value` tensors in `Listener::Vad` and buffers in `KokoroTts`, free `libespeak-ng.dll` on teardown, cache Direct2D brushes/geometries and `SettingsWindow` probes, and log bounded timing metrics to the session Debug log.
 - [ ] **5. Memory Classification & Lifecycle:** Extend SQLite memory metadata with categories (`fact`, `preference`, `temporary`, `event`, `correction`, `outdated`), lifecycle states (`candidate`, `validated`, `active`, `superseded`, `archived`), duplicate/contradiction superseding without silent history loss, weighted retrieval, and Memory Explorer inspection/actions.
