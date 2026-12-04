@@ -1,3 +1,4 @@
+#include "log.h"
 #include "music.h"
 #include <windows.h>
 #include <audioclient.h>
@@ -175,6 +176,11 @@ void MusicPlayer::Reorder() {
 
 bool MusicPlayer::Control(const std::string& action, const std::string& query, std::string& out) {
     // Walk the folder before taking the lock the UI and audio threads use.
+    struct Note { // logged however this returns
+        const std::string& action;
+        const std::string& out;
+        ~Note() { Debug("MUSIC", action + ": " + out); }
+    } note{ action, out };
     std::vector<Track> found;
     if (action == "play" || action == "status") found = Scan();
     std::lock_guard<std::mutex> lock(mutex_);

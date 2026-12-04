@@ -1,3 +1,4 @@
+#include "log.h"
 #include "vision.h"
 #include "db.h"
 #include "server_process.h"
@@ -38,6 +39,7 @@ std::string DescribeImage(const std::wstring& image_path, const std::string& que
     const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     if (aborting.load() || bytes.empty() || bytes.size() > 40u * 1024 * 1024) return "";
 
+    Debug("VISION", "describing an image (" + std::to_string(bytes.size()) + " bytes)");
     ServerProcess server;
     // Ends the child if the app starts closing, which unblocks the request below.
     std::atomic<bool> done{ false };
@@ -56,6 +58,7 @@ std::string DescribeImage(const std::wstring& image_path, const std::string& que
             L"-m models\\visual\\VisionPsy2-850M-q8_0.gguf --mmproj models\\visual\\mmproj-VisionPsy2-850M-q8.gguf "
             L"-ngl 99 -c 4096 -np 1 --jinja --reasoning off --no-webui", L".cache\\vision-server.log", L"/health",
             60000, [] { return aborting.load(); })) {
+        Debug("ERR", "vision server did not start");
         return "";
     }
 
@@ -67,7 +70,11 @@ std::string DescribeImage(const std::wstring& image_path, const std::string& que
         "'content', json_array(json_object('type','image_url','image_url', json_object('url', ?)),"
         "json_object('type','text','text', ?)))));",
         { "data:image/png;base64," + Base64(bytes), prompt }); // the decoder sniffs the real format
-    if (server.Request(L"POST", L"/v1/chat/completions", "application/json", body, response) != 200) return "";
+    if (server.Request(L"POST", L"/v1/chat/completions", "application/json", body, response) != 200) {
+        Debug("ERR", "vision request failed");
+        return "";
+    }
+    Debug("VISION", "image described");
     return json.Json("SELECT json_extract(?, '$.choices[0].message.content');", { response });
 }
 

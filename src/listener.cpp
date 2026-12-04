@@ -1,3 +1,4 @@
+#include "log.h"
 #include "listener.h"
 #include "ambient.h"
 #include <onnxruntime_cxx_api.h>
@@ -137,6 +138,8 @@ void Listener::SetState(const char* state) {
 
 // Transcripts are personal data: only written to disk when OS1E_LOG is set.
 void Listener::Log(const std::string& line) {
+    Debug(line.rfind("speech ", 0) == 0 ? "VAD" : line.rfind("transcript", 0) == 0 || line.rfind("whisper", 0) == 0 ? "STT" : "ERR",
+        line);
     char* enabled = nullptr;
     size_t len = 0;
     if (_dupenv_s(&enabled, &len, "OS1E_LOG") || !enabled) return;

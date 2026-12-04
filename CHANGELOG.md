@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.38] - 2026-12-04
+### Added
+- "Debug log" view in Memory Explorer: this session only, searchable, copyable, never saved.
+
 ## [0.2.37] - 2026-12-04
 ### Changed
 - Memory search is full-text: words in any order, prefixes, accents ignored, best match first.
@@ -315,3 +319,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 11:41] v0.2.35 (Fixed) fix: confirm started music instead of claiming it could not play
 - [2026-12-04 11:56] v0.2.36 (Added) feat: silent random startup wave morphs; hide mic line until first activity
 - [2026-12-04 12:20] v0.2.37 (Changed) feat: full-text memory search with substring fallback
+- [2026-12-04 12:32] v0.2.38 (Added) feat: in-memory debug log view in Memory Explorer

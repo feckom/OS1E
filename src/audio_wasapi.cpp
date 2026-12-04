@@ -1,3 +1,4 @@
+#include "log.h"
 #include "audio_wasapi.h"
 #include <mmdeviceapi.h>
 #include <audioclient.h>
@@ -176,6 +177,7 @@ void WasapiAudioEngine::CaptureThreadProc() {
             Sleep(500);
             continue;
         }
+        Debug("AUDIO", "microphone capture started");
         bool failed = false; // reopen the device instead of polling a broken stream
 
         std::vector<float> mono_buf;
@@ -230,6 +232,7 @@ void WasapiAudioEngine::CaptureThreadProc() {
         }
 
         audio_client->Stop();
+        Debug("AUDIO", mic_muted_.load() ? "microphone closed (muted)" : failed ? "microphone capture failed" : "microphone capture stopped");
         if (mic_muted_.load()) {
             mic_ring_buf_.clear();
             if (sink_) sink_(nullptr, 0); // drop any half-heard utterance

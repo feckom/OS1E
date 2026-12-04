@@ -1,4 +1,6 @@
 #include "../src/island.h"
+#include "../src/log.h"
+#include <thread>
 #include "../src/startup_morph.h"
 #include "../src/server_process.h"
 #include <vector>
@@ -351,6 +353,39 @@ int main() {
         {
             Database scratch; // no schema next to it and none built into a test program
             Check(scratch.Open(":memory:") && scratch.Json("SELECT 1;", {}) == "1", "scratch database opens");
+        }
+        {
+            SessionLog log(100);
+            for (int i = 0; i < 150; ++i) log.Add("SYS", "entry " + std::to_string(i));
+            const auto kept = log.Filter(L"");
+            Check(kept.size() == 100 && kept.front().line.find(L"entry 50") != std::wstring::npos &&
+                  kept.back().id == 150, "log keeps the newest entries");
+            std::vector<std::thread> writers;
+            for (int t = 0; t < 4; ++t) {
+                writers.emplace_back([&log] {
+                    for (int i = 0; i < 500; ++i) log.Add("VAD", "speech start");
+                });
+            }
+            for (int i = 0; i < 50; ++i) log.Filter(L"speech");
+            for (std::thread& writer : writers) writer.join();
+            Check(log.Size() == 100 && log.Filter(L"").back().id == 2150, "log is safe across threads");
+            log.Clear();
+            log.Add("TOOL", "get_weather ok\nPre\xC5\xA1ov");
+            log.Add("MUSIC", "play: Now playing");
+            const auto hit = log.Filter(L"WEATHER tool");
+            Check(hit.size() == 1 && log.Filter(L"weather music").empty() && log.Filter(L"pRE\x0160OV").size() == 1 &&
+                  log.Filter(L"   ").size() == 2, "log filter: every word, any case and order");
+            const auto marks = SessionLog::Highlights(L"abcabc xyz", L"abc bca YZ");
+            Check(marks == std::vector<std::pair<size_t, size_t>>{ { 0, 6 }, { 8, 2 } }, "log highlight offsets");
+            const std::wstring copied = SessionLog::ClipboardText(log.Filter(L""));
+            Check(copied.size() > 20 && copied[0] == L'[' && copied[3] == L':' && copied[9] == L'.' &&
+                  copied.substr(13, 8) == L"] [TOOL]" && copied.find(L"\r\n[") != std::wstring::npos &&
+                  copied.find(L"ok Pre") != std::wstring::npos, "log clipboard format");
+            const size_t before = SessionLog::Instance().Size();
+            tools.Execute("get_current_datetime", "{}");
+            Check(SessionLog::Instance().Size() == before + 1 &&
+                  !SessionLog::Instance().Filter(L"[tool] get_current_datetime").empty() &&
+                  db.SearchMemory("all", "[TOOL]").empty(), "tool calls reach the log, which is not stored");
         }
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");

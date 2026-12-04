@@ -78,3 +78,8 @@ sound, camera, always on top, fullscreen, Memory Explorer, Settings and exit. `E
 `C` (or the camera icon) switches the camera off; the choice is remembered and screen description still works.
 While music is playing, the mouse wheel changes its volume.
 A muted microphone is closed, not just ignored. While sound is muted, replies appear as captions.
+
+## Debug log
+
+Settings > Memory, filter **Debug log**: events of this run, kept in memory only. Click, Shift+click or
+Ctrl+A to select, Ctrl+C or double-click to copy. "Forget" and "Clear all" empty it too.

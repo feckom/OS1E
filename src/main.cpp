@@ -1,3 +1,4 @@
+#include "log.h"
 #include "ring_buffer.h"
 #include "gpu_info.h"
 #include "db.h"
@@ -120,6 +121,7 @@ public:
         int h_dips = db_.GetSettingInt("window.height", 440);
         always_on_top_ = (db_.GetSettingInt("window.always_on_top", 1) != 0);
 
+        Debug("SYS", "OS1E started");
         uint64_t min_vram = static_cast<uint64_t>(db_.GetSettingInt("gpu.min_vram_mb", 8192));
         gpu_ = QueryGpuTelemetry(min_vram);
 

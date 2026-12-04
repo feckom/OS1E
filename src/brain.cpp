@@ -1,3 +1,4 @@
+#include "log.h"
 #include "brain.h"
 #include "ambient.h"
 #include "vision.h"
@@ -105,6 +106,7 @@ void Brain::Shutdown() {
 }
 
 unsigned long long Brain::Submit(const std::string& utterance, const std::wstring& image) {
+    Debug("LLM", "request: " + utterance + (image.empty() ? "" : " (with image)"));
     std::lock_guard<std::mutex> lock(mutex_);
     inbox_.push_back({ utterance, image });
     busy_.store(true);
@@ -123,6 +125,7 @@ Brain::Status Brain::GetStatus() {
 }
 
 void Brain::SetState(const char* state) {
+    Debug("SYS", std::string("brain: ") + state);
     std::lock_guard<std::mutex> lock(mutex_);
     status_.state = state;
 }
@@ -160,7 +163,9 @@ void Brain::LearnName(const std::string& utterance) {
 void Brain::Say(const std::string& sentence, unsigned generation) {
     // Under the lock so that nothing can be queued after a barge-in.
     std::lock_guard<std::mutex> lock(mutex_);
-    if (generation == generation_.load() && !sentence.empty() && speak_) speak_(sentence);
+    if (generation != generation_.load() || sentence.empty()) return;
+    Debug("LLM", "reply: " + sentence);
+    if (speak_) speak_(sentence);
 }
 
 void Brain::WorkerProc() {
@@ -406,6 +411,7 @@ void Brain::ForgetLast() {
     }
     history_.erase(history_.begin() + drop, history_.end());
     db_.Compact();
+    SessionLog::Instance().Clear(); // it quotes what was just forgotten
     Say("Okay, I have forgotten that.", generation_.load());
 }
 
@@ -422,6 +428,7 @@ void Brain::ForgetTopic(const std::string& topic) {
     }
     history_.clear(); // replies may mention the topic in other words
     db_.Compact();
+    SessionLog::Instance().Clear();
     Say("Okay, I have forgotten what I knew about " + topic + ".", generation_.load());
 }
 
@@ -843,6 +850,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
         reply = "Sorry, I could not look that up right now.";
         Say(reply, generation);
     } else if (status != 200 && reply.empty()) {
+        Debug("ERR", "language model request failed, HTTP " + std::to_string(status));
         Say("Sorry, I could not generate a reply.", generation);
     }
 

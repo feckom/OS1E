@@ -1,3 +1,4 @@
+#include "log.h"
 #include "speech.h"
 #include "audio_wasapi.h"
 
@@ -282,7 +283,10 @@ void SpeechEngine::WorkerProc() {
         }
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (!error.empty()) error_ = error;
+            if (!error.empty()) {
+                error_ = error;
+                Debug("ERR", "speech: " + error);
+            }
             if (generation != generation_.load()) continue; // cancelled while synthesizing
             caption_ = job.text;
             caption_until_ = 0;

@@ -1,3 +1,4 @@
+#include "log.h"
 #include "db.h"
 #include <windows.h>
 #include <algorithm>
@@ -105,6 +106,7 @@ void Database::Close() {
 void Database::Failed(const char* what) {
     error_ = std::string(what) + ": " + (db_ ? sqlite3_errmsg(db_) : "database is not open");
     OutputDebugStringA(("OS1E database error, " + error_ + "\n").c_str());
+    Debug("ERR", "database " + error_);
 }
 
 std::string Database::LastError() {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "db.h"
+#include "log.h"
 #include "gpu_info.h"
 #include "audio_wasapi.h"
 #include "speech.h"
@@ -11,6 +12,7 @@
 #include <functional>
 #include <mutex>
 #include <thread>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -64,6 +66,12 @@ private:
     void DrawVisionPage();
     void TestCamera();
     void DrawMemoryPage();
+    void DrawLogList(const D2D1_RECT_F& list);
+    bool ShowingLog() const;
+    void RefreshLog();
+    void ClickLogLine(int index);
+    void CopyLog(const std::vector<LogEntry>& entries);
+    void CopySelectedLog();
     void DrawModelsPage();
     void DrawAdvancedPage();
     void DrawDropdownOverlay();
@@ -123,6 +131,14 @@ private:
     std::vector<MemoryRow> mem_rows_;
     int mem_sel_ = -1;
     int mem_scroll_ = 0;
+
+    std::vector<LogEntry> log_rows_; // the filtered view of this run's debug log
+    std::set<unsigned long long> log_sel_;
+    unsigned long long log_anchor_ = 0, log_version_ = 0;
+    std::wstring log_query_;
+    int log_scroll_ = 0, log_visible_ = 0, log_hover_ = -1;
+    float log_top_ = 0.0f;
+    UINT32 mark_back_ = 0xC94E30, mark_ink_ = 0xF3DFD2; // the active theme, for matches
 
     bool downloading_ = false, camera_testing_ = false, captions_ = false;
     std::wstring assistant_name_, author_;

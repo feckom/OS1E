@@ -1,3 +1,4 @@
+#include "log.h"
 #include "tools.h"
 #include "ambient.h"
 #include <windows.h>
@@ -404,6 +405,8 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
     }
     const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - start).count();
+    Debug("TOOL", name + (result.ok ? " ok " : " FAILED ") + std::to_string(ms) + " ms " + args + " -> " +
+        Utf8Prefix(result.output, 200));
     db_.Query("INSERT INTO tool_logs (session_id, tool_name, input_json, latency_ms, status) VALUES (?, ?, ?, ?, ?);",
         { db_.SessionId(), name, args, std::to_string(ms), result.ok ? (result.provider.empty() ? "ok" : "ok:" + result.provider) : "error" });
     return result;

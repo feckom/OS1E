@@ -31,6 +31,8 @@ constexpr float kLeft = kSide + 28.0f;    // content left edge
 constexpr float kLabelW = 250.0f;         // label column inside a card
 
 constexpr UINT kTimer = 1;
+constexpr int kLogFilter = 6; // after the database tables: this run's log, never part of "Everything"
+constexpr float kLogRow = 22.0f;
 constexpr UINT kMsgDownloadDone = WM_APP + 1;
 constexpr UINT kMsgCameraDone = WM_APP + 21;
 
@@ -136,6 +138,7 @@ void SettingsWindow::CreateWindowOnce(HWND parent) {
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = SettingsWindow::WndProc;
+    wc.style = CS_DBLCLKS;
         wc.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
@@ -235,6 +238,13 @@ void SettingsWindow::SaveSliders() {
 }
 
 void SettingsWindow::LoadLabels() {
+    {
+        SYSTEMTIME clock{};
+        GetLocalTime(&clock);
+        const Palette& theme = Palettes()[PaletteIndex(ResolveTheme(db_.GetSetting("ui.theme", "auto"), clock.wHour))];
+        mark_back_ = theme.center;
+        mark_ink_ = theme.ink;
+    }
     volume_ = audio_.GetOutputVolume(); // "mute" changes it from outside
     if (!dragging_) {
         cue_volume_ = db_.GetSettingFloat("audio.cue_volume", 0.7f);
@@ -263,11 +273,117 @@ void SettingsWindow::SwitchTab(int tab) {
 }
 
 void SettingsWindow::RefreshMemoryList() {
+    if (ShowingLog()) {
+        log_sel_.clear();
+        log_scroll_ = 1 << 30; // newest at the bottom
+        RefreshLog();
+        return;
+    }
     const int filter_idx = (std::max)(0, (std::min)(filter_sel_, 5));
     mem_rows_ = db_.SearchMemory(kTables[filter_idx], WideToUtf8(GetText(edt_search_)));
     mem_sel_ = -1;
     mem_scroll_ = 0;
     Redraw();
+}
+
+bool SettingsWindow::ShowingLog() const { return filter_sel_ == kLogFilter; }
+
+void SettingsWindow::RefreshLog() {
+    const bool follow = log_scroll_ >= static_cast<int>(log_rows_.size()) - log_visible_;
+    log_query_ = GetText(edt_search_);
+    log_version_ = SessionLog::Instance().Version();
+    log_rows_ = SessionLog::Instance().Filter(log_query_);
+    if (follow) log_scroll_ = 1 << 30;
+    Redraw();
+}
+
+void SettingsWindow::ClickLogLine(int index) {
+    if (index < 0 || index >= static_cast<int>(log_rows_.size())) return;
+    const unsigned long long id = log_rows_[index].id;
+    log_sel_.clear();
+    if (GetKeyState(VK_SHIFT) & 0x8000) { // from the anchor to here; ids grow downwards
+        const unsigned long long from = (std::min)(log_anchor_ ? log_anchor_ : id, id);
+        const unsigned long long to = (std::max)(log_anchor_ ? log_anchor_ : id, id);
+        for (const LogEntry& entry : log_rows_) {
+            if (entry.id >= from && entry.id <= to) log_sel_.insert(entry.id);
+        }
+    } else {
+        log_anchor_ = id;
+        log_sel_.insert(id);
+    }
+}
+
+void SettingsWindow::CopyLog(const std::vector<LogEntry>& entries) {
+    const std::wstring text = SessionLog::ClipboardText(entries);
+    if (text.empty() || !OpenClipboard(hwnd_)) return;
+    EmptyClipboard();
+    const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    if (HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+        if (void* to = GlobalLock(memory)) {
+            memcpy(to, text.c_str(), bytes);
+            GlobalUnlock(memory);
+            if (!SetClipboardData(CF_UNICODETEXT, memory)) GlobalFree(memory);
+        } else {
+            GlobalFree(memory);
+        }
+    }
+    CloseClipboard();
+}
+
+void SettingsWindow::CopySelectedLog() { // the selection, or everything shown
+    std::vector<LogEntry> chosen;
+    for (const LogEntry& entry : log_rows_) {
+        if (log_sel_.count(entry.id)) chosen.push_back(entry);
+    }
+    CopyLog(chosen.empty() ? log_rows_ : chosen);
+}
+
+void SettingsWindow::DrawLogList(const D2D1_RECT_F& list) {
+    log_top_ = list.top + 4;
+    log_visible_ = (std::max)(1, static_cast<int>((list.bottom - list.top - 8) / kLogRow));
+    const int count = static_cast<int>(log_rows_.size());
+    log_scroll_ = (std::max)(0, (std::min)(log_scroll_, count - log_visible_));
+    log_hover_ = -1;
+    if (count == 0) Text(L"No matching log entries", list, f_body_.Get(), kMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+    for (int i = log_scroll_; i < count && i < log_scroll_ + log_visible_; ++i) {
+        const LogEntry& entry = log_rows_[i];
+        const D2D1_RECT_F r = Rect(list.left + 6, log_top_ + (i - log_scroll_) * kLogRow, list.right - list.left - 16, kLogRow);
+        if (Hovered(r) && !drop_.id) log_hover_ = i;
+        if (log_sel_.count(entry.id)) Fill(r, kAccent, 4.0f, 0.35f);
+        else if (log_hover_ == i) Fill(r, kField, 4.0f);
+        const D2D1_RECT_F at = D2D1::RectF(r.left + 8, r.top, r.right - 8, r.bottom);
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+        if (FAILED(dwrite_->CreateTextLayout(entry.line.c_str(), static_cast<UINT32>(entry.line.size()), f_small_.Get(),
+                at.right - at.left, kLogRow, &layout))) continue;
+        rt_->PushAxisAlignedClip(at, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        const auto marks = SessionLog::Highlights(entry.line, log_query_);
+        for (const auto& mark : marks) {
+            DWRITE_HIT_TEST_METRICS box[4]{};
+            UINT32 boxes = 0;
+            if (FAILED(layout->HitTestTextRange(static_cast<UINT32>(mark.first), static_cast<UINT32>(mark.second),
+                    at.left, at.top, box, 4, &boxes))) continue;
+            for (UINT32 b = 0; b < boxes; ++b) {
+                Fill(Rect(box[b].left, box[b].top + 1, box[b].width, box[b].height - 2), mark_back_, 2.0f);
+            }
+        }
+        // Matched letters are drawn in the theme's ink over its background colour.
+        Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> ink;
+        if (SUCCEEDED(rt_->CreateSolidColorBrush(D2D1::ColorF(mark_ink_), &ink))) {
+            for (const auto& mark : marks) {
+                layout->SetDrawingEffect(ink.Get(),
+                    { static_cast<UINT32>(mark.first), static_cast<UINT32>(mark.second) });
+            }
+        }
+        brush_->SetColor(D2D1::ColorF(kText));
+        rt_->DrawTextLayout(D2D1::Point2F(at.left, at.top), layout.Get(), brush_.Get());
+        rt_->PopAxisAlignedClip();
+        hits_.push_back({ r, [this, i]() { ClickLogLine(i); }, nullptr });
+    }
+    if (count > log_visible_) {
+        const float track = list.bottom - list.top - 12;
+        Fill(Rect(list.right - 7, list.top + 6 + track * log_scroll_ / count, 3, (std::max)(8.0f, track * log_visible_ / count)),
+            kHover, 1.5f);
+    }
 }
 
 void SettingsWindow::StartDownload() {
@@ -369,6 +485,7 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         const float next = mic_level_ + (target - mic_level_) * (target > mic_level_ ? 0.6f : 0.18f); // fast up, slow down
         mic_level_ = next;
         if (++ticks_ % 20 == 0) LoadLabels();
+        if (active_tab_ == 2 && ShowingLog() && log_version_ != SessionLog::Instance().Version()) RefreshLog();
         // The audio page repaints every tick for the meter and the Test Voice/Stop label.
         if (active_tab_ == 0 || (active_tab_ == 3 && downloading_)) Redraw();
         return 0;
@@ -395,6 +512,14 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         mouse_ = D2D1::Point2F(-1.0f, -1.0f);
         Redraw();
         return 0;
+    case WM_LBUTTONDBLCLK:
+        mouse_ = point();
+        if (active_tab_ == 2 && ShowingLog() && !drop_.id && log_hover_ >= 0 &&
+            log_hover_ < static_cast<int>(log_rows_.size())) {
+            CopyLog({ log_rows_[log_hover_] });
+            return 0;
+        }
+        [[fallthrough]]; // elsewhere a double click is just another click
     case WM_LBUTTONDOWN: {
         SetFocus(hwnd); // commits any text field being edited
         mouse_ = point();
@@ -424,11 +549,18 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         return 0;
     case WM_MOUSEWHEEL:
         if (active_tab_ == 2 && !drop_.id) {
-            mem_scroll_ -= GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA * 3;
+            (ShowingLog() ? log_scroll_ : mem_scroll_) -= GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA * 3;
             Redraw();
         }
         return 0;
     case WM_KEYDOWN:
+        if (active_tab_ == 2 && ShowingLog() && (GetKeyState(VK_CONTROL) & 0x8000)) {
+            if (wParam == 'A') {
+                for (const LogEntry& entry : log_rows_) log_sel_.insert(entry.id);
+                Redraw();
+            }
+            if (wParam == 'C') CopySelectedLog();
+        }
         if (wParam == VK_ESCAPE) {
             if (drop_.id) { drop_.id = 0; Redraw(); }
             else Hide();
@@ -715,12 +847,12 @@ void SettingsWindow::DrawMemoryPage() {
         if (!visible_edits_.empty() && visible_edits_.back() == edt_search_) {
             visible_edits_.pop_back();
         }
-        Text(L"Search memory…", D2D1::RectF(kLeft + 10, 72, right - 230, 104), f_body_.Get(), kMuted);
+        Text(ShowingLog() ? L"Search this session's log…" : L"Search memory…", D2D1::RectF(kLeft + 10, 72, right - 230, 104), f_body_.Get(), kMuted);
     }
 
     // The filter reuses Select with a custom left edge.
     const D2D1_RECT_F filter = D2D1::RectF(right - 208, 72, right, 104);
-    const std::vector<std::wstring> filters{ L"Everything", L"Sessions", L"Conversations", L"Facts", L"Tasks & reminders", L"Tool logs" };
+    const std::vector<std::wstring> filters{ L"Everything", L"Sessions", L"Conversations", L"Facts", L"Tasks & reminders", L"Tool logs", L"Debug log" };
     filter_sel_ = (std::max)(0, (std::min)(filter_sel_, static_cast<int>(filters.size()) - 1));
     Fill(filter, !drop_.id && Hovered(filter) ? kHover : kField, 7.0f);
     Text(filters[filter_sel_], D2D1::RectF(filter.left + 12, 72, filter.right - 30, 104), f_body_.Get(), kText);
@@ -733,6 +865,20 @@ void SettingsWindow::DrawMemoryPage() {
     Fill(list, kCard, 10.0f);
     Stroke(list, kLine, 10.0f);
 
+    if (ShowingLog()) {
+        DrawLogList(list);
+        const float y = height_ - 58.0f;
+        Text(std::to_wstring(log_rows_.size()) + L" of " + std::to_wstring(SessionLog::Instance().Size()) +
+                L" lines  ·  this session only", Rect(kLeft + 2, y, 300, 34), f_small_.Get(), kMuted);
+        Button(Rect(right - 366, y, 150, 34), log_sel_.empty() ? L"Copy all shown" : L"Copy selected", false,
+            !log_rows_.empty(), [this]() { CopySelectedLog(); });
+        Button(Rect(right - 204, y, 204, 34), L"Clear log", true, true, [this]() {
+            SessionLog::Instance().Clear();
+            log_sel_.clear();
+            RefreshLog();
+        });
+        return;
+    }
     const float row_h = 46.0f;
     const int visible = static_cast<int>((list.bottom - list.top - 8) / row_h);
     const int count = static_cast<int>(mem_rows_.size());
@@ -790,6 +936,7 @@ void SettingsWindow::DrawMemoryPage() {
                 MessageBoxW(hwnd_, L"Memory could not be cleared; nothing was deleted.", L"Memory", MB_ICONERROR);
             }
             db_.Compact();
+            SessionLog::Instance().Clear();
             RefreshMemoryList();
         }
     });
