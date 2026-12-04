@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.74] - 2026-12-05
+### Changed
+- A more compact list of local models on the Models tab.
+
 ## [0.2.73] - 2026-12-05
 ### Added
 - The Models tab shows the RAM and VRAM in use now, per process that runs models.
@@ -496,3 +500,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 23:48] v0.2.71 (Added) feat: 3-second top-right camera preview before look_camera, cancellable
 - [2026-12-04 23:53] v0.2.72 (Changed) docs: bring the changelog up to date; log only the first line of commit messages
 - [2026-12-05 00:01] v0.2.73 (Added) ui: RAM and VRAM in use on the Models tab
+- [2026-12-05 00:05] v0.2.74 (Changed) ui: compact local model list on the Models tab

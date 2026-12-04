@@ -1126,33 +1126,33 @@ void SettingsWindow::DrawMemoryPage() {
 }
 
 void SettingsWindow::DrawModelsPage() {
-    Card(72, 372, L"Local models");
-    float y = 112;
+    Card(72, 224, L"Local models");
+    float y = 104;
     for (const auto& m : kModels) {
         const size_t index = static_cast<size_t>(&m - &*std::begin(kModels));
         const long long size = index < model_sizes_.size() ? model_sizes_[index] : -1;
         brush_->SetColor(D2D1::ColorF(size >= 0 ? kGood : (m.required ? kBad : kMuted)));
-        rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(kLeft + 24, y + 20), 5, 5), brush_.Get());
-        Text(m.name, Rect(kLeft + 40, y + 2, 360, 20), f_body_.Get(), kText);
-        Text(m.path, Rect(kLeft + 40, y + 22, 360, 18), f_small_.Get(), kMuted);
+        rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(kLeft + 24, y + 12), 4, 4), brush_.Get());
+        Text(m.name, Rect(kLeft + 40, y, 240, 24), f_body_.Get(), kText);
+        Text(m.path, Rect(kLeft + 286, y, 230, 24), f_small_.Get(), kMuted);
         std::wstring state = m.required ? L"Missing" : L"Not installed (optional)";
         if (size >= 0) {
             state = size >= (1LL << 30) ? Format(L"%.2f GB", size / 1073741824.0)
                                         : Format(L"%.1f MB", size / 1048576.0);
         }
-        Text(state, D2D1::RectF(width_ - 260, y, width_ - 46.0f, y + 40), f_body_.Get(), kMuted,
+        Text(state, D2D1::RectF(width_ - (size >= 0 ? 130.0f : 220.0f), y, width_ - 46.0f, y + 24), f_small_.Get(), kMuted,
             DWRITE_TEXT_ALIGNMENT_TRAILING);
-        y += 46;
+        y += 26;
     }
 
-    Button(Rect(kLeft, 458, 220, 36), downloading_ ? L"Downloading…" : L"Download missing models", true,
+    Button(Rect(kLeft, 308, 220, 32), downloading_ ? L"Downloading…" : L"Download missing models", true,
         !downloading_, [this]() { StartDownload(); });
     const std::wstring note = !download_note_.empty() ? download_note_
         : (AreRequiredModelsPresent() ? L"All required models are installed." : L"Some required models are missing.");
-    Text(note, D2D1::RectF(kLeft, 504, width_ - 28.0f, 528), f_small_.Get(), kMuted);
+    Text(note, D2D1::RectF(kLeft + 234, 312, width_ - 28.0f, 336), f_small_.Get(), kMuted);
 
     // Windows counts memory per process, so models sharing one share a row.
-    Card(540, 188, L"Memory in use now");
+    Card(352, 188, L"Memory in use now");
     const float ram_x = width_ - 250.0f, vram_x = width_ - 140.0f;
     auto row = [&](float y, const wchar_t* name, const std::wstring& ram, const std::wstring& vram, bool head) {
         const auto color = head ? kMuted : kText;
@@ -1164,7 +1164,7 @@ void SettingsWindow::DrawModelsPage() {
     auto size_text = [](unsigned long long bytes) {
         return bytes >= (1ULL << 30) ? Format(L"%.2f GB", bytes / 1073741824.0) : Format(L"%.0f MB", bytes / 1048576.0);
     };
-    row(570, L"Model", L"RAM", L"VRAM", true);
+    row(382, L"Model", L"RAM", L"VRAM", true);
     const wchar_t* const names[kModelHosts] = { L"Qwen3-4B (language)", L"Whisper (speech to text)",
         L"VisionPsy2 + projector (only while looking)", L"Kokoro, voices, Silero VAD (whole OS1E app)" };
     HostUsage total;
@@ -1172,11 +1172,11 @@ void SettingsWindow::DrawModelsPage() {
         const HostUsage& host = usage_.host[i];
         total.ram += host.ram;
         total.vram += host.vram;
-        row(594.0f + i * 22, names[i], host.loaded ? size_text(host.ram) : std::wstring(L"not loaded"),
+        row(406.0f + i * 22, names[i], host.loaded ? size_text(host.ram) : std::wstring(L"not loaded"),
             !host.loaded ? std::wstring(L"-") : usage_.vram_known ? size_text(host.vram) : std::wstring(L"n/a"), false);
     }
-    Fill(D2D1::RectF(kLeft + 18, 686, width_ - 46.0f, 687), kLine, 0.0f);
-    row(694, L"Total", size_text(total.ram), usage_.vram_known ? size_text(total.vram) : std::wstring(L"n/a"), false);
+    Fill(D2D1::RectF(kLeft + 18, 498, width_ - 46.0f, 499), kLine, 0.0f);
+    row(506, L"Total", size_text(total.ram), usage_.vram_known ? size_text(total.vram) : std::wstring(L"n/a"), false);
 }
 
 // The processor's own brand string and its logical processor count.
