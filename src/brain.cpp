@@ -292,7 +292,10 @@ void Brain::LearnName(const std::string& utterance) {
 void Brain::Say(const std::string& sentence, unsigned generation) {
     // Under the lock so that nothing can be queued after a barge-in.
     std::lock_guard<std::mutex> lock(mutex_);
-    if (generation != generation_.load() || sentence.empty()) return;
+    if (generation != generation_.load() || sentence.empty()) {
+        Trace("LLM", "not spoken (stale turn or empty): " + sentence);
+        return;
+    }
     Debug("LLM", "reply: " + sentence);
     if (speak_) speak_(sentence);
 }
@@ -912,8 +915,33 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             }
             return !looped; // returning false stops the generation
         };
-        status = mock_stream ? mock_stream(body, on_line)
-                             : llama_.Stream(L"/v1/chat/completions", body, on_line);
+        std::string traced; // the model's text before any sanitizing
+        long long first_token = -1;
+        const auto sent = std::chrono::steady_clock::now();
+        auto elapsed = [&sent] {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - sent).count();
+        };
+        std::function<bool(const std::string&)> receive = on_line;
+        if (Tracing()) {
+            Trace("LLM", "POST http://127.0.0.1:" + std::to_string(llama_.Port()) + "/v1/chat/completions round " +
+                std::to_string(round) + " payload: " + body);
+            receive = [&](const std::string& line) {
+                if (line.rfind("data: {", 0) == 0) {
+                    if (first_token < 0) first_token = elapsed();
+                    traced += db_.Json("SELECT json_extract(?1,'$.choices[0].delta.content');", { line.substr(6) });
+                }
+                return on_line(line);
+            };
+        }
+        status = mock_stream ? mock_stream(body, receive)
+                             : llama_.Stream(L"/v1/chat/completions", body, receive);
+        if (Tracing()) {
+            Trace("LLM", "HTTP " + std::to_string(status) + ", first token " + std::to_string(first_token) +
+                " ms, completed " + std::to_string(elapsed()) + " ms");
+            Trace("LLM", "raw output: " + traced);
+            Trace("LLM", "after <think>/<tools> filtering: " + round_raw_content);
+            for (const Call& call : calls) Trace("LLM", "tool call " + call.name + " " + call.arguments);
+        }
         if (!looped && !in_tool_tag) pending += reasoning.Finish();
         if (looped) {
             pending.clear();

@@ -6,6 +6,8 @@ Local English voice assistant for Windows 11 (NVIDIA GPU with 8 GB VRAM or more)
 
     scripts\download_models.ps1    (once)
     run.bat                        (builds on first use, then starts)
+    run.bat --debug-log                    (full trace in .cache\debug_log.txt, overwritten each start;
+                                            it contains what you say and what OS1E answers)
     run.bat -f                     (start directly in fullscreen, idle pointer hides; also --fullscreen)
 
 Commands (voice or typed): "Note: ...", "Remind me to ..." (stored as tasks; no alarm is raised),

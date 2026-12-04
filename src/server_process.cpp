@@ -3,6 +3,7 @@
 #include <ws2tcpip.h>
 #include "server_process.h"
 #include <winhttp.h>
+#include "log.h"
 #include <algorithm>
 #include <vector>
 
@@ -90,6 +91,8 @@ bool ServerProcess::Start(const std::wstring& exe, const std::wstring& args, con
         std::lock_guard<std::mutex> lock(children_mutex);
         children[pid_] = command;
     }
+    Trace("PROC", "started pid " + std::to_string(pid_) + ", endpoint http://127.0.0.1:" + std::to_string(port_) +
+        ": " + Ascii(command)); // ASCII paths and flags
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     return true;
@@ -99,10 +102,16 @@ bool ServerProcess::StartAndWait(const std::wstring& exe, const std::wstring& ar
                                  const wchar_t* health_path, int timeout_ms, const std::function<bool()>& cancelled) {
     std::string response;
     for (int attempt = 0; attempt < 2 && !cancelled(); ++attempt) {
-        if (!Start(exe, args, log_path)) continue;
+        if (!Start(exe, args, log_path)) {
+            Trace("PROC", "child process could not be started");
+            continue;
+        }
         const ULONGLONG start = GetTickCount64();
         while (!cancelled() && Running() && GetTickCount64() - start < static_cast<ULONGLONG>(timeout_ms)) {
-            if (Request(L"GET", health_path, "", "", response, 2000) == 200) return true;
+            if (Request(L"GET", health_path, "", "", response, 2000) == 200) {
+                Trace("PROC", "port " + std::to_string(port_) + " ready after " + std::to_string(GetTickCount64() - start) + " ms");
+                return true;
+            }
             Sleep(200);
         }
         // Only an early exit is worth a second try.

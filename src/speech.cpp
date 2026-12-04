@@ -106,6 +106,7 @@ KokoroTts::~KokoroTts() = default;
 
 bool KokoroTts::Load(std::string& error) {
     if (impl_) return true;
+    Trace("TTS", "loading Kokoro");
     try {
         auto impl = std::make_unique<Impl>();
         impl->vocab = ParseVocab(ReadAll("models/tts/config.json"));
@@ -243,6 +244,7 @@ void SpeechEngine::Speak(const std::string& text, const std::string& voice, floa
 
 void SpeechEngine::Stop() {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (busy_.load()) Trace("TTS", "stop (barge-in or cancel): " + std::to_string(jobs_.size() + ready_.size()) + " queued sentences dropped");
     generation_.fetch_add(1);
     jobs_.clear();
     ready_.clear();
@@ -295,7 +297,10 @@ void SpeechEngine::SynthProc() {
         const ULONGLONG began = GetTickCount64();
         if (!silent) {
             try {
+                Trace("TTS", "synthesize voice " + job.voice + " speed " + std::to_string(job.speed) + ": " + job.text);
                 if (tts_.Load(error)) pcm = tts_.Synthesize(job.text, job.voice, job.speed);
+                Trace("TTS", "synthesis " + std::to_string(GetTickCount64() - began) + " ms, " + std::to_string(pcm.size()) +
+                    " samples at " + std::to_string(KokoroTts::kSampleRate) + " Hz" + (error.empty() ? "" : ", error " + error));
             } catch (const std::exception& e) {
                 error = e.what();
             }
@@ -443,6 +448,7 @@ void SpeechEngine::Play(const std::vector<float>& pcm, const std::wstring& devic
     auto cancelled = [&] { return generation != generation_.load() || quit_.load(); };
     ResetEvent(wake_); // before the check, so a Stop() from here on is seen
     if (cancelled()) return;
+    Trace("TTS", "playback start, " + std::to_string(pcm.size() / (KokoroTts::kSampleRate / 1000)) + " ms");
     auto& meter = audio_.OutputRingBuffer();
     size_t pos = 0;
     int failures = 0;
@@ -483,6 +489,7 @@ void SpeechEngine::Play(const std::vector<float>& pcm, const std::wstring& devic
         const HANDLE events[2] = { wake_, output_->ready };
         WaitForMultipleObjects(2, events, FALSE, 100);
     }
+    Trace("TTS", std::string(cancelled() ? "playback cancelled" : "playback end") + " at sample " + std::to_string(pos));
     if (cancelled()) PauseOutput(); // barge-in: whatever is still buffered is discarded
     const float silence[128]{};
     meter.clear();

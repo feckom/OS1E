@@ -1,4 +1,5 @@
 #include "screen_info.h"
+#include "diagnostics.h"
 #include "countdown.h"
 #include <future>
 #include "log.h"
@@ -114,11 +115,18 @@ public:
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         CreateDirectoryW(L".cache", nullptr);
         DeleteTemporaryImages(); // left behind by a crash
+        const ULONGLONG began = GetTickCount64();
+        auto step = [began](const char* what) {
+            Trace("INIT", std::string(what) + " at +" + std::to_string(GetTickCount64() - began) + " ms");
+        };
         if (!db_.Open("memory/assistant.db")) {
             const std::string why = "Memory database problem: " + db_.LastError();
             MessageBoxA(nullptr, why.c_str(), "OS1E", MB_ICONWARNING);
         }
         db_.StartSession();
+        step("SQLite memory and settings (memory/assistant.db) open");
+        LogStartupSnapshot(db_);
+        step("startup snapshot written");
 
         int w_dips = db_.GetSettingInt("window.width", 760);
         int h_dips = db_.GetSettingInt("window.height", 440);
@@ -195,6 +203,7 @@ public:
             speech_.Speak(sentence, voice_id_, voice_speed_, voice_device_);
         });
         audio_.SetCaptureSink([this](const float* s, size_t n) { listener_.Feed(s, n); });
+        step("audio, tools and Qwen3 start requested");
         settings_win_ = std::make_unique<SettingsWindow>(db_, audio_, speech_, gpu_);
 
         if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory_.GetAddressOf()))) {
@@ -248,6 +257,7 @@ public:
         watcher_ = new DeviceWatcher();
         watcher_->Watch(hwnd_);
         UpdateInputMode();
+        step("Direct2D window shown, input mode set");
         if (!SettingsWindow::AreRequiredModelsPresent()) {
             settings_win_->Show(hwnd_, 3); // Models page
         }
@@ -639,6 +649,7 @@ public:
     void Shutdown() {
         if (shut_down_) return;
         shut_down_ = true;
+        Trace("SYS", "shutting down");
         if (watcher_) watcher_->Stop();
         AbortVision(); // do not wait for a description that nobody will hear
         audio_.Stop();
@@ -1699,12 +1710,13 @@ private:
 } // namespace os1e
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
-    bool fullscreen = false;
+    bool fullscreen = false, debug_log = false;
     int argc = 0;
     if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
         for (int i = 1; i < argc; ++i) {
             fullscreen |= !wcscmp(argv[i], L"-f") || !wcscmp(argv[i], L"--fullscreen");
         }
+        debug_log = os1e::DebugLogRequested(argc, argv);
         LocalFree(argv);
     }
     // models\, memory\, music\, bin\ and .cache\ are found from the executable, not from
@@ -1719,6 +1731,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         SetCurrentDirectoryW(folder.c_str());
     }
     CreateDirectoryW(L"memory", nullptr); // first run
+    if (debug_log) { // before any subsystem
+        CreateDirectoryW(L".cache", nullptr);
+        os1e::TraceFile::Instance().Open(L".cache\\debug_log.txt");
+        os1e::Trace("SYS", "debug log opened");
+    }
     os1e::MainApp app;
     if (!app.Init(hInst, fullscreen)) return 1;
     return app.Run();

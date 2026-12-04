@@ -19,10 +19,12 @@ $VcVars = Join-Path $VsPath "VC\Auxiliary\Build\vcvars64.bat"
 $env:PATH = "$(Split-Path -Parent $VsWhere);$env:PATH"
 
 $Version = (Get-Content (Join-Path $Root "VERSION") -Raw).Trim()
+$Commit = (git -C $Root rev-parse --short HEAD)
 Set-Content -Path (Join-Path $Build "version.h") -Encoding ASCII -Value @(
     "#pragma once",
     "#define OS1E_NAME L`"OS1E`"",
     "#define OS1E_VERSION L`"$Version`""
+    "#define OS1E_COMMIT `"$Commit`""
 )
 
 $Sqlite = (Get-ChildItem (Join-Path $BinDir "sqlite") -Directory | Select-Object -First 1).FullName

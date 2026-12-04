@@ -103,6 +103,7 @@ void Listener::Start(Hooks hooks, float threshold, int trailing_silence_ms) {
         options.SetIntraOpNumThreads(1);
         vad->session = std::make_unique<Ort::Session>(vad->env, L"models/vad/silero_vad.onnx", options);
         vad_ = std::move(vad);
+        Trace("VAD", "Silero VAD loaded, threshold " + std::to_string(threshold) + ", pause " + std::to_string(trailing_silence_ms) + " ms");
     } catch (const std::exception& e) {
         SetState("VAD failed to load");
         Log(e.what());
@@ -221,6 +222,16 @@ void Listener::ProcessFrame() {
         preroll_.insert(preroll_.end(), frame_.begin(), frame_.end());
         while (preroll_.size() > 16000 * 4 / 10) preroll_.pop_front();
         voiced_run_ = voiced ? voiced_run_ + 1 : 0;
+        // Speech heard over playback but held back by the echo gate: at most one line a second.
+        if (Tracing() && playing && !voiced && p >= threshold) {
+            static ULONGLONG last = 0;
+            if (GetTickCount64() - last >= 1000) {
+                last = GetTickCount64();
+                Trace("VAD", "barge-in suppressed (echo gate): probability " + std::to_string(p) + " mic rms " +
+                    std::to_string(mic) + " needed " + std::to_string(coupling_ * echo_rms_ * (cancelled ? 1.35f : 1.6f) +
+                    (cancelled ? 0.008f : 0.012f)) + " echo cancelled " + std::to_string(cancelled));
+            }
+        }
         // Interrupting needs a slightly longer run (~160 ms) than starting from silence (~96 ms).
         if (voiced_run_ >= (playing ? 5 : 3)) {
             in_speech_ = true;
@@ -233,6 +244,11 @@ void Listener::ProcessFrame() {
                 echo_rms_ = 0.0f;
                 std::lock_guard<std::mutex> lock(mutex_);
                 ++status_.barge_ins;
+            }
+            if (Tracing()) {
+                Trace("VAD", "speech start: probability " + std::to_string(p) + " rms " + std::to_string(mic) +
+                    " threshold " + std::to_string(threshold) + " is_speaking " + std::to_string(playing) +
+                    (playing ? (hooks_.barge_in ? ", barge-in triggered" : ", barge-in unavailable") : ""));
             }
             SetState("hearing speech");
             Log("speech start" + std::string(playing ? " (barge-in)" : ""));
@@ -247,6 +263,9 @@ void Listener::ProcessFrame() {
         in_speech_ = false;
         voiced_run_ = 0;
         preroll_.clear();
+        Trace("VAD", "speech end: segment " + std::to_string(segment_.size() / 16) + " ms, voiced " +
+            std::to_string(voiced_frames_ * kFrameMs) + " ms, " +
+            (voiced_frames_ * kFrameMs >= 200 ? "sent to Whisper" : "discarded by the 200 ms gate"));
         if (voiced_frames_ * kFrameMs >= 200) {
             std::lock_guard<std::mutex> lock(mutex_);
             queue_.push_back(std::move(segment_));
@@ -285,11 +304,13 @@ void Listener::WorkerProc() {
             "filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n" + Wav16k(pcm) +
             "\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\ntext\r\n--" +
             boundary + "--\r\n";
+        Trace("STT", "request POST /inference: " + std::to_string(pcm.size() / 16) + " ms, 16000 Hz mono, response_format=text");
         const auto start = std::chrono::steady_clock::now();
         const int code = whisper_.Request(L"POST", L"/inference", "multipart/form-data; boundary=" + boundary,
             body, response);
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
         const std::string text = code == 200 ? Clean(response) : "";
+        Trace("STT", "HTTP " + std::to_string(code) + " in " + std::to_string(ms) + " ms, raw: " + response + " | filtered: " + text);
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (!text.empty()) {

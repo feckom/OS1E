@@ -1,4 +1,7 @@
 // Offline mock test for the web_search tool-call loop and empty lookup promise recovery.
+#include <fstream>
+#include <iterator>
+#include "../src/log.h"
 #include "brain.h"
 #include "../src/ambient.h"
 #include "../src/model_text.h"
@@ -396,6 +399,7 @@ int main() {
             return 200;
         };
         std::vector<std::string> said;
+        TraceFile::Instance().Open(L".cache\\web_search_test\\trace.txt");
         brain.Start([&](const std::string& s) { said.push_back(s); });
         // After Start, which installs the real one.
         brain.Tools().describe = [](const std::wstring&, const std::string&) {
@@ -404,6 +408,17 @@ int main() {
         };
         for (int i = 0; i < 100 && !brain.IsReady(); ++i) Sleep(20);
         const std::string seen = Ask(brain, said, "What do you see?");
+        {
+            TraceFile::Instance().Close();
+            std::ifstream file(".cache\\web_search_test\\trace.txt");
+            const std::string trace((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            bool all = true;
+            for (const char* part : { "payload: {\"messages\"", "raw output:", "after <think>/<tools> filtering:",
+                     "tool call look_camera", "look_camera full result:", "camera image", "reply: " }) {
+                if (trace.find(part) == std::string::npos) { printf("  missing: %s\n", part); all = false; }
+            }
+            Check(all, "debug log records the model communication");
+        }
         Check(Has(seen, "i see: ") && !Has(seen, "what do you see?") && !Has(seen, "think") && Has(seen, "a lamp.") &&
               seen.find("yellow duck") == seen.rfind("yellow duck") && rounds == 1, "look answer is spoken once as I see");
         loop = true;

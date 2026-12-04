@@ -354,6 +354,40 @@ int main() {
             tools.cancel = cancel;
         }
         {
+            CreateDirectoryW(L".cache", nullptr);
+            const wchar_t* path = L".cache\\debug_log_test.txt";
+            DeleteFileW(path);
+            wchar_t exe[] = L"os1e.exe", flag[] = L"--debug-log", other[] = L"-f";
+            wchar_t* with[] = { exe, other, flag };
+            wchar_t* without[] = { exe, other };
+            Debug("SYS", "no flag");
+            Check(DebugLogRequested(3, with) && !DebugLogRequested(2, without) && !Tracing() &&
+                  GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES, "no debug log without the flag");
+            auto read = [&] { // while still open: entries are already there
+                HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+                std::string text(8192, 0);
+                DWORD n = 0;
+                if (h != INVALID_HANDLE_VALUE) {
+                    ReadFile(h, &text[0], 8192, &n, nullptr);
+                    CloseHandle(h);
+                }
+                text.resize(n);
+                return text;
+            };
+            TraceFile::Instance().Open(path);
+            Trace("SYS", "first\nrun api_key=abc123");
+            const std::string first = read();
+            TraceFile::Instance().Open(path);
+            Debug("SYS", "second run");
+            const std::string second = read();
+            TraceFile::Instance().Close();
+            DeleteFileW(path);
+            Check(first.find("first\\nrun") != std::string::npos && first.find("abc123") == std::string::npos &&
+                  first.find("[redacted]") != std::string::npos, "debug log flushes at once and redacts secrets");
+            Check(second.find("second run") != std::string::npos && second.find("first") == std::string::npos,
+                  "debug log is overwritten on launch");
+        }
+        {
             int rest = 0, total = 0;
             const int notch = WheelPercent(120, rest), back = WheelPercent(-120, rest);
             for (int i = 0; i < 8; ++i) total += WheelPercent(15, rest); // one notch in fine steps

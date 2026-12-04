@@ -1,10 +1,12 @@
 #pragma once
 
-// The debug log of this run: a bounded, thread-safe ring in memory. It is never written to disk
-// or to SQLite. Header-only, so every module can add to it.
+// The debug log of this run: a bounded, thread-safe ring in memory. It reaches the disk only with
+// --debug-log, and never SQLite. Header-only, so every module can add to it.
 
 #include <windows.h>
 #include <algorithm>
+#include <atomic>
+#include <regex>
 #include <cstdio>
 #include <deque>
 #include <mutex>
@@ -18,6 +20,88 @@ struct LogEntry {
     unsigned long long id = 0; // counts up; stays with the entry while others are evicted
     std::wstring line;         // "[HH:MM:SS.mmm] [TAG] message", one line
 };
+
+// The --debug-log file. Closed (the default) means nothing is ever written to disk. Each entry
+// goes straight to Windows with WriteFile, so it survives a crash of this process.
+class TraceFile {
+public:
+    static TraceFile& Instance() {
+        static TraceFile file;
+        return file;
+    }
+    ~TraceFile() { Close(); }
+    bool Open(const wchar_t* path) { // truncates an earlier run
+        std::lock_guard<std::mutex> lock(mutex_);
+        CloseLocked();
+        file_ = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        on_.store(file_ != INVALID_HANDLE_VALUE);
+        return on_.load();
+    }
+    void Close() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        CloseLocked();
+    }
+    bool On() const { return on_.load(std::memory_order_relaxed); }
+    void Write(const char* tag, const std::string& message) {
+        if (!On()) return;
+        SYSTEMTIME t{};
+        GetLocalTime(&t);
+        char head[80]{};
+        sprintf_s(head, "%04u-%02u-%02u %02u:%02u:%02u.%03u [t%05lu] [%s] ", t.wYear, t.wMonth, t.wDay, t.wHour,
+            t.wMinute, t.wSecond, t.wMilliseconds, GetCurrentThreadId(), tag);
+        std::string line = head;
+        for (char c : Redact(message)) { // one entry per line
+            if (c == '\n') line += "\\n";
+            else if (c != '\r') line += c;
+        }
+        line += "\r\n";
+        std::lock_guard<std::mutex> lock(mutex_);
+        DWORD written = 0;
+        if (file_ != INVALID_HANDLE_VALUE) WriteFile(file_, line.data(), static_cast<DWORD>(line.size()), &written, nullptr);
+    }
+    // Hides the value after anything that looks like a credential.
+    static std::string Redact(const std::string& text) {
+        static const std::regex secret(
+            "((?:authorization|api[_-]?key|access[_-]?token|password|secret)[\"']?\\s*[:=]\\s*[\"']?(?:bearer\\s+)?)"
+            "[^\\s\"'&,}]+", std::regex::icase);
+        std::string lower = text;
+        for (char& c : lower) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
+        for (const char* word : { "authorization", "api", "token", "password", "secret" }) {
+            if (lower.find(word) != std::string::npos) {
+                return text.size() < 4000 ? std::regex_replace(text, secret, "$1[redacted]") : text;
+            }
+        }
+        return text;
+    }
+
+private:
+    void CloseLocked() {
+        on_.store(false);
+        if (file_ != INVALID_HANDLE_VALUE) CloseHandle(file_);
+        file_ = INVALID_HANDLE_VALUE;
+    }
+    std::mutex mutex_;
+    HANDLE file_ = INVALID_HANDLE_VALUE;
+    std::atomic<bool> on_{ false };
+};
+
+// File only, never the in-memory log. Check Tracing() before building an expensive message.
+inline bool Tracing() { return TraceFile::Instance().On(); }
+inline void Trace(const char* tag, const std::string& message) { TraceFile::Instance().Write(tag, message); }
+
+// For ASCII paths, hosts and command lines in the trace.
+inline std::string Ascii(const std::wstring& w) {
+    std::string s;
+    for (wchar_t c : w) s += c < 128 ? static_cast<char>(c) : '?';
+    return s;
+}
+
+inline bool DebugLogRequested(int argc, wchar_t** argv) {
+    for (int i = 1; i < argc; ++i) {
+        if (!wcscmp(argv[i], L"--debug-log")) return true;
+    }
+    return false;
+}
 
 class SessionLog {
 public:
@@ -121,6 +205,9 @@ private:
     unsigned long long last_id_ = 0, version_ = 0;
 };
 
-inline void Debug(const char* tag, const std::string& message) { SessionLog::Instance().Add(tag, message); }
+inline void Debug(const char* tag, const std::string& message) {
+    SessionLog::Instance().Add(tag, message);
+    Trace(tag, message);
+}
 
 } // namespace os1e

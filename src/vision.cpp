@@ -44,6 +44,17 @@ std::string DescribeImage(const std::wstring& image_path, const std::string& que
     if (aborting.load() || bytes.empty() || bytes.size() > 40u * 1024 * 1024) return "";
 
     Debug("VISION", "describing an image (" + std::to_string(bytes.size()) + " bytes)");
+    if (Tracing()) {
+        auto number = [&](size_t at) { // BMP header fields
+            int v = 0;
+            if (bytes.size() > at + 4) memcpy(&v, &bytes[at], 4);
+            return v < 0 ? -v : v;
+        };
+        Trace("VISION", "image " + Ascii(image_path) +
+            (bytes.rfind("BM", 0) == 0 ? ", " + std::to_string(number(18)) + "x" + std::to_string(number(22)) : ", not a BMP") +
+            ", prompt: " + VisionPrompt(question));
+    }
+    const ULONGLONG began = GetTickCount64();
     ServerProcess server;
     auto stopped = [&stop] { return aborting.load() || (stop && stop()); };
     // Ends the child if the app closes or the answer is no longer wanted, which unblocks the request below.
@@ -80,7 +91,9 @@ std::string DescribeImage(const std::wstring& image_path, const std::string& que
         return "";
     }
     Debug("VISION", "image described");
-    return json.Json("SELECT json_extract(?, '$.choices[0].message.content');", { response });
+    const std::string seen = json.Json("SELECT json_extract(?, '$.choices[0].message.content');", { response });
+    Trace("VISION", "inference " + std::to_string(GetTickCount64() - began) + " ms including server start, raw: " + seen);
+    return seen;
 }
 
 } // namespace os1e
