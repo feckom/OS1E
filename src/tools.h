@@ -4,6 +4,7 @@
 #include <functional>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace os1e {
 
@@ -54,6 +55,9 @@ public:
 
     // OpenAI-style "tools" array offered to the model.
     static const char* Schema();
+
+    // The self-description from the first readable file, as plain sentences; built-in text otherwise.
+    static std::string About(const std::vector<std::string>& paths = { "memory/about.md", "about.md" });
 
     ToolResult GetCurrentDatetime(const std::string& part = "both"); // time | date | both
     ToolResult GetWeather(const std::string& location, int days);

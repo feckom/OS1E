@@ -59,6 +59,7 @@ try {
     }
 
     Copy-Into "memory\schema.sql" "memory"
+    Copy-Into "memorybout.md" "memory"
     Copy-Into "scripts\download_models.ps1" "scripts"
     foreach ($m in "llm", "vad", "whisper", "tts", "visual") {
         New-Item -ItemType Directory -Force -Path (Join-Path $Dist "models\$m") | Out-Null

@@ -361,6 +361,8 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
         const bool on = Arg(args, "state") == "on";
         if (mute) mute(on);
         result = { static_cast<bool>(mute), on ? "Muted." : "Sound restored." };
+    } else if (name == "about") {
+        result = { true, About() };
     } else if (name == "show_overlay") {
         const std::string what = Arg(args, "what");
         if (overlay) overlay(what);
@@ -397,6 +399,42 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
     db_.Query("INSERT INTO tool_logs (session_id, tool_name, input_json, latency_ms, status) VALUES (?, ?, ?, ?, ?);",
         { db_.SessionId(), name, args, std::to_string(ms), result.ok ? (result.provider.empty() ? "ok" : "ok:" + result.provider) : "error" });
     return result;
+}
+
+std::string BuiltinTools::About(const std::vector<std::string>& paths) {
+    for (const std::string& path : paths) {
+        std::ifstream file(path, std::ios::binary);
+        std::string text;
+        std::vector<std::string> variants; // separated by "---" lines; one is picked each time
+        auto finish = [&] {
+            while (!text.empty() && text.back() == ' ') text.pop_back();
+            if (!text.empty()) variants.push_back(Utf8Prefix(text, 600));
+            text.clear();
+        };
+        bool first = true;
+        for (std::string line; std::getline(file, line);) {
+            if (first && line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);
+            first = false;
+            const size_t from = line.find_first_not_of(" \t\r");
+            if (from == std::string::npos || line[from] == '#') continue; // blank or heading
+            line.erase(0, from);
+            if (line.compare(0, 3, "---") == 0 || line.compare(0, 4, "\---") == 0) {
+                finish();
+                continue;
+            }
+            if (line.compare(0, 2, "- ") == 0 || line.compare(0, 2, "* ") == 0) line.erase(0, 2);
+            for (char c : line) {
+                if (c != '*' && c != '`' && c != '_' && c != '\r') text += c; // no Markdown read aloud
+            }
+            text += ' ';
+        }
+        finish();
+        if (!variants.empty()) {
+            static std::mt19937 random{ std::random_device{}() };
+            return variants[random() % variants.size()];
+        }
+    }
+    return "I am OS1E, a voice assistant running locally on your own computer, without cloud models.";
 }
 
 ToolResult BuiltinTools::GetCurrentDatetime(const std::string& part) {

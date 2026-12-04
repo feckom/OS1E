@@ -11,7 +11,7 @@ namespace os1e {
 
 struct Command {
     enum Kind { None, Note, Reminder, Quiet, Theme, Music, Clock, Captions, Cues, Volume, Tasks, Done, LastNote,
-                Backup, Dim, Mute, CueVolume, Overlay, KindCount };
+                Backup, Dim, Mute, CueVolume, Overlay, About, KindCount };
     Kind kind = None;
     // note or reminder text, theme id, music action, time | date | both, on | off (captions, cues, mute),
     // volume up | down | percent, task text, or help_on | help_off | debug_on | debug_off
@@ -111,6 +111,7 @@ inline const std::vector<Phrase>& Phrases() {
         { "Screen & Audio", C::Overlay, "debug_on", "show debug|debug on|open debug", 1, "debug overlay" },
         { "Screen & Audio", C::Overlay, "debug_off", "hide debug|debug off|close debug", 1, "debug overlay" },
 
+        { "Ask", C::About, "", "who are you|what are you|what is os1e|what's os1e|tell me about yourself|introduce yourself", 2, "about OS1E" },
         { "Ask", C::Clock, "time", "what time is it|what the time is|what the time|what time it is|the time", 1, "time only" },
         { "Ask", C::Clock, "date", "what's the date|what day is it|what the date|what todays date|what today's date|what date is it|what day of the week is it|what the day|what the date is|the date", 2, "date only" },
         { "Ask", C::Clock, "both", "what's the date and time|what the date and time|what the time and date|the date and time|what day and time is it", 1, "both" },

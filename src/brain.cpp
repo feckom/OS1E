@@ -476,6 +476,10 @@ bool Brain::HandleCommand(const std::string& utterance) {
     } else if (command.kind == Command::Backup) {
         tool = "back_up_memory";
         arguments = "{}";
+    } else if (command.kind == Command::About) {
+        tool = "about";
+        arguments = "{}";
+        confirmation = "My name is " + db_.GetActiveAssistantName() + ". ";
     } else if (command.kind == Command::Overlay) {
         tool = "show_overlay";
         arguments = "{\"what\":\"" + command.text + "\"}";
@@ -501,6 +505,7 @@ bool Brain::HandleCommand(const std::string& utterance) {
     }
     const ToolResult result = tools_.Execute(tool, arguments);
     const std::string reply = command.kind == Command::Clock ? confirmation + result.output + "."
+        : command.kind == Command::About ? confirmation + result.output
         : result.ok && !confirmation.empty() ? confirmation : result.output;
     // Part of the conversation like any other exchange, so follow-ups and "forget that" see it.
     // With its tool call: bare replies would teach the model to answer without using tools.

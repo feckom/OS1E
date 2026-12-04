@@ -1,3 +1,4 @@
+#include <fstream>
 #include <set>
 #include "../src/lyrics.h"
 #include "../src/ambient.h"
@@ -189,6 +190,13 @@ int main() {
             Check(KeyAction('H') == Action::Help && KeyAction(0x20) == Action::Stop && KeyAction(0) == Action::None,
                 "keys map to actions");
         }
+        std::ofstream(".cache/about_test.md") << "# About\n\n- I am **OS1E**.\nI run `here`.\n";
+        std::ofstream(".cache/about_two.md") << "First one.\n\n\---\n\nSecond one.\n---\n";
+        const std::string either = BuiltinTools::About({ ".cache/about_two.md" });
+        Check(BuiltinTools::About({ ".cache/about_test.md" }) == "I am OS1E. I run here." &&
+              (either == "First one." || either == "Second one.") &&
+              BuiltinTools::About({ ".cache/missing.md" }).find("OS1E") != std::string::npos &&
+              ParseCommand("Who are you?").kind == Command::About, "about file, variants, fallback and question");
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");
         const auto rise = ListeningCueWav(true, 1.0f), fall = ListeningCueWav(false, 1.0f);
