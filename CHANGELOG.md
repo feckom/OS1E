@@ -431,3 +431,6 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 - [2026-12-04 22:47] v0.2.61 (Changed) ui: move Memory settings from Advanced to the top of the Memory tab
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+- [2026-12-04 22:52] v0.2.62 (Changed) ui: move captions and idle quotes to the Screen tab; no quotes at night
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>

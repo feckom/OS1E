@@ -821,7 +821,7 @@ void SettingsWindow::DrawAudioPage() {
         audio_.SetOutputVolume(v);
     });
 
-    Card(428, 310, L"Voice & identity");
+    Card(428, 276, L"Voice & identity");
     Label(466, L"Kokoro voice");
     Select(3, 466, std::vector<std::wstring>(std::begin(kVoiceNames), std::end(kVoiceNames)), voice_sel_,
         [this](int i) {
@@ -841,21 +841,15 @@ void SettingsWindow::DrawAudioPage() {
     });
     Label(568, L"Speech speed");
     Slider(568, speed_, 0.5f, 1.5f, Format(L"%.2fx", speed_), [this](float v) { speed_ = v; });
-    Label(602, L"Captions (T)");
-    Toggle(602, captions_, [this]() {
-        captions_ = !captions_;
-        db_.SetSetting("ui.captions", captions_ ? "1" : "0");
-        speech_.SetCaptions(captions_);
-    });
-    Label(636, L"Soft audio cues & volume");
-    Slider(636, cue_volume_, 0.0f, 1.0f, Format(L"%.0f%%", cue_volume_ * 100.0),
+    Label(602, L"Soft audio cues & volume");
+    Slider(602, cue_volume_, 0.0f, 1.0f, Format(L"%.0f%%", cue_volume_ * 100.0),
         [this](float v) { cue_volume_ = v; }, 62.0f);
-    Toggle(636, cues_, [this]() {
+    Toggle(602, cues_, [this]() {
         cues_ = !cues_;
         db_.SetSetting("audio.cues", cues_ ? "1" : "0");
     });
-    Label(670, L"Expressive speech", L"Gentle pauses, now and then a \"Well,\"");
-    Toggle(670, expressive_, [this]() {
+    Label(636, L"Expressive speech", L"Gentle pauses, now and then a \"Well,\"");
+    Toggle(636, expressive_, [this]() {
         expressive_ = !expressive_;
         db_.SetSetting("tts.expressive", expressive_ ? "1" : "0");
     });
@@ -1143,7 +1137,7 @@ void SettingsWindow::DrawAdvancedPage() {
         db_.SetSetting("git.auto_commit", autocommit_ ? "1" : "0");
     });
 
-    Card(404, 146, L"Appearance & ambience");
+    Card(404, 108, L"Appearance & ambience");
     Label(438, L"Dim and breathe when idle");
     Toggle(438, ambient_dim_, [this]() {
         ambient_dim_ = !ambient_dim_;
@@ -1153,11 +1147,6 @@ void SettingsWindow::DrawAdvancedPage() {
     Toggle(476, night_dim_, [this]() {
         night_dim_ = !night_dim_;
         db_.SetSetting("ambient.night_dim", night_dim_ ? "1" : "0");
-    });
-    Label(514, L"Occasional quotes when idle");
-    Toggle(514, ambient_quotes_, [this]() {
-        ambient_quotes_ = !ambient_quotes_;
-        db_.SetSetting("ambient.quotes", ambient_quotes_ ? "1" : "0");
     });
 }
 
@@ -1174,6 +1163,19 @@ void SettingsWindow::DrawScreenPage() {
             db_.SetSetting(kScreenKeys[i], screen_[i] ? "1" : "0");
         });
     }
+
+    Card(258, 130, L"Captions & quotes");
+    Label(298, L"Captions (T)");
+    Toggle(298, captions_, [this]() {
+        captions_ = !captions_;
+        db_.SetSetting("ui.captions", captions_ ? "1" : "0");
+        speech_.SetCaptions(captions_);
+    });
+    Label(340, L"Occasional quotes when idle", L"Never at night (20:00-06:00)");
+    Toggle(340, ambient_quotes_, [this]() {
+        ambient_quotes_ = !ambient_quotes_;
+        db_.SetSetting("ambient.quotes", ambient_quotes_ ? "1" : "0");
+    });
 }
 
 void SettingsWindow::DrawDropdownOverlay() {

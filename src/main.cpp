@@ -533,7 +533,8 @@ public:
         ambient_left_ -= dt;
         if (ambient_left_ <= 0.0f) ambient_text_.clear();
         since_quote_ += dt;
-        if (!idle || !ambient_quotes_ || since_quote_ < quote_every_ || brain_.QuietSeconds() || music_.IsPlaying()) return;
+        // Never at night, whatever the night dimming setting says.
+        if (!idle || IsNight(clock.wHour) || !ambient_quotes_ || since_quote_ < quote_every_ || brain_.QuietSeconds() || music_.IsPlaying()) return;
         since_quote_ = 0.0f;
         const ToolResult quote = quotes_.GetQuote("");
         if (!quote.ok) return;
