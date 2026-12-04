@@ -42,9 +42,9 @@ public:
 
     // Caption: the sentence being spoken, kept briefly afterwards.
     std::string Caption();
-    // With captions on and volume 0, sentences are paced by reading time instead of played.
+    // With volume 0, sentences are paced by reading time instead of played.
     void SetCaptions(bool on) { captions_.store(on); }
-    bool IsSilentPacing() const; // captions on, volume 0: sentences are shown, not played
+    bool IsSilentPacing() const; // volume 0: sentences are shown, not played
     bool Captions() const { return captions_.load(); }
     static unsigned ReadingMs(size_t characters) {
         const size_t ms = characters * 60;

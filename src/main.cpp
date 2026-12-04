@@ -161,6 +161,7 @@ public:
                 (!speech_.IsSpeaking() || speech_.IsSilentPacing());
         }, L"music");
         brain_.Tools().mute = [this](bool on) { SetMuted(on); };
+        brain_.Tools().mic_off = [this] { mic_off_request_.store(true); };
         brain_.Tools().dim = [this] { dim_request_.store(true); };
         brain_.Tools().overlay = [this](const std::string& what) { PostNote(overlay_request_, what); };
         brain_.Tools().music = [this](const std::string& action, const std::string& query, std::string& out) {
@@ -356,7 +357,14 @@ public:
         laugh_left_ = (std::max)(0.0f, laugh_left_ - dt);
         soft_left_ = (std::max)(0.0f, soft_left_ - dt);
         cough_wait_ -= dt;
-        if (speech_.Captions()) caption_ = gate_.Compose(dt, speech_.Caption(), reply_turn_.load());
+        // A spoken "mute mic" closes capture after its confirmation, or after 8 s at the latest.
+        if (mic_off_request_.exchange(false)) mic_off_after_ = 0.001f;
+        if (mic_off_after_ > 0.0f) {
+            mic_off_after_ += dt;
+            if (mic_off_after_ > 8.0f || (mic_off_after_ > 0.5f && !speech_.IsSpeaking() && !brain_.IsBusy())) SetMic(true);
+        }
+        // While muted, replies are always captioned so none is lost.
+        if (speech_.Captions() || audio_.GetOutputVolume() <= 0.001f) caption_ = gate_.Compose(dt, speech_.Caption(), reply_turn_.load());
         else {
             gate_.Clear();
             caption_.clear();
@@ -393,7 +401,9 @@ public:
         else if (action == Action::SoundMute) {
             const bool mute = audio_.GetOutputVolume() > 0.001f;
             SetMuted(mute);
-            ShowStatus(mute ? "Sound off" : "Sound on");
+            if (mute) ShowStatus("Sound muted.");
+            else speech_.Speak("Sound is back on.", db_.GetSetting("tts.voice_id", "af_sky"),
+                db_.GetSettingFloat("tts.speed", 1.0f), OutputDevice());
         }
         else if (action == Action::Camera) {
             const bool off = !brain_.Tools().CameraOff();
@@ -401,7 +411,7 @@ public:
             else ShowStatus(off ? "Camera off" : "Camera on");
         }
         else if (action == Action::MuteMic) {
-            audio_.SetMicMuted(!audio_.IsMicMuted());
+            SetMic(!audio_.IsMicMuted());
             quiet_for_ = 0.0f; // show the line, dimmed when muted
         }
         else if (action == Action::Stop) StopReply();
@@ -414,6 +424,18 @@ public:
     }
 
     // OS1E's own output, not the Windows volume. Called on the brain thread.
+    std::wstring OutputDevice() {
+        const std::string id = db_.GetSetting("audio.output_device_id", "default");
+        return std::wstring(id.begin(), id.end());
+    }
+
+    void SetMic(bool muted) {
+        mic_off_after_ = 0.0f;
+        audio_.SetMicMuted(muted);
+        if (manual_text_) muted_before_ = muted; // kept when typing ends
+        quiet_for_ = 0.0f;
+    }
+
     void SetMuted(bool on) {
         const float now = audio_.GetOutputVolume();
         if (on && now > 0.001f) db_.SetSetting("audio.volume_before_mute", std::to_string(now));
@@ -1352,6 +1374,8 @@ private:
     DeviceWatcher* watcher_ = nullptr;
     bool voice_mode_ = true, mode_known_ = false;
     bool manual_text_ = false, muted_before_ = false;
+    std::atomic<bool> mic_off_request_{ false };
+    float mic_off_after_ = 0.0f;
     std::unique_ptr<SettingsWindow> settings_win_;
 
     bool always_on_top_ = true;

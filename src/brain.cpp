@@ -501,6 +501,9 @@ bool Brain::HandleCommand(const std::string& utterance) {
     } else if (command.kind == Command::Mute) {
         tool = "set_mute";
         arguments = "{\"state\":\"" + command.text + "\"}";
+    } else if (command.kind == Command::Camera || command.kind == Command::Mic) {
+        tool = command.kind == Command::Camera ? "set_camera" : "set_mic";
+        arguments = "{\"state\":\"" + command.text + "\"}";
     } else if (command.kind == Command::Done) {
         tool = "memory_manage_task";
         arguments = db_.Json("SELECT json_object('action','update','content',?1,'status','done');", { command.text });

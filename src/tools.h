@@ -32,6 +32,7 @@ public:
     std::function<void(int minutes)> quiet;
     // Set by the app: mute or restore OS1E's output, dim the screen until the next interaction.
     std::function<void(bool)> mute;
+    std::function<void()> mic_off; // closes capture once the confirmation has been spoken
     std::function<void()> dim;
     std::function<void(const std::string&)> overlay; // help_on | help_off | debug_on | debug_off
 

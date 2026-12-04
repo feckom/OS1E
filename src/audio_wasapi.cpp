@@ -110,6 +110,11 @@ void WasapiAudioEngine::CaptureThreadProc() {
 
     while (running_.load()) {
         restart_capture_.store(false);
+        if (mic_muted_.load()) { // muted means closed: the device is not opened at all
+            mic_rms_.store(0.0f);
+            Sleep(50);
+            continue;
+        }
         std::wstring wanted;
         {
             std::lock_guard<std::mutex> lock(device_mutex_);
@@ -174,7 +179,7 @@ void WasapiAudioEngine::CaptureThreadProc() {
         bool failed = false; // reopen the device instead of polling a broken stream
 
         std::vector<float> mono_buf;
-        while (running_.load() && !restart_capture_.load() && !failed) {
+        while (running_.load() && !restart_capture_.load() && !failed && !mic_muted_.load()) {
             Sleep(10);
             UINT32 packet_len = 0;
             if (FAILED(capture_client->GetNextPacketSize(&packet_len))) break;
@@ -225,6 +230,10 @@ void WasapiAudioEngine::CaptureThreadProc() {
         }
 
         audio_client->Stop();
+        if (mic_muted_.load()) {
+            mic_ring_buf_.clear();
+            if (sink_) sink_(nullptr, 0); // drop any half-heard utterance
+        }
         if (failed) Sleep(250);
     }
 

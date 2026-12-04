@@ -150,6 +150,15 @@ void Listener::Log(const std::string& line) {
 
 void Listener::Feed(const float* samples, size_t count) {
     if (!running_.load()) return;
+    if (!count) { // capture closed: forget what was being collected
+        in_speech_ = false;
+        voiced_run_ = 0;
+        segment_.clear();
+        preroll_.clear();
+        frame_.clear();
+        if (UserActive()) SetState("listening");
+        return;
+    }
     for (size_t i = 0; i < count; ++i) {
         frame_.push_back(samples[i]);
         if (frame_.size() == kFrame) {

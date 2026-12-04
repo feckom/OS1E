@@ -11,7 +11,7 @@ namespace os1e {
 
 struct Command {
     enum Kind { None, Note, Reminder, Quiet, Music, Clock, Captions, Cues, Volume, Tasks, Done, LastNote,
-                Backup, Dim, Mute, CueVolume, Overlay, About, KindCount };
+                Backup, Dim, Mute, CueVolume, Overlay, About, Camera, Mic, KindCount };
     Kind kind = None;
     // note or reminder text, music action, time | date | both, on | off (captions, cues, mute),
     // volume up | down | percent, task text, or help_on | help_off | debug_on | debug_off
@@ -106,8 +106,13 @@ inline const std::vector<Phrase>& Phrases() {
 
         { "Screen & Audio", C::Dim, "", "dim screen|go dark|dim the screen", 2, "dim until you return" },
         { "Screen & Audio", C::Quiet, "", "quiet for # minutes|be quiet for # minutes", 1, "no unprompted speech" },
-        { "Screen & Audio", C::Mute, "on", "mute", 1, "OS1E sound" },
-        { "Screen & Audio", C::Mute, "off", "unmute", 1, "OS1E sound" },
+        { "Screen & Audio", C::Mute, "on", "mute|mute sound|mute the sound|go silent", 2, "OS1E sound" },
+        { "Screen & Audio", C::Mute, "off", "unmute|unmute sound|unmute the sound|turn on sound|turn sound on|turn the sound on", 2, "OS1E sound" },
+        { "Screen & Audio", C::Camera, "off", "turn off camera|turn off the camera|turn camera off|turn the camera off|disable camera|disable the camera|camera off", 1, "camera" },
+        { "Screen & Audio", C::Camera, "on", "turn on camera|turn on the camera|turn camera on|turn the camera on|enable camera|enable the camera|camera on", 1, "camera" },
+        { "Screen & Audio", C::Mic, "off", "mute mic|mute the mic|mute microphone|mute the microphone|turn off mic|turn off the mic|turn off microphone|turn off the microphone|disable microphone", 1, "microphone (unmute by hand)" },
+        // Recognised so the model cannot claim to have done it; only typed text can reach this.
+        { "Screen & Audio", C::Mic, "on", "unmute mic|unmute the mic|unmute microphone|unmute the microphone|turn on mic|turn on the mic|turn on microphone|turn on the microphone|enable microphone", 0, "microphone (unmute by hand)" },
 
         { "Screen & Audio", C::Overlay, "help_on", "show help|help on|open help", 1, "help overlay" },
         { "Screen & Audio", C::Overlay, "help_off", "hide help|help off|close help", 1, "help overlay" },
@@ -151,6 +156,7 @@ inline std::vector<HelpLine> HelpLines() {
             lines.push_back({ true, category, "" });
         }
         const std::vector<std::string> forms = Forms(p.forms);
+        if (p.shown == 0) continue;
         std::string said;
         for (int i = 0; i < p.shown && i < static_cast<int>(forms.size()); ++i) {
             said += (said.empty() ? "\"" : ", \"") + forms[i] + "\"";

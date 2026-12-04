@@ -161,7 +161,7 @@ int main() {
             bool parsed = true, listed = true;
             for (const Phrase& p : Phrases()) {
                 kinds.insert(p.kind);
-                listed = listed && help.find("\"" + Forms(p.forms)[0] + "\"") != std::string::npos;
+                listed = listed && (!p.shown || help.find("\"" + Forms(p.forms)[0] + "\"") != std::string::npos);
                 if (p.kind == Command::None) continue;
                 for (std::string form : Forms(p.forms)) {
                     const size_t free_text = form.find("\xE2\x80\xA6"), number = form.find('#');
@@ -246,7 +246,7 @@ int main() {
             const std::string offered = tools.OfferedSchema();
             const ToolResult refused = tools.Look("camera", "");
             Check(offered.find("look_camera") == std::string::npos && offered.find("look_screen") != std::string::npos &&
-                  !refused.ok && refused.output.find("turned off") != std::string::npos, "camera off: not offered, refused");
+                  !refused.ok && refused.output == "Camera is turned off.", "camera off: not offered, refused");
             db.SetSetting("vision.camera_off", "0");
             Check(tools.OfferedSchema().find("look_camera") != std::string::npos, "camera on again");
             tools.can_look = can;
@@ -256,6 +256,21 @@ int main() {
             const int notch = WheelPercent(120, rest), back = WheelPercent(-120, rest);
             for (int i = 0; i < 8; ++i) total += WheelPercent(15, rest); // one notch in fine steps
             Check(notch == 5 && back == -5 && total == 5 && rest == 0, "wheel volume steps");
+        }
+        {
+            int closed = 0;
+            tools.mic_off = [&] { ++closed; };
+            Check(ParseCommand("Turn off the camera.").kind == Command::Camera && ParseCommand("enable camera").text == "on" &&
+                  ParseCommand("Mute mic").kind == Command::Mic && ParseCommand("mute mic").text == "off" &&
+                  ParseCommand("Go silent").kind == Command::Mute && ParseCommand("turn on sound").text == "off" &&
+                  ParseCommand("Unmute microphone").kind == Command::Mic, "privacy phrases");
+            Check(tools.Execute("set_camera", "{\"state\":\"off\"}").output == "Camera off." && tools.CameraOff() &&
+                  tools.Execute("set_camera", "{\"state\":\"on\"}").output == "Camera on." && !tools.CameraOff(),
+                "camera voice toggle");
+            Check(!tools.Execute("set_mic", "{\"state\":\"on\"}").ok && closed == 0 &&
+                  tools.Execute("set_mic", "{\"state\":\"off\"}").output == "Microphone muted." && closed == 1,
+                "voice can mute the microphone but not unmute it");
+            tools.mic_off = nullptr;
         }
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");

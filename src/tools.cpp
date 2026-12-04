@@ -236,7 +236,7 @@ std::string BuiltinTools::OfferedSchema() {
 }
 
 ToolResult BuiltinTools::Look(const std::string& source, const std::string& question) {
-    if (source == "camera" && CameraOff()) return { false, "The camera is currently turned off." };
+    if (source == "camera" && CameraOff()) return { false, "Camera is turned off." };
     if (!can_look || !can_look(source) || !capture || !describe) {
         return { false, "Looking at the " + source + " is not available. Check Camera and Vision in Settings." };
     }
@@ -362,7 +362,18 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
     } else if (name == "set_mute") {
         const bool on = Arg(args, "state") == "on";
         if (mute) mute(on);
-        result = { static_cast<bool>(mute), on ? "Muted." : "Sound restored." };
+        result = { static_cast<bool>(mute), on ? "Sound muted." : "Sound is back on." };
+    } else if (name == "set_camera") {
+        const bool on = Arg(args, "state") == "on";
+        if (!db_.SetSetting("vision.camera_off", on ? "0" : "1")) result = { false, "The camera setting could not be saved." };
+        else result = { true, on ? "Camera on." : "Camera off." };
+    } else if (name == "set_mic") {
+        if (Arg(args, "state") == "on") result = { false, "Unmute the microphone with Shift+M or the icon bar." };
+        else if (!mic_off) result = { false, "The microphone could not be muted." };
+        else {
+            mic_off();
+            result = { true, "Microphone muted." };
+        }
     } else if (name == "about") {
         result = { true, About() };
     } else if (name == "show_overlay") {

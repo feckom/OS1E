@@ -19,7 +19,7 @@ theme can be chosen in Settings > Advanced.
 alternatives with a `---` line and one is picked each time).
 More phrases: "Turn on|off audio cues", "What's playing", "Next track" / "Skip", "Previous track",
 "Restart song", "Louder" / "Softer" / "Music volume 40%", "Repeat on|off", "What are my tasks",
-"Done with <task>", "Read my last note", "Back up memory", "Dim screen" / "Go dark", "Mute" / "Unmute"
+"Done with <task>", "Read my last note", "Back up memory", "Dim screen" / "Go dark", "Mute sound" / "Unmute sound", "Turn off camera" / "Turn on camera", "Mute mic" (unmute by hand)
 (OS1E's output, not the Windows volume), "Louder cues" / "Softer cues" / "Cue volume 60%". They must be said
 on their own. With captions on, what you said shows briefly before the reply. A cough or sneeze that Whisper
 tags may get "You okay?" or "Bless you." (at most every 12 minutes); laughter ripples the wave and a sigh
@@ -72,3 +72,4 @@ sound, camera, always on top, fullscreen, Memory Explorer, Settings and exit. `E
 `M` mutes OS1E sound and `Shift+M` the microphone. Double-click the window to toggle fullscreen.
 `C` (or the camera icon) switches the camera off; the choice is remembered and screen description still works.
 While music is playing, the mouse wheel changes its volume.
+A muted microphone is closed, not just ignored. While sound is muted, replies appear as captions.

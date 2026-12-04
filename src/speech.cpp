@@ -241,7 +241,7 @@ std::string SpeechEngine::LastError() {
 }
 
 bool SpeechEngine::IsSilentPacing() const {
-    return busy_.load() && captions_.load() && audio_.GetOutputVolume() <= 0.001f;
+    return busy_.load() && audio_.GetOutputVolume() <= 0.001f;
 }
 
 std::string SpeechEngine::Caption() {
@@ -270,7 +270,7 @@ void SpeechEngine::WorkerProc() {
             generation = generation_.load();
         }
         // Silent reading needs no synthesis at all.
-        const bool silent = captions_.load() && audio_.GetOutputVolume() <= 0.001f;
+        const bool silent = audio_.GetOutputVolume() <= 0.001f;
         std::string error;
         std::vector<float> pcm;
         if (!silent) {

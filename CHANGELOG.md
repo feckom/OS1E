@@ -3,6 +3,14 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.30] - 2026-12-04
+### Added
+- Voice commands for camera on/off, microphone mute and sound mute.
+
+### Changed
+- A muted microphone closes the capture device; voice cannot unmute it.
+- While sound is muted, replies are captioned even with captions off.
+
 ## [0.2.29] - 2026-12-04
 ### Added
 - The mouse wheel changes music volume while a track is playing.
@@ -275,3 +283,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 09:01] v0.2.27 (Added) feat: camera privacy toggle on C and in the icon bar
 - [2026-12-04 09:05] v0.2.28 (Added) feat: always-on-top pin in the icon bar
 - [2026-12-04 09:08] v0.2.29 (Added) feat: mouse wheel changes music volume while playing
+- [2026-12-04 09:16] v0.2.30 (Added) feat: camera, microphone and sound privacy voice commands
