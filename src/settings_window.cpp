@@ -4,6 +4,7 @@
 #include "vision.h"
 #include "version.h"
 #include <windowsx.h>
+#include <intrin.h>
 #include <dwmapi.h>
 #include <commdlg.h>
 #pragma comment(lib, "comdlg32.lib")
@@ -534,6 +535,7 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         if (++ticks_ % 20 == 0) {
             LoadLabels();
             if (active_tab_ == 3) ProbeModels(); // once a second
+            if (active_tab_ == 4) Redraw(); // RAM use changes
         }
         if (selecting_) DragSelection(); // keeps scrolling while held past an edge
         if (active_tab_ == 2 && ShowingLog() && log_version_ != SessionLog::Instance().Version()) RefreshLog();
@@ -1109,8 +1111,28 @@ void SettingsWindow::DrawModelsPage() {
     Text(note, D2D1::RectF(kLeft, 504, width_ - 28.0f, 528), f_small_.Get(), kMuted);
 }
 
+// The processor's own brand string and its logical processor count.
+static std::wstring CpuName() {
+    int regs[4]{};
+    char brand[49]{};
+    __cpuid(regs, 0x80000000);
+    if (static_cast<unsigned>(regs[0]) >= 0x80000004u) {
+        for (int i = 0; i < 3; ++i) {
+            __cpuid(regs, 0x80000002 + i);
+            memcpy(brand + 16 * i, regs, 16);
+        }
+    }
+    std::wstring name;
+    for (const char* c = brand; *c; ++c) name += static_cast<wchar_t>(*c);
+    const size_t from = name.find_first_not_of(L' '), to = name.find_last_not_of(L' ');
+    name = from == std::wstring::npos ? L"Unknown processor" : name.substr(from, to - from + 1);
+    SYSTEM_INFO info{};
+    GetNativeSystemInfo(&info);
+    return name + L"   B7  " + std::to_wstring(GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)) + L" threads";
+}
+
 void SettingsWindow::DrawAdvancedPage() {
-    Card(72, 134, L"Hardware");
+    Card(72, 218, L"Hardware");
     Text(gpu_.adapter_name, D2D1::RectF(kLeft + 18, 108, width_ - 46.0f, 130), f_body_.Get(), kText);
     Text(gpu_.status_message, D2D1::RectF(kLeft + 18, 132, width_ - 46.0f, 154), f_small_.Get(),
         gpu_.meets_min_vram ? kGood : kBad);
@@ -1123,16 +1145,31 @@ void SettingsWindow::DrawAdvancedPage() {
         D2D1::RectF(width_ - 220.0f, 158, width_ - 46.0f, 182), f_small_.Get(), kMuted,
         DWRITE_TEXT_ALIGNMENT_TRAILING);
 
-    Card(218, 174, L"Behaviour");
-    Label(258, L"Qwen3 thinking mode", L"Off gives faster spoken replies");
-    Toggle(258, think_, [this]() {
+    static const std::wstring cpu = CpuName();
+    Text(cpu, D2D1::RectF(kLeft + 18, 196, width_ - 46.0f, 218), f_body_.Get(), kText);
+    MEMORYSTATUSEX memory{ sizeof(memory) };
+    GlobalMemoryStatusEx(&memory);
+    const double total = memory.ullTotalPhys / 1073741824.0;
+    const double taken = (memory.ullTotalPhys - memory.ullAvailPhys) / 1073741824.0;
+    Text(Format(L"RAM %.1f GB usable by Windows", total), D2D1::RectF(kLeft + 18, 220, width_ - 46.0f, 242),
+        f_small_.Get(), kMuted);
+    const D2D1_RECT_F ram = D2D1::RectF(kLeft + 18, 254, width_ - 230.0f, 262);
+    Fill(ram, kHover, 4.0f);
+    Fill(D2D1::RectF(ram.left, ram.top, ram.left + (ram.right - ram.left) * static_cast<float>(total > 0 ? taken / total : 0),
+        ram.bottom), kAccent, 4.0f);
+    Text(Format(L"%.1f", taken) + Format(L" / %.1f GB used", total),
+        D2D1::RectF(width_ - 220.0f, 246, width_ - 46.0f, 270), f_small_.Get(), kMuted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+    Card(302, 174, L"Behaviour");
+    Label(342, L"Qwen3 thinking mode", L"Off gives faster spoken replies");
+    Toggle(342, think_, [this]() {
         think_ = !think_;
         db_.SetSetting("llm.think_mode", think_ ? "1" : "0");
     });
-    Label(304, L"Weather location");
-    Field(edt_weather_, D2D1::RectF(kLeft + 18 + kLabelW, 304, width_ - 46.0f, 336));
-    Label(346, L"Automatic milestone commits");
-    Toggle(346, autocommit_, [this]() {
+    Label(388, L"Weather location");
+    Field(edt_weather_, D2D1::RectF(kLeft + 18 + kLabelW, 388, width_ - 46.0f, 420));
+    Label(430, L"Automatic milestone commits");
+    Toggle(430, autocommit_, [this]() {
         autocommit_ = !autocommit_;
         db_.SetSetting("git.auto_commit", autocommit_ ? "1" : "0");
     });

@@ -440,3 +440,6 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 - [2026-12-04 22:56] v0.2.64 (Changed) ui: move Appearance & ambience from Advanced to the Screen tab
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+- [2026-12-04 22:59] v0.2.65 (Added) ui: show CPU type and RAM use under Advanced > Hardware
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
