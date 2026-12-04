@@ -1165,7 +1165,7 @@ void SettingsWindow::DrawScreenPage() {
     }
 
     Card(258, 130, L"Captions & quotes");
-    Label(298, L"Captions (T)");
+    Label(298, L"Captions");
     Toggle(298, captions_, [this]() {
         captions_ = !captions_;
         db_.SetSetting("ui.captions", captions_ ? "1" : "0");
