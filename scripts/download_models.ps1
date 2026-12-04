@@ -63,6 +63,11 @@ Download-Resumable `
     -DestPath (Join-Path $Root "models\tts\voices-v1.0.bin") `
     -Label "Kokoro Voices (voices-v1.0.bin)"
 
+Download-Resumable `
+    -Url "https://huggingface.co/hexgrad/Kokoro-82M/resolve/main/config.json" `
+    -DestPath (Join-Path $Root "models\tts\config.json") `
+    -Label "Kokoro phoneme vocabulary (config.json)"
+
 # 4. Qwen3-4B Instruct GGUF (Q4_K_M)
 Download-Resumable `
     -Url "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf" `

@@ -1,0 +1,322 @@
+#include "speech.h"
+#include "audio_wasapi.h"
+
+#include <windows.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
+#include <wrl/client.h>
+#include <onnxruntime_cxx_api.h>
+
+#include <algorithm>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <map>
+
+namespace os1e {
+
+namespace {
+
+std::string ReadAll(const char* path) {
+    std::ifstream f(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+// Decodes one UTF-8 code point and advances i.
+char32_t NextCodepoint(const std::string& s, size_t& i) {
+    const unsigned char c = s[i++];
+    int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+    char32_t cp = extra == 3 ? (c & 0x07) : extra == 2 ? (c & 0x0F) : extra == 1 ? (c & 0x1F) : c;
+    while (extra-- > 0 && i < s.size()) cp = (cp << 6) | (static_cast<unsigned char>(s[i++]) & 0x3F);
+    return cp;
+}
+
+// Reads the "vocab" object of Kokoro's config.json: { "symbol": id, ... }
+std::map<char32_t, int64_t> ParseVocab(const std::string& json) {
+    std::map<char32_t, int64_t> vocab;
+    size_t i = json.find("\"vocab\"");
+    if (i == std::string::npos) return vocab;
+    i = json.find('{', i);
+    while (i != std::string::npos && i < json.size()) {
+        const size_t open = json.find_first_of("\"}", i + 1);
+        if (open == std::string::npos || json[open] == '}') break;
+        size_t p = open + 1;
+        char32_t symbol = 0;
+        if (json[p] == '\\') {
+            if (json[p + 1] == 'u') { symbol = std::stoul(json.substr(p + 2, 4), nullptr, 16); p += 6; }
+            else { symbol = static_cast<unsigned char>(json[p + 1]); p += 2; }
+        } else {
+            symbol = NextCodepoint(json, p);
+        }
+        const size_t colon = json.find(':', p + 1);
+        if (colon == std::string::npos) break;
+        vocab[symbol] = std::stoll(json.substr(colon + 1, 12));
+        i = json.find_first_of(",}", colon);
+        if (i == std::string::npos || json[i] == '}') break;
+    }
+    return vocab;
+}
+
+using EspeakInit = int (*)(int, int, const char*, int);
+using EspeakVoice = int (*)(const char*);
+using EspeakPhonemes = const char* (*)(const void**, int, int);
+
+} // namespace
+
+struct KokoroTts::Impl {
+    Ort::Env env{ ORT_LOGGING_LEVEL_ERROR, "os1e" };
+    std::unique_ptr<Ort::Session> session;
+    std::map<char32_t, int64_t> vocab;
+    std::string voices; // voices-v1.0.bin: an uncompressed zip of .npy arrays
+    std::map<std::string, std::vector<float>> styles;
+    HMODULE espeak = nullptr;
+    EspeakVoice set_voice = nullptr;
+    EspeakPhonemes to_phonemes = nullptr;
+
+    // 510 rows (one per token count) of 256 floats.
+    const std::vector<float>* Style(const std::string& voice) {
+        auto found = styles.find(voice);
+        if (found != styles.end()) return &found->second;
+        const std::string name = voice + ".npy";
+        for (size_t p = voices.find(name); p != std::string::npos; p = voices.find(name, p + 1)) {
+            if (p < 30 || voices.compare(p - 30, 4, "PK\x03\x04") != 0) continue; // local file header
+            uint16_t extra = 0, header = 0;
+            std::memcpy(&extra, &voices[p - 2], 2);
+            const size_t npy = p + name.size() + extra;
+            std::memcpy(&header, &voices[npy + 8], 2);
+            const size_t data = npy + 10 + header;
+            std::vector<float> v(510 * 256);
+            if (data + v.size() * 4 > voices.size()) return nullptr;
+            std::memcpy(v.data(), &voices[data], v.size() * 4);
+            return &(styles[voice] = std::move(v));
+        }
+        return nullptr;
+    }
+};
+
+KokoroTts::KokoroTts() = default;
+KokoroTts::~KokoroTts() = default;
+
+bool KokoroTts::Load(std::string& error) {
+    if (impl_) return true;
+    try {
+        auto impl = std::make_unique<Impl>();
+        impl->vocab = ParseVocab(ReadAll("models/tts/config.json"));
+        impl->voices = ReadAll("models/tts/voices-v1.0.bin");
+        if (impl->vocab.empty() || impl->voices.empty()) { error = "Kokoro config or voices missing."; return false; }
+
+        impl->espeak = LoadLibraryW(L"libespeak-ng.dll");
+        if (!impl->espeak) { error = "libespeak-ng.dll not found."; return false; }
+        auto init = reinterpret_cast<EspeakInit>(GetProcAddress(impl->espeak, "espeak_Initialize"));
+        impl->set_voice = reinterpret_cast<EspeakVoice>(GetProcAddress(impl->espeak, "espeak_SetVoiceByName"));
+        impl->to_phonemes = reinterpret_cast<EspeakPhonemes>(GetProcAddress(impl->espeak, "espeak_TextToPhonemes"));
+        // espeak-ng-data lives next to the executable.
+        char exe[MAX_PATH]{};
+        GetModuleFileNameA(nullptr, exe, MAX_PATH);
+        std::string dir(exe);
+        dir.resize(dir.find_last_of("\\/"));
+        if (!init || !impl->set_voice || !impl->to_phonemes ||
+            init(1 /*retrieval*/, 0, dir.c_str(), 0x8000 /*don't exit*/) <= 0) {
+            error = "eSpeak-NG initialisation failed.";
+            return false;
+        }
+
+        Ort::SessionOptions options;
+        options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+        impl->session = std::make_unique<Ort::Session>(impl->env, L"models/tts/kokoro-v1.0.onnx", options);
+        impl_ = std::move(impl);
+        return true;
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+}
+
+std::string KokoroTts::Phonemize(const std::string& text, bool british) {
+    if (!impl_) return "";
+    impl_->set_voice(british ? "en-gb" : "en-us");
+    std::string out, clause;
+    auto flush = [&](char punctuation) {
+        const void* p = clause.c_str();
+        while (p && !clause.empty()) {
+            const char* ph = impl_->to_phonemes(&p, 1 /*UTF-8*/, 0x02 /*IPA*/);
+            if (ph && *ph) {
+                if (!out.empty() && out.back() != ' ') out += ' ';
+                out += ph;
+            }
+        }
+        clause.clear();
+        if (punctuation && !out.empty()) out += punctuation;
+    };
+    // eSpeak drops punctuation, which Kokoro uses for prosody, so re-insert it.
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        const bool boundary = std::strchr(".,!?;:", c) && (i + 1 == text.size() || text[i + 1] == ' ');
+        if (boundary) flush(c);
+        else clause += c;
+    }
+    flush(0);
+    return out;
+}
+
+std::vector<float> KokoroTts::Synthesize(const std::string& text, const std::string& voice, float speed) {
+    std::vector<float> pcm;
+    if (!impl_) return pcm;
+    const std::vector<float>* style = impl_->Style(voice);
+    if (!style) return pcm;
+
+    const std::string phonemes = Phonemize(text, !voice.empty() && voice[0] == 'b');
+    std::vector<int64_t> tokens{ 0 };
+    for (size_t i = 0; i < phonemes.size() && tokens.size() < 510;) {
+        auto it = impl_->vocab.find(NextCodepoint(phonemes, i));
+        if (it != impl_->vocab.end()) tokens.push_back(it->second);
+    }
+    const size_t count = tokens.size() - 1;
+    if (count == 0) return pcm;
+    tokens.push_back(0);
+
+    std::vector<float> row(style->begin() + (count - 1) * 256, style->begin() + count * 256);
+    float rate = (std::max)(0.5f, (std::min)(2.0f, speed));
+    const int64_t token_shape[2] = { 1, static_cast<int64_t>(tokens.size()) };
+    const int64_t style_shape[2] = { 1, 256 };
+    const int64_t speed_shape[1] = { 1 };
+    auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    Ort::Value inputs[3] = {
+        Ort::Value::CreateTensor<int64_t>(memory, tokens.data(), tokens.size(), token_shape, 2),
+        Ort::Value::CreateTensor<float>(memory, row.data(), row.size(), style_shape, 2),
+        Ort::Value::CreateTensor<float>(memory, &rate, 1, speed_shape, 1),
+    };
+    const char* in_names[3] = { "tokens", "style", "speed" };
+    Ort::AllocatorWithDefaultOptions allocator;
+    auto out_name = impl_->session->GetOutputNameAllocated(0, allocator);
+    const char* out_names[1] = { out_name.get() };
+    auto result = impl_->session->Run(Ort::RunOptions{ nullptr }, in_names, inputs, 3, out_names, 1);
+    const float* data = result[0].GetTensorData<float>();
+    pcm.assign(data, data + result[0].GetTensorTypeAndShapeInfo().GetElementCount());
+    return pcm;
+}
+
+SpeechEngine::SpeechEngine(WasapiAudioEngine& audio) : audio_(audio) {
+    worker_ = std::thread(&SpeechEngine::WorkerProc, this);
+}
+
+SpeechEngine::~SpeechEngine() {
+    quit_.store(true);
+    Stop();
+    cv_.notify_all();
+    if (worker_.joinable()) worker_.join();
+}
+
+void SpeechEngine::Speak(const std::string& text, const std::string& voice, float speed, const std::wstring& device) {
+    // One job per sentence so playback starts early and stops promptly.
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::string sentence;
+    for (size_t i = 0; i < text.size(); ++i) {
+        sentence += text[i];
+        const bool end = std::strchr(".!?\n", text[i]) && (i + 1 == text.size() || text[i + 1] == ' ' || text[i] == '\n');
+        if (end || (sentence.size() > 250 && text[i] == ' ') || i + 1 == text.size()) {
+            jobs_.push_back({ sentence, voice, speed, device });
+            sentence.clear();
+        }
+    }
+    busy_.store(!jobs_.empty());
+    cv_.notify_all();
+}
+
+void SpeechEngine::Stop() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    jobs_.clear();
+    generation_.fetch_add(1);
+}
+
+std::string SpeechEngine::LastError() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return error_;
+}
+
+void SpeechEngine::WorkerProc() {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    while (!quit_.load()) {
+        Job job;
+        unsigned generation = 0;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            if (jobs_.empty()) busy_.store(false);
+            cv_.wait(lock, [this] { return quit_.load() || !jobs_.empty(); });
+            if (quit_.load()) break;
+            job = std::move(jobs_.front());
+            jobs_.pop_front();
+            generation = generation_.load();
+        }
+        std::string error;
+        std::vector<float> pcm;
+        try {
+            if (tts_.Load(error)) pcm = tts_.Synthesize(job.text, job.voice, job.speed);
+        } catch (const std::exception& e) {
+            error = e.what();
+        }
+        if (!error.empty()) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            error_ = error;
+        }
+        if (generation == generation_.load() && !pcm.empty()) Play(pcm, job.device, generation);
+    }
+    CoUninitialize();
+}
+
+void SpeechEngine::Play(const std::vector<float>& pcm, const std::wstring& device_id, unsigned generation) {
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    ComPtr<IMMDevice> device;
+    ComPtr<IAudioClient> client;
+    ComPtr<IAudioRenderClient> render;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator)))) return;
+    if (device_id.empty() || device_id == L"default" || FAILED(enumerator->GetDevice(device_id.c_str(), &device))) {
+        if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device))) return;
+    }
+    if (FAILED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client))) return;
+
+    WAVEFORMATEX format{};
+    format.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
+    format.nChannels = 1;
+    format.nSamplesPerSec = KokoroTts::kSampleRate;
+    format.wBitsPerSample = 32;
+    format.nBlockAlign = 4;
+    format.nAvgBytesPerSec = KokoroTts::kSampleRate * 4;
+    const DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+    UINT32 capacity = 0;
+    if (FAILED(client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1000000 /*100 ms*/, 0, &format, nullptr)) ||
+        FAILED(client->GetBufferSize(&capacity)) || FAILED(client->GetService(IID_PPV_ARGS(&render))) ||
+        FAILED(client->Start())) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        error_ = "Could not open the output device.";
+        return;
+    }
+
+    auto& meter = audio_.OutputRingBuffer();
+    size_t pos = 0;
+    UINT32 padding = 0;
+    while (generation == generation_.load() && !quit_.load()) {
+        if (FAILED(client->GetCurrentPadding(&padding))) break;
+        if (pos >= pcm.size() && padding == 0) break;
+        const UINT32 frames = static_cast<UINT32>((std::min)(static_cast<size_t>(capacity - padding), pcm.size() - pos));
+        if (frames) {
+            BYTE* data = nullptr;
+            if (FAILED(render->GetBuffer(frames, &data))) break;
+            const float volume = audio_.GetOutputVolume();
+            float* out = reinterpret_cast<float*>(data);
+            for (UINT32 i = 0; i < frames; ++i) out[i] = pcm[pos + i] * volume;
+            meter.clear();
+            meter.write(out, frames);
+            render->ReleaseBuffer(frames, 0);
+            pos += frames;
+        }
+        Sleep(10);
+    }
+    client->Stop(); // barge-in: whatever is still buffered is discarded with the client
+    const float silence[128]{};
+    meter.clear();
+    meter.write(silence, 128);
+}
+
+} // namespace os1e

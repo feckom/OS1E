@@ -3,6 +3,7 @@
 #include "db.h"
 #include "audio_wasapi.h"
 #include "settings_window.h"
+#include "speech.h"
 #include "version.h"
 
 #include <windows.h>
@@ -57,7 +58,7 @@ public:
         audio_.SetInputGain(db_.GetSettingFloat("audio.input_gain", 1.0f));
         audio_.SetOutputVolume(db_.GetSettingFloat("audio.output_volume", 0.85f));
         audio_.Start(in_wide);
-        settings_win_ = std::make_unique<SettingsWindow>(db_, audio_, gpu_);
+        settings_win_ = std::make_unique<SettingsWindow>(db_, audio_, speech_, gpu_);
 
         if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory_.GetAddressOf()))) {
             return false;
@@ -158,9 +159,7 @@ private:
         }
         case WM_KEYDOWN:
             if (wParam == VK_ESCAPE || wParam == VK_SPACE) {
-                barge_in_.store(true);
-                state_.store(AssistantState::INTERRUPTED);
-                audio_.OutputRingBuffer().clear();
+                speech_.Stop();
             } else if (wParam == 'F' && !(lParam & (1 << 30))) { // ignore key auto-repeat
                 ToggleFullscreen();
             } else if (wParam == 'D' && !(lParam & (1 << 30))) {
@@ -179,9 +178,7 @@ private:
                 audio_.SetMicMuted(!audio_.IsMicMuted());
                 break;
             case IDM_STOP_SPEAKING:
-                barge_in_.store(true);
-                state_.store(AssistantState::INTERRUPTED);
-                audio_.OutputRingBuffer().clear();
+                speech_.Stop();
                 break;
             case IDM_ALWAYS_ON_TOP:
                 always_on_top_ = !always_on_top_;
@@ -422,10 +419,9 @@ private:
     Database db_;
     GpuTelemetry gpu_;
     WasapiAudioEngine audio_;
+    SpeechEngine speech_{ audio_ };
     std::unique_ptr<SettingsWindow> settings_win_;
 
-    std::atomic<AssistantState> state_{ AssistantState::IDLE };
-    std::atomic<bool> barge_in_{ false };
     bool always_on_top_ = true;
     bool fullscreen_ = false;
     RECT windowed_rect_{};

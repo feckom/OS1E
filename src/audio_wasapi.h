@@ -26,6 +26,7 @@ public:
     void SetOutputDevice(const std::wstring& device_id);
     void SetInputGain(float gain) { input_gain_.store(gain, std::memory_order_relaxed); }
     void SetOutputVolume(float vol) { output_volume_.store(vol, std::memory_order_relaxed); }
+    float GetOutputVolume() const { return output_volume_.load(std::memory_order_relaxed); }
     void SetMicMuted(bool muted) { mic_muted_.store(muted, std::memory_order_relaxed); }
     bool IsMicMuted() const { return mic_muted_.load(std::memory_order_relaxed); }
 

@@ -4,8 +4,8 @@
 *.log
 
 # Heavy binaries, CUDA/runtime DLLs, and model weights
-bin/*.exe
-bin/*.dll
+# bin/ holds fetched dependencies and build output only
+bin/*
 models/llm/*
 models/vad/*
 models/whisper/*

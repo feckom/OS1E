@@ -115,8 +115,9 @@ std::vector<std::wstring> EnumerateCameras() {
 
 } // namespace
 
-SettingsWindow::SettingsWindow(Database& db, WasapiAudioEngine& audio, const GpuTelemetry& gpu)
-    : db_(db), audio_(audio), gpu_(gpu) {}
+SettingsWindow::SettingsWindow(Database& db, WasapiAudioEngine& audio, SpeechEngine& speech,
+                               const GpuTelemetry& gpu)
+    : db_(db), audio_(audio), speech_(speech), gpu_(gpu) {}
 
 SettingsWindow::~SettingsWindow() {
     if (hwnd_ && IsWindow(hwnd_)) DestroyWindow(hwnd_);
@@ -164,7 +165,7 @@ void SettingsWindow::CreateWindowOnce(HWND parent) {
 
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     const UINT dpi = parent ? GetDpiForWindow(parent) : GetDpiForSystem();
-    RECT rc{ 0, 0, MulDiv(920, dpi, 96), MulDiv(640, dpi, 96) };
+    RECT rc{ 0, 0, MulDiv(920, dpi, 96), MulDiv(660, dpi, 96) };
     AdjustWindowRectExForDpi(&rc, style, FALSE, 0, dpi);
     const int w = rc.right - rc.left, h = rc.bottom - rc.top;
 
@@ -226,6 +227,7 @@ void SettingsWindow::LoadState() {
     vad_ = db_.GetSettingFloat("vad.threshold", 0.5f);
     gain_ = db_.GetSettingFloat("audio.input_gain", 1.0f);
     volume_ = db_.GetSettingFloat("audio.output_volume", 0.85f);
+    speed_ = db_.GetSettingFloat("tts.speed", 1.0f);
     aec_ = db_.GetSettingInt("audio.aec_enabled", 1) != 0;
     vision_ = db_.GetSettingInt("vision.enabled", 1) != 0;
     think_ = db_.GetSettingInt("llm.think_mode", 0) != 0;
@@ -352,10 +354,9 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     case WM_TIMER: {
         const float target = (std::min)(1.0f, audio_.GetMicRmsLevel() * 4.0f);
         const float next = mic_level_ + (target - mic_level_) * 0.5f;
-        const bool moved = std::fabs(next - mic_level_) > 0.002f;
         mic_level_ = next;
-        // Repaint for the live meter, or to track files arriving during a download.
-        if ((active_tab_ == 0 && moved) || (active_tab_ == 3 && downloading_)) Redraw();
+        // The audio page repaints every tick for the meter and the Test Voice/Stop label.
+        if (active_tab_ == 0 || (active_tab_ == 3 && downloading_)) Redraw();
         return 0;
     }
     case kMsgDownloadDone:
@@ -402,6 +403,7 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             db_.SetSetting("vad.threshold", WideToUtf8(Format(L"%.2f", vad_)));
             db_.SetSetting("audio.input_gain", WideToUtf8(Format(L"%.2f", gain_)));
             db_.SetSetting("audio.output_volume", WideToUtf8(Format(L"%.2f", volume_)));
+            db_.SetSetting("tts.speed", WideToUtf8(Format(L"%.2f", speed_)));
         }
         return 0;
     case WM_MOUSEWHEEL:
@@ -577,7 +579,7 @@ void SettingsWindow::DrawAudioPage() {
         audio_.SetOutputVolume(v);
     });
 
-    Card(428, 168, L"Voice & identity");
+    Card(428, 200, L"Voice & identity");
     Label(468, L"Kokoro voice");
     Select(3, 468, std::vector<std::wstring>(std::begin(kVoiceNames), std::end(kVoiceNames)), voice_sel_,
         [this](int i) {
@@ -590,6 +592,18 @@ void SettingsWindow::DrawAudioPage() {
     Toggle(550, aec_, [this]() {
         aec_ = !aec_;
         db_.SetSetting("audio.aec_enabled", aec_ ? "1" : "0");
+    });
+    Label(588, L"Speech speed");
+    Slider(588, speed_, 0.5f, 1.5f, Format(L"%.2fx", speed_), [this](float v) { speed_ = v; });
+    Button(Rect(width_ - 178, 24, 150, 32), speech_.IsSpeaking() ? L"Stop" : L"Test Voice", true, true, [this]() {
+        if (speech_.IsSpeaking()) {
+            speech_.Stop();
+            return;
+        }
+        SaveEdits();
+        const std::wstring device = out_sel_ > 0 ? out_devices_[out_sel_ - 1].id : L"default";
+        speech_.Speak("Hello, I am " + db_.GetActiveAssistantName() + ". This is how I sound.",
+            kVoiceIds[voice_sel_], speed_, device);
     });
 }
 

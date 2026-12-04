@@ -1,0 +1,64 @@
+#pragma once
+
+#include "ring_buffer.h"
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace os1e {
+
+class WasapiAudioEngine;
+
+// English text -> eSpeak-NG IPA -> Kokoro ONNX -> 24 kHz mono float.
+class KokoroTts {
+public:
+    static constexpr int kSampleRate = 24000;
+    KokoroTts();
+    ~KokoroTts();
+    bool Load(std::string& error); // paths are relative to the working directory
+    std::string Phonemize(const std::string& text, bool british);
+    std::vector<float> Synthesize(const std::string& text, const std::string& voice, float speed);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+// Background synthesis and playback queue with immediate barge-in.
+class SpeechEngine {
+public:
+    explicit SpeechEngine(WasapiAudioEngine& audio);
+    ~SpeechEngine();
+
+    void Speak(const std::string& text, const std::string& voice, float speed, const std::wstring& device_id);
+    void Stop(); // drops queued text and silences playback
+    bool IsSpeaking() const { return busy_.load(); }
+    std::string LastError();
+
+private:
+    struct Job {
+        std::string text, voice;
+        float speed = 1.0f;
+        std::wstring device;
+    };
+    void WorkerProc();
+    void Play(const std::vector<float>& pcm, const std::wstring& device, unsigned generation);
+
+    WasapiAudioEngine& audio_;
+    KokoroTts tts_;
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::deque<Job> jobs_;
+    std::string error_;
+    std::atomic<unsigned> generation_{ 0 }; // bumped by Stop()
+    std::atomic<bool> busy_{ false };
+    std::atomic<bool> quit_{ false };
+    std::thread worker_;
+};
+
+} // namespace os1e

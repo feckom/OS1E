@@ -3,6 +3,7 @@
 #include "db.h"
 #include "gpu_info.h"
 #include "audio_wasapi.h"
+#include "speech.h"
 #include <windows.h>
 #include <d2d1.h>
 #include <dwrite.h>
@@ -18,7 +19,8 @@ namespace os1e {
 // Changes are saved as soon as they are made.
 class SettingsWindow {
 public:
-    SettingsWindow(Database& db, WasapiAudioEngine& audio, const GpuTelemetry& gpu);
+    SettingsWindow(Database& db, WasapiAudioEngine& audio, SpeechEngine& speech,
+                   const GpuTelemetry& gpu);
     ~SettingsWindow();
 
     void Show(HWND parent, int initial_tab = -1);
@@ -80,6 +82,7 @@ private:
 
     Database& db_;
     WasapiAudioEngine& audio_;
+    SpeechEngine& speech_;
     GpuTelemetry gpu_;
 
     HWND hwnd_ = nullptr;
@@ -105,7 +108,7 @@ private:
     std::vector<AudioDeviceInfo> in_devices_, out_devices_;
     std::vector<std::wstring> cameras_;
     int in_sel_ = 0, out_sel_ = 0, voice_sel_ = 0, cam_sel_ = 0, trigger_sel_ = 0, filter_sel_ = 0;
-    float vad_ = 0.5f, gain_ = 1.0f, volume_ = 0.85f, mic_level_ = 0.0f;
+    float vad_ = 0.5f, gain_ = 1.0f, volume_ = 0.85f, speed_ = 1.0f, mic_level_ = 0.0f;
     bool aec_ = true, vision_ = true, think_ = false, autocommit_ = true;
 
     std::vector<MemoryRow> mem_rows_;

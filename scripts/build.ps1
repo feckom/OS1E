@@ -1,45 +1,62 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
+param([switch]$Test)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $PSScriptRoot
-$CacheBuild = Join-Path $Root ".cache\build"
+$Build = Join-Path $Root ".cache\build"
 $BinDir = Join-Path $Root "bin"
-New-Item -ItemType Directory -Force -Path $CacheBuild | Out-Null
-New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+New-Item -ItemType Directory -Force -Path $Build, $BinDir | Out-Null
 
-$VcVars = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
-$SqliteInc = "C:\Users\Operator\AppData\Local\Programs\Miniconda3\Library\include"
-$SqliteLib = "C:\Users\Operator\AppData\Local\Programs\Miniconda3\Library\lib\sqlite3.lib"
-$SqliteDll = "C:\Users\Operator\AppData\Local\Programs\Miniconda3\Library\bin\sqlite3.dll"
+& (Join-Path $PSScriptRoot "fetch_deps.ps1")
 
-if (Test-Path $SqliteDll) {
-    Copy-Item -Path $SqliteDll -Destination (Join-Path $BinDir "sqlite3.dll") -Force
-}
+# Locate MSVC through vswhere (works for any edition and install path).
+$VsWhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+if (-not (Test-Path $VsWhere)) { throw "Visual Studio Build Tools not found (vswhere.exe missing)." }
+$VsPath = & $VsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (-not $VsPath) { throw "No MSVC x64 toolset installed." }
+$VcVars = Join-Path $VsPath "VC\Auxiliary\Build\vcvars64.bat"
+$env:PATH = "$(Split-Path -Parent $VsWhere);$env:PATH"
 
 $Version = (Get-Content (Join-Path $Root "VERSION") -Raw).Trim()
-Set-Content -Path (Join-Path $CacheBuild "version.h") -Encoding ASCII -Value @(
+Set-Content -Path (Join-Path $Build "version.h") -Encoding ASCII -Value @(
     "#pragma once",
     "#define OS1E_NAME L`"OS1E`"",
     "#define OS1E_VERSION L`"$Version`""
 )
 
-$SrcFiles = @(
-    (Join-Path $Root "src\main.cpp"),
-    (Join-Path $Root "src\gpu_info.cpp"),
-    (Join-Path $Root "src\db.cpp"),
-    (Join-Path $Root "src\audio_wasapi.cpp"),
-    (Join-Path $Root "src\settings_window.cpp"),
-    (Join-Path $Root "src\tools.cpp")
-) -join '" "'
+$Sqlite = (Get-ChildItem (Join-Path $BinDir "sqlite") -Directory | Select-Object -First 1).FullName
+$Ort = Join-Path $BinDir "onnxruntime"
+$OrtInc = Join-Path $Ort "build\native\include"
+$OrtLib = Join-Path $Ort "runtimes\win-x64\native"
 
-$OutExe = Join-Path $BinDir "os1e.exe"
-$ResFile = Join-Path $CacheBuild "os1e.res"
-$ResSrc = Join-Path $Root "res\os1e.rc"
-$Cmd = "`"$VcVars`" && rc.exe /nologo /fo`"$ResFile`" `"$ResSrc`" && cl.exe /nologo /utf-8 /std:c++17 /O2 /EHsc /DUNICODE /D_UNICODE /I`"$SqliteInc`" /I`"$CacheBuild`" /Fo`"$CacheBuild\\`" /Fe`"$OutExe`" `"$SrcFiles`" /link `"$SqliteLib`" `"$ResFile`" /SUBSYSTEM:WINDOWS"
-
-cmd.exe /c $Cmd
-if ($LASTEXITCODE -ne 0) {
-    throw "Build failed with exit code $LASTEXITCODE"
+# Runtime files next to the executable.
+Copy-Item (Join-Path $OrtLib "*.dll") $BinDir -Force
+$Espeak = Join-Path $BinDir "espeak\eSpeak NG"
+Copy-Item (Join-Path $Espeak "libespeak-ng.dll") $BinDir -Force
+if (-not (Test-Path (Join-Path $BinDir "espeak-ng-data"))) {
+    Copy-Item (Join-Path $Espeak "espeak-ng-data") $BinDir -Recurse
 }
-Write-Host "Built $OutExe successfully." -ForegroundColor Green
+
+function Invoke-Msvc([string]$Command) {
+    cmd.exe /c "`"$VcVars`" >nul && $Command"
+    if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE" }
+}
+
+$SqliteObj = Join-Path $Build "sqlite3.obj"
+if (-not (Test-Path $SqliteObj)) {
+    Invoke-Msvc "cl.exe /nologo /c /O2 /MD /Fo`"$SqliteObj`" `"$Sqlite\sqlite3.c`""
+}
+$Common = "/nologo /utf-8 /std:c++17 /O2 /MD /EHsc /DUNICODE /D_UNICODE /DNOMINMAX /I`"$Sqlite`" /I`"$OrtInc`" /I`"$Build`" /I`"$Root\src`" /Fo`"$Build\\`""
+$Libs = "`"$SqliteObj`" `"$OrtLib\onnxruntime.lib`" ole32.lib user32.lib gdi32.lib"
+$Res = Join-Path $Build "os1e.res"
+$Src = (Get-ChildItem (Join-Path $Root "src\*.cpp") | ForEach-Object { "`"$($_.FullName)`"" }) -join " "
+Invoke-Msvc "rc.exe /nologo /fo`"$Res`" `"$Root\res\os1e.rc`" && cl.exe $Common /Fe`"$BinDir\os1e.exe`" $Src /link $Libs `"$Res`" /SUBSYSTEM:WINDOWS"
+Write-Host "Built $BinDir\os1e.exe" -ForegroundColor Green
+
+if ($Test) {
+    Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\tts_smoke.exe`" `"$Root\tests\tts_smoke.cpp`" `"$Root\src\speech.cpp`" `"$Root\src\audio_wasapi.cpp`" /link $Libs"
+    Push-Location $Root
+    try { & "$BinDir\tts_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "tts_smoke failed" } }
+    finally { Pop-Location }
+}
