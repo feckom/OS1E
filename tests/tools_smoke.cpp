@@ -227,6 +227,10 @@ int main() {
             Check(ParseCommand("Show help.").text == "help_on" && ParseCommand("Close debug").text == "debug_off" &&
                   help.find("\"show debug\"") != std::string::npos &&
                   tools.Execute("show_overlay", "{\"what\":\"debug_on\"}").ok && asked == "debug_on", "overlay commands");
+            Check(ParseCommand("Show time.").text == "time_on" && ParseCommand("hide the weather").text == "weather_off" &&
+                  ParseCommand("show date").kind == Command::Screen && ParseCommand("the time").kind == Command::Clock &&
+                  tools.Execute("set_screen", "{\"item\":\"date\",\"state\":\"on\"}").ok &&
+                  !tools.Execute("set_screen", "{\"item\":\"x\",\"state\":\"on\"}").ok, "screen commands");
             Check(parsed, "every registered phrase is understood");
             Check(listed, "help lists every command kind and shortcut");
             Check(KeyAction('H') == Action::Help && KeyAction('M') == Action::SoundMute && KeyAction('C') == Action::Camera && KeyAction(0x20) == Action::Stop && KeyAction(0) == Action::None,

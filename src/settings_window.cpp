@@ -38,7 +38,8 @@ constexpr float kLogRow = 22.0f;
 constexpr UINT kMsgDownloadDone = WM_APP + 1;
 constexpr UINT kMsgCameraDone = WM_APP + 21;
 
-const wchar_t* const kTabs[] = { L"Audio & Voice", L"Camera & Vision", L"Memory", L"Models", L"Advanced" };
+const char* const kScreenKeys[] = { "screen.time", "screen.date", "screen.weather" };
+const wchar_t* const kTabs[] = { L"Audio & Voice", L"Camera & Vision", L"Memory", L"Models", L"Advanced", L"Screen" };
 const char* const kVoiceIds[] = { "af_sky", "af_heart", "bf_emma", "am_michael", "bm_george" };
 const wchar_t* const kVoiceNames[] = { L"Sky  (af_sky)", L"Heart  (af_heart)", L"Emma  (bf_emma)",
                                        L"Michael  (am_michael)", L"George  (bm_george)" };
@@ -163,7 +164,7 @@ void SettingsWindow::Show(HWND parent, int initial_tab) {
     CreateWindowOnce(parent);
     if (!hwnd_) return;
     if (!IsWindowVisible(hwnd_)) LoadState();
-    SwitchTab(initial_tab >= 0 && initial_tab < 5 ? initial_tab : active_tab_);
+    SwitchTab(initial_tab >= 0 && initial_tab < 6 ? initial_tab : active_tab_);
     // The main window may be always-on-top; stay above it.
     SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
     SetForegroundWindow(hwnd_);
@@ -253,6 +254,7 @@ void SettingsWindow::LoadLabels() {
     assistant_name_ = Utf8ToWide(db_.GetActiveAssistantName());
     author_ = Utf8ToWide(db_.GetSetting("app.author", ""));
     captions_ = db_.GetSettingInt("ui.captions", 0) != 0; // T changes it from the main window
+    for (int i = 0; i < 3; ++i) screen_[i] = db_.GetSettingInt(kScreenKeys[i], 0) != 0; // voice changes them
 }
 
 void SettingsWindow::SaveEdits() {
@@ -1158,6 +1160,21 @@ void SettingsWindow::DrawAdvancedPage() {
     });
 }
 
+void SettingsWindow::DrawScreenPage() {
+    Card(72, 174, L"Always on screen, above the wave");
+    const wchar_t* const names[] = { L"Time", L"Date", L"Weather" };
+    const wchar_t* const hints[] = { L"\"show time\" / \"hide time\"", L"\"show date\" / \"hide date\"",
+        L"Uses the weather location in Advanced" };
+    for (int i = 0; i < 3; ++i) {
+        const float y = 112.0f + 42.0f * i;
+        Label(y, names[i], hints[i]);
+        Toggle(y, screen_[i], [this, i]() {
+            screen_[i] = !screen_[i];
+            db_.SetSetting(kScreenKeys[i], screen_[i] ? "1" : "0");
+        });
+    }
+}
+
 void SettingsWindow::DrawDropdownOverlay() {
     if (!drop_.id) return;
     const float item_h = 32.0f;
@@ -1213,7 +1230,7 @@ void SettingsWindow::Paint() {
     Fill(D2D1::RectF(0, 0, kSide, height_), kSidebar);
     Text(L"OS1E", Rect(24, 18, 160, 30), f_title_.Get(), kText);
     Text(assistant_name_, Rect(24, 46, 160, 20), f_small_.Get(), kMuted);
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 6; ++i) {
         const D2D1_RECT_F r = Rect(12, 86.0f + i * 42, kSide - 24, 36);
         const bool active = (i == active_tab_);
         if (active) {
@@ -1236,7 +1253,8 @@ void SettingsWindow::Paint() {
     case 1: DrawVisionPage(); break;
     case 2: DrawMemoryPage(); break;
     case 3: DrawModelsPage(); break;
-    default: DrawAdvancedPage(); break;
+    case 4: DrawAdvancedPage(); break;
+    default: DrawScreenPage(); break;
     }
     DrawDropdownOverlay();
 

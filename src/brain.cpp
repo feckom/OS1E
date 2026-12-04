@@ -664,6 +664,11 @@ bool Brain::HandleCommand(const std::string& utterance) {
     } else if (command.kind == Command::Overlay) {
         tool = "show_overlay";
         arguments = "{\"what\":\"" + command.text + "\"}";
+    } else if (command.kind == Command::Screen) {
+        tool = "set_screen";
+        const size_t split = command.text.find('_');
+        arguments = "{\"item\":\"" + command.text.substr(0, split) + "\",\"state\":\"" +
+            command.text.substr(split + 1) + "\"}";
     } else if (command.kind == Command::Dim) {
         tool = "dim_screen";
         arguments = "{}";

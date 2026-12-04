@@ -1,3 +1,5 @@
+#include "screen_info.h"
+#include <future>
 #include "log.h"
 #include "ring_buffer.h"
 #include "gpu_info.h"
@@ -283,7 +285,41 @@ public:
         lyrics_generate_ = db_.GetSettingInt("lyrics.generate", 1) != 0;
         lyrics_.SetGenerate(lyrics_generate_);
         idle_after_ = 60.0f * (std::max)(1, db_.GetSettingInt("ambient.idle_minutes", 5));
+        info_.time = db_.GetSettingInt("screen.time", 0) != 0;
+        info_.date = db_.GetSettingInt("screen.date", 0) != 0;
+        info_.weather = db_.GetSettingInt("screen.weather", 0) != 0;
         quote_every_ = 60.0f * (std::max)(5, db_.GetSettingInt("ambient.quote_minutes", 30));
+    }
+
+    // Fetched off the UI thread: every 15 minutes, a minute after a failure, at once for a new place.
+    void UpdateScreenWeather(float dt) {
+        weather_wait_ -= dt;
+        if (weather_job_.valid()) {
+            if (weather_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+            const WeatherNow now = weather_job_.get();
+            if (now.ok) {
+                info_.has_weather = true;
+                info_.code = now.code;
+                info_.celsius = now.celsius;
+                weather_age_ = 0.0f;
+            }
+            weather_wait_ = now.ok ? 900.0f : 60.0f;
+        }
+        weather_age_ += dt;
+        if (weather_age_ > 3600.0f) info_.has_weather = false; // too old to pass off as current
+        if (!info_.weather) return;
+        const std::string place = db_.GetSetting("weather.default_location", "");
+        if (place != weather_place_) {
+            weather_place_ = place;
+            info_.has_weather = false;
+            weather_wait_ = 0.0f;
+        }
+        if (place.empty() || weather_wait_ > 0.0f) return;
+        weather_job_ = std::async(std::launch::async, [this] {
+            WeatherNow now;
+            now.ok = screen_weather_.CurrentWeather(now.code, now.celsius);
+            return now;
+        });
     }
 
     // Rising tone for "on", falling for "off". Silent when off, at 0 volume or while quiet.
@@ -694,6 +730,7 @@ public:
                 listener_.Configure(db_.GetSettingFloat("vad.threshold", 0.5f),
                     db_.GetSettingInt("vad.trailing_silence_ms", 900));
             }
+            UpdateScreenWeather(dt); // real time, before the animation clamp
             if (dt > 0.05f) dt = 0.05f;
 
             SpeakHeld();
@@ -1404,6 +1441,11 @@ private:
 
         }
 
+        if (!show_debug_ && !show_help_) {
+            brush_->SetColor(Ink());
+            DrawScreenInfo(rt_.Get(), dwrite_.Get(), brush_.Get(), w, h, info_);
+        }
+
         // The overlay keeps clear of a caption strip and the pill, which are drawn above it.
         std::string words = caption_; // what was heard, then the reply
         if (words.empty() && speech_.Captions()) words = lyric_;
@@ -1554,6 +1596,16 @@ private:
     float morph_age_ = 0.0f;
     const wchar_t* visual_source_ = L"idle";
     std::atomic<bool> typing_{ false }; // read by the music thread
+    struct WeatherNow {
+        bool ok = false;
+        int code = 0;
+        float celsius = 0.0f;
+    };
+    ScreenInfo info_;
+    BuiltinTools screen_weather_{ db_ }; // used only by weather_job_
+    std::string weather_place_;
+    float weather_wait_ = 0.0f, weather_age_ = 0.0f;
+    std::future<WeatherNow> weather_job_; // last: its destructor waits for the job first
 };
 
 } // namespace os1e

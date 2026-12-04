@@ -89,6 +89,7 @@ private:
     void DragSelection();
     void DrawModelsPage();
     void DrawAdvancedPage();
+    void DrawScreenPage();
     void DrawDropdownOverlay();
 
     void Fill(const D2D1_RECT_F& r, UINT32 rgb, float radius = 0.0f, float alpha = 1.0f);
@@ -140,6 +141,7 @@ private:
     float cue_volume_ = 0.7f;
     float pause_ = 900.0f, vad_ = 0.5f, gain_ = 1.0f, volume_ = 0.85f, speed_ = 1.0f, turns_ = 14.0f, retention_ = 0.0f, mic_level_ = 0.0f;
     bool aec_ = true, vision_ = true, think_ = false, autocommit_ = true, auto_facts_ = true, expressive_ = false;
+    bool screen_[3] = {};
     bool cues_ = false, ambient_dim_ = true, night_dim_ = true, ambient_quotes_ = false;
 
     std::vector<MemoryRow> mem_rows_;

@@ -11,10 +11,10 @@ namespace os1e {
 
 struct Command {
     enum Kind { None, Note, Reminder, Quiet, Music, Clock, Captions, Cues, Volume, Tasks, Done, LastNote,
-                Backup, Dim, Mute, CueVolume, Overlay, About, Camera, Mic, KindCount };
+                Backup, Dim, Mute, CueVolume, Overlay, About, Camera, Mic, Screen, KindCount };
     Kind kind = None;
     // note or reminder text, music action, time | date | both, on | off (captions, cues, mute),
-    // volume up | down | percent, task text, or help_on | help_off | debug_on | debug_off
+    // volume up | down | percent, time_on | weather_off and the like (screen), task text, or help_on | help_off | debug_on | debug_off
     std::string text;
     int minutes = 0; // quiet
 };
@@ -111,6 +111,12 @@ inline const std::vector<Phrase>& Phrases() {
         { "Screen & Audio", C::Camera, "off", "turn off camera|turn off the camera|turn camera off|turn the camera off|disable camera|disable the camera|camera off", 1, "camera" },
         { "Screen & Audio", C::Camera, "on", "turn on camera|turn on the camera|turn camera on|turn the camera on|enable camera|enable the camera|camera on", 1, "camera" },
         { "Screen & Audio", C::Mic, "off", "mute mic|mute the mic|mute microphone|mute the microphone|turn off mic|turn off the mic|turn off microphone|turn off the microphone|disable microphone", 1, "microphone (unmute by hand)" },
+        { "Screen & Audio", C::Screen, "time_on", "show time|show the time", 1, "time on screen" },
+        { "Screen & Audio", C::Screen, "time_off", "hide time|hide the time", 1, "time on screen" },
+        { "Screen & Audio", C::Screen, "date_on", "show date|show the date", 1, "date on screen" },
+        { "Screen & Audio", C::Screen, "date_off", "hide date|hide the date", 1, "date on screen" },
+        { "Screen & Audio", C::Screen, "weather_on", "show weather|show the weather", 1, "weather on screen" },
+        { "Screen & Audio", C::Screen, "weather_off", "hide weather|hide the weather", 1, "weather on screen" },
         // Recognised so the model cannot claim to have done it; only typed text can reach this.
         { "Screen & Audio", C::Mic, "on", "unmute mic|unmute the mic|unmute microphone|unmute the microphone|turn on mic|turn on the mic|turn on microphone|turn on the microphone|enable microphone", 0, "microphone (unmute by hand)" },
 

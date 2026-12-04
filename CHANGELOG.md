@@ -424,3 +424,7 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 20:10] v0.2.56 (Changed) feat: longer pause and joining of continued speech
 - [2026-12-04 20:25] v0.2.57 (Changed) feat: hide mic line during speech, cue after replies
 - [2026-12-04 21:18] v0.2.58 (Fixed) fix: never speak echoed tool blocks or bare tool names
+- [2026-12-04 22:14] v0.2.59 (Changed) Fix TTS output device switching in SpeechEngine::Play
+- [2026-12-04 22:43] v0.2.60 (Added) feat: persistent time, date and weather on screen (show/hide commands, Screen settings tab); reopen the output device when it changes during playback
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>

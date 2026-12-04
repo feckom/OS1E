@@ -70,6 +70,8 @@ public:
 
     ToolResult GetCurrentDatetime(const std::string& part = "both"); // time | date | both
     ToolResult GetWeather(const std::string& location, int days);
+    // WMO weather code and temperature at the default location, for the screen.
+    bool CurrentWeather(int& code, float& celsius);
     ToolResult WebSearch(const std::string& query);
     ToolResult MemoryUpsertFact(const std::string& key, const std::string& value, long long source_episode = 0);
     // action: add | update | list
@@ -86,6 +88,9 @@ private:
     std::string Get(const wchar_t* host, const std::string& path, int timeout_ms = 6000);
     std::string Arg(const std::string& json, const char* name);
     Database& db_;
+    int current_code_ = 0;
+    float current_celsius_ = 0.0f;
+    bool has_current_ = false;
     std::string quotes_path_, quotes_session_;
     std::set<std::string> read_quotes_;
 };

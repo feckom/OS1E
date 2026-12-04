@@ -377,6 +377,17 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
         const bool on = Arg(args, "state") == "on";
         if (!db_.SetSetting("ui.captions", on ? "1" : "0")) result = { false, "Captions could not be changed." };
         else result = { true, on ? "Captions on." : "Captions off." };
+    } else if (name == "set_screen") { // the same settings the Settings window writes
+        const std::string item = Arg(args, "item");
+        const bool on = Arg(args, "state") == "on";
+        if ((item != "time" && item != "date" && item != "weather") ||
+            !db_.SetSetting("screen." + item, on ? "1" : "0")) {
+            result = { false, "The screen could not be changed." };
+        } else if (on && item == "weather" && db_.GetSetting("weather.default_location", "").empty()) {
+            result = { true, "Set a weather location in Settings to see the weather." };
+        } else {
+            result = { true, std::string(on ? "Showing the " : "Hiding the ") + item + "." };
+        }
     } else if (name == "set_audio_cues") {
         const bool on = Arg(args, "state") == "on";
         if (!db_.SetSetting("audio.cues", on ? "1" : "0")) result = { false, "Audio cues could not be changed." };
@@ -540,6 +551,9 @@ std::string BuiltinTools::FormatForecast(const std::string& json, const std::str
         return db_.Json("SELECT CASE WHEN json_valid(?1) THEN json_extract(?1, ?2) END;", { json, path });
     };
     if (get("$.current.temperature_2m").empty()) return "";
+    current_code_ = std::atoi(get("$.current.weather_code").c_str());
+    current_celsius_ = static_cast<float>(std::atof(get("$.current.temperature_2m").c_str()));
+    has_current_ = true;
     std::ostringstream out;
     out << "Weather for " << place << ". Now: " << WeatherText(std::atoi(get("$.current.weather_code").c_str()))
         << ", " << get("$.current.temperature_2m") << " C, feels like " << get("$.current.apparent_temperature")
@@ -595,6 +609,14 @@ ToolResult BuiltinTools::GetWeather(const std::string& location, int days) {
         return { false, "offline: there is no internet connection, so the weather cannot be checked." };
     }
     return { false, "Both weather services are unavailable right now." };
+}
+
+bool BuiltinTools::CurrentWeather(int& code, float& celsius) {
+    has_current_ = false;
+    if (!GetWeather("", 1).ok || !has_current_) return false; // the wttr.in fallback has no code
+    code = current_code_;
+    celsius = current_celsius_;
+    return true;
 }
 
 // DuckDuckGo's HTML page: each hit is an <a class="result__a"> followed by a result__snippet.
