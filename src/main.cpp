@@ -285,9 +285,9 @@ public:
     }
 
     // A short status line shown even with captions off; it also wakes the quiet screen.
-    void ShowStatus(const std::string& text) {
+    void ShowStatus(const std::string& text, float seconds = 2.5f) {
         status_text_ = text;
-        status_left_ = 2.5f;
+        status_left_ = seconds;
         quiet_for_ = 0.0f;
     }
 
@@ -313,6 +313,23 @@ public:
         }
         ShowStatus(text);
         return true;
+    }
+
+    // The wheel changes music volume only while a track is audibly playing.
+    void MusicWheel(int delta) {
+        if (!music_.IsPlaying() || TextMode() || show_help_ || show_debug_) {
+            wheel_rest_ = 0;
+            return;
+        }
+        const int step = WheelPercent(delta, wheel_rest_);
+        if (!step) return;
+        const int percent = (std::max)(0, (std::min)(100, static_cast<int>(music_volume_.load() * 100.0f + 0.5f) + step));
+        music_volume_.store(percent / 100.0f);
+        char text[32]{};
+        sprintf_s(text, "%.2f", percent / 100.0f);
+        db_.SetSetting("music.volume", text);
+        sprintf_s(text, "Volume: %d%%", percent);
+        ShowStatus(text, 1.2f);
     }
 
     // Handed from worker threads to the UI thread.
@@ -732,6 +749,7 @@ private:
         }
         case WM_MOUSEWHEEL:
             if (show_help_) help_scroll_ -= GET_WHEEL_DELTA_WPARAM(wParam) / 120.0f * 40.0f;
+            else MusicWheel(GET_WHEEL_DELTA_WPARAM(wParam));
             return 0;
         case WM_DPICHANGED: {
             const UINT dpi = HIWORD(wParam);
@@ -1342,6 +1360,7 @@ private:
     ULONGLONG mouse_used_at_ = 0;
     RECT windowed_rect_{};
     bool show_debug_ = false, show_help_ = false;
+    int wheel_rest_ = 0;
     float help_scroll_ = 0.0f, help_width_ = 0.0f, help_room_ = 0.0f, help_height_ = 0.0f;
     std::vector<ComPtr<IDWriteTextLayout>> help_columns_;
     float fps_ = 0.0f;

@@ -71,3 +71,4 @@ sound, camera, always on top, fullscreen, Memory Explorer, Settings and exit. `E
 
 `M` mutes OS1E sound and `Shift+M` the microphone. Double-click the window to toggle fullscreen.
 `C` (or the camera icon) switches the camera off; the choice is remembered and screen description still works.
+While music is playing, the mouse wheel changes its volume.

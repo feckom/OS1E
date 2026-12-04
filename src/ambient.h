@@ -44,6 +44,14 @@ inline bool IsFixedTheme(const std::string& setting) {
     }
     return false;
 }
+// Whole percent steps for a wheel movement: 5 per notch (120). `rest` keeps what is left over,
+// so touchpads and high-resolution wheels sending small deltas add up exactly.
+inline int WheelPercent(int delta, int& rest) {
+    rest += delta * 5;
+    const int percent = rest / 120;
+    rest -= percent * 120;
+    return percent;
+}
 inline int PaletteIndex(const std::string& id) {
     for (int i = 0; i < kPaletteCount; ++i) {
         if (id == Palettes()[i].id) return i;

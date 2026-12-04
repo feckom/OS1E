@@ -251,6 +251,12 @@ int main() {
             Check(tools.OfferedSchema().find("look_camera") != std::string::npos, "camera on again");
             tools.can_look = can;
         }
+        {
+            int rest = 0, total = 0;
+            const int notch = WheelPercent(120, rest), back = WheelPercent(-120, rest);
+            for (int i = 0; i < 8; ++i) total += WheelPercent(15, rest); // one notch in fine steps
+            Check(notch == 5 && back == -5 && total == 5 && rest == 0, "wheel volume steps");
+        }
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");
         const auto rise = ListeningCueWav(true, 1.0f), fall = ListeningCueWav(false, 1.0f);
