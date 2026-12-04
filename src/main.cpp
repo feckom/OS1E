@@ -379,7 +379,10 @@ public:
         else if (action == Action::Debug) ToggleDebug();
         else if (action == Action::Captions) ToggleCaptions();
         else if (action == Action::Fullscreen) ToggleFullscreen();
-        else if (action == Action::MuteMic) audio_.SetMicMuted(!audio_.IsMicMuted());
+        else if (action == Action::MuteMic) {
+            audio_.SetMicMuted(!audio_.IsMicMuted());
+            quiet_for_ = 0.0f; // show the line, dimmed when muted
+        }
         else if (action == Action::Stop) StopReply();
     }
 
@@ -708,7 +711,7 @@ private:
                 settings_win_->Show(hwnd_);
                 break;
             case IDM_MUTE_MIC:
-                audio_.SetMicMuted(!audio_.IsMicMuted());
+                Perform(Action::MuteMic);
                 break;
             case IDM_STOP_SPEAKING:
                 StopReply();
@@ -1112,11 +1115,11 @@ private:
         wave_time_ += dt * (1.0f - 0.7f * dim_) * (soft_left_ > 0.0f ? 0.35f : 1.0f);
         breath_phase_ += dt * (1.6f - 0.8f * dim_);
 
-        // Undisturbed music: the mic line and version label fade away. Any exchange brings them
-        // back at once, and they stay for a few seconds so short pauses do not flicker.
-        if (!music_.IsPlaying() || input || speech_.IsSpeaking()) quiet_for_ = 0.0f;
+        // While the mic is idle the mic line and version label fade away. Any exchange brings
+        // them back at once, and they stay for a few seconds so short pauses do not flicker.
+        if (input || speech_.IsSpeaking()) quiet_for_ = 0.0f;
         else quiet_for_ += dt;
-        const float shown = !music_.IsPlaying() || quiet_for_ < 3.0f ? 1.0f : 0.0f;
+        const float shown = quiet_for_ < 3.0f ? 1.0f : 0.0f;
         chrome_ += (shown - chrome_) * (std::min)(1.0f, dt * (shown > chrome_ ? 14.0f : 4.0f));
     }
 
