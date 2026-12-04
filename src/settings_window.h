@@ -50,6 +50,8 @@ private:
     void CreateWindowOnce(HWND parent);
     void LoadState();
     void SaveEdits();
+    void SaveSliders();
+    void LoadLabels(); // text that paint must not query the database for
     void SwitchTab(int tab);
     void RefreshMemoryList();
     void StartDownload();
@@ -119,7 +121,9 @@ private:
     int mem_sel_ = -1;
     int mem_scroll_ = 0;
 
-    bool downloading_ = false, camera_testing_ = false;
+    bool downloading_ = false, camera_testing_ = false, captions_ = false;
+    std::wstring assistant_name_, author_;
+    unsigned ticks_ = 0;
     std::thread camera_thread_;
     std::mutex camera_mutex_;
     std::wstring camera_note_;

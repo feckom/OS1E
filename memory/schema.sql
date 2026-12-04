@@ -66,7 +66,6 @@ CREATE TRIGGER IF NOT EXISTS episodes_au AFTER UPDATE OF transcript ON episodes 
     INSERT INTO episodes_fts(episodes_fts, rowid, transcript) VALUES ('delete', old.id, old.transcript);
     INSERT INTO episodes_fts(rowid, transcript) VALUES (new.id, new.transcript);
 END;
-INSERT INTO episodes_fts(episodes_fts) VALUES ('rebuild');
 CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(fact_key, fact_value, content='facts', content_rowid='id');
 CREATE TRIGGER IF NOT EXISTS facts_ai AFTER INSERT ON facts BEGIN
     INSERT INTO facts_fts(rowid, fact_key, fact_value) VALUES (new.id, new.fact_key, new.fact_value);
@@ -78,7 +77,6 @@ CREATE TRIGGER IF NOT EXISTS facts_au AFTER UPDATE OF fact_key, fact_value ON fa
     INSERT INTO facts_fts(facts_fts, rowid, fact_key, fact_value) VALUES ('delete', old.id, old.fact_key, old.fact_value);
     INSERT INTO facts_fts(rowid, fact_key, fact_value) VALUES (new.id, new.fact_key, new.fact_value);
 END;
-INSERT INTO facts_fts(facts_fts) VALUES ('rebuild');
 
 -- Default OS1E Settings
 INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
@@ -103,7 +101,7 @@ INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('vision.enabled', '1'),
     ('vision.device_id', 'auto'),
     ('vision.trigger_mode', 'on_demand'),
-    ('app.author', 'user@example.com'),
+    ('app.author', ''),
     ('audio.greet_on_startup', '0'),
     ('llm.think_mode', '0'),
     ('llm.history_turns', '14'),
@@ -113,5 +111,5 @@ INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('llm.context_size', '8192'),
     ('llm.gpu_layers', '99'),
     ('gpu.min_vram_mb', '8192'),
-    ('weather.default_location', 'Your City'),
+    ('weather.default_location', ''),
     ('git.auto_commit', '1');

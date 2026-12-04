@@ -8,6 +8,24 @@
 
 namespace os1e {
 
+// First max_bytes of a UTF-8 string, never splitting a character.
+inline std::string Utf8Prefix(const std::string& s, size_t max_bytes) {
+    if (s.size() <= max_bytes) return s;
+    size_t end = max_bytes;
+    while (end > 0 && (static_cast<unsigned char>(s[end]) & 0xC0) == 0x80) --end;
+    return s.substr(0, end);
+}
+
+// For "LIKE ? ESCAPE '\\'": the text matches literally.
+inline std::string LikeContains(const std::string& s) {
+    std::string out = "%";
+    for (char c : s) {
+        if (c == '%' || c == '_' || c == '\\') out += '\\';
+        out += c;
+    }
+    return out + "%";
+}
+
 struct MemoryRow {
     std::string table_name;
     std::string id;
@@ -39,6 +57,9 @@ public:
     std::vector<std::vector<std::string>> Query(const std::string& sql, const std::vector<std::string>& params = {});
     // First column of the first row, or empty.
     std::string Json(const std::string& sql, const std::vector<std::string>& params);
+    // For writes: true only if the whole statement succeeded.
+    bool Run(const std::string& sql, const std::vector<std::string>& params = {});
+    std::string LastError();
 
     // Removes deleted text from the search index, WAL and database file.
     bool Compact();
@@ -58,7 +79,11 @@ public:
     bool Vacuum();
 
 private:
+    bool Step(const std::string& sql, const std::vector<std::string>& params,
+              std::vector<std::vector<std::string>>* rows); // mutex_ held
+    void Failed(const char* what);                              // mutex_ held
     sqlite3* db_ = nullptr;
+    std::string error_;
     std::mutex mutex_;
     std::string session_id_;
     std::atomic<unsigned> purges_{ 0 };

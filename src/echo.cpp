@@ -39,8 +39,18 @@ void EchoCore::Process(const float* mic, const float* reference, float* out) {
     for (int i = 0; i < kFrame; ++i) out[i] = o[i] / 32767.0f;
 }
 
-void EchoCanceller::Start(std::function<std::wstring()> output_device) {
-    device_ = std::move(output_device);
+void EchoCanceller::SetOutputDevice(const std::wstring& device) {
+    std::lock_guard<std::mutex> lock(device_mutex_);
+    device_ = device;
+}
+
+std::wstring EchoCanceller::Device() {
+    std::lock_guard<std::mutex> lock(device_mutex_);
+    return device_;
+}
+
+void EchoCanceller::Start(const std::wstring& output_device) {
+    SetOutputDevice(output_device);
     quit_.store(false);
     thread_ = std::thread(&EchoCanceller::ThreadProc, this);
 }
@@ -61,8 +71,19 @@ void EchoCanceller::Process(std::vector<float>& block, unsigned long long qpc) {
         was_active_ = true;
     }
     // Follow the timestamps, but ignore their jitter so the filter sees a steady delay.
-    const long long at = static_cast<long long>(qpc * 16 / 10000) - static_cast<long long>(pending_.size());
-    if (std::llabs(at - read_) > 320) read_ = at;
+    // Missing or backwards timestamps leave the cursor running on sample count.
+    if (qpc && qpc >= last_mic_qpc_) {
+        last_mic_qpc_ = qpc;
+        const long long now = static_cast<long long>(qpc * 16 / 10000);
+        const long long expected = read_ + static_cast<long long>(pending_.size());
+        const long long gap = now - expected;
+        if (std::llabs(gap) > 320) {
+            // A jump (mute, device change, sleep): buffered samples are stale.
+            if (gap > 16000) core_.Reset();
+            pending_.clear();
+            read_ = now;
+        }
+    }
     pending_.insert(pending_.end(), block.begin(), block.end());
     block.clear();
     size_t used = 0;
@@ -85,7 +106,7 @@ void EchoCanceller::Process(std::vector<float>& block, unsigned long long qpc) {
 
 void EchoCanceller::WriteReference(const float* samples, size_t count, long long at) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (std::llabs(at - written_) <= 320) at = written_;
+    if (at < 0 || std::llabs(at - written_) <= 320) at = written_;
     // Loopback delivers nothing during silence: zero the gap.
     for (long long n = (std::max)(written_, at - kRing); n < at; ++n) ring_[n % kRing] = 0.0f;
     for (size_t i = 0; i < count; ++i) ring_[(at + i) % kRing] = samples ? samples[i] : 0.0f;
@@ -98,7 +119,8 @@ void EchoCanceller::ThreadProc() {
         restart_.store(false);
         if (!enabled_.load()) { Sleep(100); continue; }
 
-        const std::wstring id = device_();
+        const std::wstring id = Device();
+        last_ref_qpc_ = 0;
         ComPtr<IMMDeviceEnumerator> devices;
         ComPtr<IMMDevice> device;
         ComPtr<IAudioClient> client;
@@ -115,7 +137,7 @@ void EchoCanceller::ThreadProc() {
         if (!open) { Sleep(500); continue; }
 
         referencing_.store(true);
-        while (!quit_.load() && !restart_.load() && enabled_.load() && device_() == id) {
+        while (!quit_.load() && !restart_.load() && enabled_.load() && Device() == id) {
             UINT32 packet = 0;
             HRESULT hr = capture->GetNextPacketSize(&packet);
             while (SUCCEEDED(hr) && packet) {
@@ -125,8 +147,14 @@ void EchoCanceller::ThreadProc() {
                 UINT64 qpc = 0;
                 hr = capture->GetBuffer(&data, &frames, &flags, nullptr, &qpc);
                 if (FAILED(hr)) break;
+                // Untrustworthy timestamps continue the timeline instead of corrupting it.
+                long long at = -1;
+                if (!(flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) && qpc >= last_ref_qpc_) {
+                    last_ref_qpc_ = qpc;
+                    at = static_cast<long long>(qpc * 16 / 10000);
+                }
                 WriteReference((flags & AUDCLNT_BUFFERFLAGS_SILENT) ? nullptr : reinterpret_cast<const float*>(data),
-                    frames, static_cast<long long>(qpc * 16 / 10000));
+                    frames, at);
                 capture->ReleaseBuffer(frames);
                 hr = capture->GetNextPacketSize(&packet);
             }

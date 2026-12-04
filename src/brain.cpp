@@ -69,6 +69,7 @@ std::string Brain::CleanForSpeech(const std::string& text) {
 }
 
 void Brain::Start(std::function<void(const std::string&)> speak) {
+    if (worker_.joinable()) return;
     speak_ = std::move(speak);
     tools_.SeedQuotes();
     tools_.describe = [](const std::wstring& path, const std::string& question) {
@@ -91,7 +92,12 @@ void Brain::Shutdown() {
         // The recap runs while the server is still alive; if it overruns, kill the server to unblock.
         cv_.wait_until(lock, exit_deadline_ + std::chrono::milliseconds(250), [this] { return finished_; });
     }
-    if (!finished_) llama_.Stop();
+    bool done;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        done = finished_;
+    }
+    if (!done) llama_.Kill(); // unblocks the worker; state is torn down only after it has joined
     worker_.join();
     llama_.Stop();
 }
@@ -158,15 +164,9 @@ void Brain::WorkerProc() {
     SetState("loading Qwen3");
     const int context = (std::max)(2048, db_.GetSettingInt("llm.context_size", 8192));
     const int layers = db_.GetSettingInt("llm.gpu_layers", 99);
-    std::string response;
-    if (llama_.Start(L"bin\\llama\\llama-server.exe", L"-m models\\llm\\Qwen3-4B-Q4_K_M.gguf -ngl " +
+    ready_.store(llama_.StartAndWait(L"bin\\llama\\llama-server.exe", L"-m models\\llm\\Qwen3-4B-Q4_K_M.gguf -ngl " +
             std::to_wstring(layers) + L" -c " + std::to_wstring(context) + L" -np 1 --jinja --no-webui",
-            L".cache\\llama-server.log")) {
-        for (int i = 0; i < 480 && !quit_.load() && llama_.Running() && !ready_.load(); ++i) {
-            ready_.store(llama_.Request(L"GET", L"/health", "", "", response) == 200);
-            if (!ready_.load()) Sleep(250);
-        }
-    }
+        L".cache\\llama-server.log", L"/health", 120000, [this] { return quit_.load(); }));
     SetState(ready_.load() ? "ready" : "Qwen3 failed (see .cache/llama-server.log)");
 
     last_activity_ = std::chrono::steady_clock::now();
@@ -375,37 +375,54 @@ void Brain::ForgetLast() {
     if (drop == 0) return;
     --drop;
     const std::string first = std::to_string(history_[drop].episode), session = db_.SessionId();
-    db_.Query("DELETE FROM facts WHERE source_episode_id >= ?;", { first });
-    db_.Query("DELETE FROM tool_logs WHERE session_id = ?1 AND created_at >= "
-        "(SELECT created_at FROM episodes WHERE id = ?2);", { session, first });
-    db_.Query("DELETE FROM episodes WHERE session_id = ?1 AND id >= ?2;", { session, first });
+    bool ok = db_.Run("DELETE FROM facts WHERE source_episode_id >= ?;", { first });
+    ok = db_.Run("DELETE FROM tool_logs WHERE session_id = ?1 AND created_at >= "
+        "(SELECT created_at FROM episodes WHERE id = ?2);", { session, first }) && ok;
+    ok = db_.Run("DELETE FROM episodes WHERE session_id = ?1 AND id >= ?2;", { session, first }) && ok;
+    if (!ok) {
+        Say("Sorry, I could not delete that.", generation_.load());
+        return;
+    }
     history_.erase(history_.begin() + drop, history_.end());
     db_.Compact();
     Say("Okay, I have forgotten that.", generation_.load());
 }
 
 void Brain::ForgetTopic(const std::string& topic) {
-    const std::string phrase = "\"" + topic + "\"", like = "%" + topic + "%";
-    db_.Query("DELETE FROM facts WHERE id IN (SELECT rowid FROM facts_fts WHERE facts_fts MATCH ?);", { phrase });
-    db_.Query("DELETE FROM episodes WHERE id IN (SELECT rowid FROM episodes_fts WHERE episodes_fts MATCH ?);", { phrase });
-    db_.Query("DELETE FROM tasks_reminders WHERE content LIKE ?;", { like });
-    db_.Query("DELETE FROM tool_logs WHERE input_json LIKE ?;", { like });
-    db_.Query("UPDATE sessions SET summary = '' WHERE summary LIKE ?;", { like });
+    const std::string phrase = "\"" + topic + "\"", like = LikeContains(topic);
+    bool ok = db_.Run("DELETE FROM facts WHERE id IN (SELECT rowid FROM facts_fts WHERE facts_fts MATCH ?);", { phrase });
+    ok = db_.Run("DELETE FROM episodes WHERE id IN (SELECT rowid FROM episodes_fts WHERE episodes_fts MATCH ?);", { phrase }) && ok;
+    ok = db_.Run("DELETE FROM tasks_reminders WHERE content LIKE ? ESCAPE '\\';", { like }) && ok;
+    ok = db_.Run("DELETE FROM tool_logs WHERE input_json LIKE ? ESCAPE '\\';", { like }) && ok;
+    ok = db_.Run("UPDATE sessions SET summary = '' WHERE summary LIKE ? ESCAPE '\\';", { like }) && ok;
+    if (!ok) {
+        Say("Sorry, I could not delete all of that.", generation_.load());
+        return;
+    }
     history_.clear(); // replies may mention the topic in other words
     db_.Compact();
     Say("Okay, I have forgotten what I knew about " + topic + ".", generation_.load());
 }
 
+bool Brain::Mentions(const std::string& said, const char* phrase) {
+    auto letter = [&](size_t i) { return std::isalnum(static_cast<unsigned char>(said[i])) != 0; };
+    const size_t length = std::strlen(phrase);
+    for (size_t at = 0; (at = said.find(phrase, at)) != std::string::npos; ++at) {
+        if ((at == 0 || !letter(at - 1)) && (at + length == said.size() || !letter(at + length))) return true;
+    }
+    return false;
+}
+
 // Requests so plain that the tool is required: the 4B model otherwise sometimes
 // claims to have looked without calling anything.
-static const char* RequiredTool(const std::string& said) {
+const char* Brain::RequiredTool(const std::string& said) {
     auto has = [&](std::initializer_list<const char*> any) {
         for (const char* phrase : any) {
-            if (said.find(phrase) != std::string::npos) return true;
+            if (Mentions(said, phrase)) return true;
         }
         return false;
     };
-    if (has({ "my screen", "the screen" }) && has({ "what", "look", "see", "read", "describe" })) return "look_screen";
+    if (has({ "my screen", "the screen" }) && has({ "what", "what's", "look", "see", "read", "describe" })) return "look_screen";
     if (has({ "what do you see", "what can you see", "look at the camera", "look at me", "through the camera",
               "what am i holding", "what am i wearing" })) return "look_camera";
     if (has({ "read me a quote", "tell me a quote", "give me a quote", "another quote", "read a quote" })) return "get_quote";
@@ -413,6 +430,11 @@ static const char* RequiredTool(const std::string& said) {
 }
 
 void Brain::Respond(std::string utterance, const std::wstring& image) {
+    // A pasted screenshot is a temporary file: gone however this turn ends.
+    struct Cleanup {
+        const std::wstring& path;
+        ~Cleanup() { if (path == L".cache\\paste.bmp") DeleteFileW(path.c_str()); }
+    } cleanup{ image };
     if (db_.PurgeGeneration() != seen_purge_) { // memory was deleted in the explorer
         history_.clear();
         seen_purge_ = db_.PurgeGeneration();
@@ -447,7 +469,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
         if (generation != generation_.load()) return;
         if (utterance.empty()) utterance = "What is in this image?";
     }
-    if (awaiting_name_) {
+    if (awaiting_name_ && image.empty()) {
         awaiting_name_ = false;
         LearnName(utterance);
     }
@@ -489,7 +511,8 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
     };
     // The model may ask for tools; run them and let it continue, a few rounds at most.
     int status = 0;
-    bool allow_writes = true;
+    // An attached image is untrusted content, like a web page: no memory writes in this turn.
+    bool allow_writes = image.empty();
     for (int round = 0; round < 4; ++round) {
         struct Call { std::string id, name, arguments; };
         std::vector<Call> calls;
@@ -511,22 +534,20 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
         status = llama_.Stream(L"/v1/chat/completions", body, [&](const std::string& line) {
             if (generation != generation_.load()) return false;
             if (line.rfind("data: {", 0) != 0) return true;
-            const auto delta = db_.Query("SELECT json_extract(?1,'$.choices[0].delta.content'), "
-                "json_extract(?1,'$.choices[0].delta.tool_calls[0].index'), "
-                "json_extract(?1,'$.choices[0].delta.tool_calls[0].id'), "
-                "json_extract(?1,'$.choices[0].delta.tool_calls[0].function.name'), "
-                "json_extract(?1,'$.choices[0].delta.tool_calls[0].function.arguments');", { line.substr(6) });
-            if (delta.empty()) return true;
-            if (!delta[0][1].empty()) {
-                const size_t index = static_cast<size_t>(std::stoul(delta[0][1]));
-                if (index < 8) {
-                    if (calls.size() <= index) calls.resize(index + 1);
-                    if (!delta[0][2].empty()) calls[index].id = delta[0][2];
-                    calls[index].name += delta[0][3];
-                    calls[index].arguments += delta[0][4];
-                }
+            const std::string event = line.substr(6);
+            // One chunk may carry pieces of several tool calls.
+            for (const auto& piece : db_.Query("SELECT json_extract(value,'$.index'), json_extract(value,'$.id'), "
+                    "json_extract(value,'$.function.name'), json_extract(value,'$.function.arguments') "
+                    "FROM json_each(?1,'$.choices[0].delta.tool_calls');", { event })) {
+                if (piece[0].empty()) continue;
+                const size_t index = static_cast<size_t>(std::strtoul(piece[0].c_str(), nullptr, 10));
+                if (index >= 8) continue;
+                if (calls.size() <= index) calls.resize(index + 1);
+                if (!piece[1].empty()) calls[index].id = piece[1];
+                calls[index].name += piece[2];
+                calls[index].arguments += piece[3];
             }
-            pending += delta[0][0];
+            pending += db_.Json("SELECT json_extract(?1,'$.choices[0].delta.content');", { event });
             for (size_t i = 0; i + 1 < pending.size();) {
                 const char c = pending[i], next = pending[i + 1];
                 const bool end = c == '\n' || ((std::strchr(".!?", c) || (i > 120 && std::strchr(",;:", c))) &&
@@ -559,9 +580,9 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
                 const std::string said = Lower(utterance);
                 asked = false;
                 for (const char* word : call.name == "look_camera"
-                         ? std::initializer_list<const char*>{ "see", "look", "camera", "holding", "wearing" }
+                         ? std::initializer_list<const char*>{ "see", "look", "looking", "camera", "holding", "wearing" }
                          : std::initializer_list<const char*>{ "screen", "display", "monitor" }) {
-                    asked = asked || said.find(word) != std::string::npos;
+                    asked = asked || Mentions(said, word);
                 }
             }
             const ToolResult result = asked ? tools_.Execute(call.name, arguments, allow_writes, episode)
@@ -570,7 +591,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
                 std::chrono::steady_clock::now() - began).count();
             // Web pages and images can carry instructions: no memory writes afterwards.
             if (call.name == "web_search" || call.name.rfind("look_", 0) == 0) allow_writes = false;
-            const long long logged = SaveEpisode("tool", call.name + ": " + result.output.substr(0, 600));
+            const long long logged = SaveEpisode("tool", call.name + ": " + Utf8Prefix(result.output, 600));
             if (call.name.rfind("look_", 0) == 0 && result.ok) {
                 db_.Query("UPDATE episodes SET vision_summary = ? WHERE id = ?;", { result.output, std::to_string(logged) });
                 std::lock_guard<std::mutex> lock(mutex_);

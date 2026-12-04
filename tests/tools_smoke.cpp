@@ -55,6 +55,7 @@ int main() {
           tools.Execute("get_quote", "{\"filter\":\"mine\"}").output == "Stay curious That was said by Me.",
         "add and filter a quote, plain text");
 
+    db.SetSetting("weather.default_location", "London");
     {
         BuiltinTools broken(db, ".cache/tools_test/quotes.md");
         broken.fetch = [](const wchar_t* host, const std::string&, int) {
@@ -70,10 +71,20 @@ int main() {
         Check(!none.ok && none.output.rfind("offline", 0) == 0, "offline status when nothing answers");
         Check(broken.Execute("check_online", "{}").output.rfind("offline", 0) == 0, "check_online offline");
     }
+    db.SetSetting("weather.default_location", "");
+    Check(!tools.Execute("get_weather", "{}").ok, "no default location asks for a city");
+    db.SetSetting("weather.default_location", "London");
+    Check(Utf8Prefix("a\xC3\xA9z", 2) == "a", "utf-8 safe truncation");
+    Check(tools.Execute("memory_manage_task", "{\"action\":\"add\",\"content\":\"feed cat\"}").ok &&
+          !tools.Execute("memory_manage_task", "{\"action\":\"update\",\"content\":\"%\",\"status\":\"done\"}").ok,
+        "percent is not a wildcard");
+    Check(!db.Run("INSERT INTO no_such_table VALUES (1);") && !db.LastError().empty(), "write errors surface");
+    Check(BuiltinTools::ParseSearchResults("<a class=\"result__a\" href=\"//x/?uddg=a%zz\">T</a>").find("a%zz") !=
+        std::string::npos, "bad hex escape kept");
     Check(tools.Execute("check_online", "{}").output.rfind("online", 0) == 0, "check_online online");
     const ToolResult weather = tools.Execute("get_weather", "{}");
     printf("  %s\n", weather.output.substr(0, 220).c_str());
-    Check(weather.ok && Has(weather.output, "Your City"), "live weather");
+    Check(weather.ok && Has(weather.output, "London"), "live weather");
     const ToolResult search = tools.Execute("web_search", "{\"query\":\"Eiffel Tower height\"}");
     printf("  %s\n", search.output.substr(0, 400).c_str());
     Check(search.ok && Has(search.output, "http"), "live web search");

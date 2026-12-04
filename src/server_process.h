@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <functional>
+#include <mutex>
 #include <string>
 
 namespace os1e {
@@ -13,6 +14,11 @@ public:
     ~ServerProcess() { Stop(); }
     // `args` must not contain --host/--port; they are appended here.
     bool Start(const std::wstring& exe, const std::wstring& args, const std::wstring& log_path);
+    // Start() plus waiting for GET health_path to answer 200. Retries once with a new port
+    // if the child exits early (for example because the port was taken meanwhile).
+    bool StartAndWait(const std::wstring& exe, const std::wstring& args, const std::wstring& log_path,
+                      const wchar_t* health_path, int timeout_ms, const std::function<bool()>& cancelled);
+    void Kill(); // safe from another thread: ends the child so blocked requests return
     void Stop();
     bool Running() const;
     int Port() const { return port_; }
@@ -24,6 +30,7 @@ public:
                const std::function<bool(const std::string&)>& on_line) const;
 
 private:
+    std::mutex handles_; // Kill() against Start()/Stop()
     HANDLE job_ = nullptr;
     HANDLE process_ = nullptr;
     int port_ = 0;

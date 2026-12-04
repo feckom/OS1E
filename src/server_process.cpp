@@ -3,6 +3,7 @@
 #include "server_process.h"
 #include <winhttp.h>
 #include <algorithm>
+#include <vector>
 
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "winhttp.lib")
@@ -31,48 +32,76 @@ int FreeLoopbackPort() {
 
 bool ServerProcess::Start(const std::wstring& exe, const std::wstring& args, const std::wstring& log_path) {
     Stop();
+    std::lock_guard<std::mutex> lock(handles_);
     port_ = FreeLoopbackPort();
     if (!port_) return false;
 
     job_ = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if (!job_ || !SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
-        Stop();
-        return false;
-    }
+    if (!job_ || !SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) return false;
 
     SECURITY_ATTRIBUTES inherit{ sizeof(inherit), nullptr, TRUE };
     HANDLE log = CreateFileW(log_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS, 0, nullptr);
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    if (log != INVALID_HANDLE_VALUE) {
-        si.dwFlags = STARTF_USESTDHANDLES;
-        si.hStdOutput = si.hStdError = log;
+
+    // The child inherits the log handle and nothing else.
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof(si);
+    SIZE_T bytes = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+    std::vector<char> storage(bytes);
+    auto* list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+    bool listed = log != INVALID_HANDLE_VALUE && InitializeProcThreadAttributeList(list, 1, 0, &bytes);
+    const bool restricted = listed && UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+        &log, sizeof(log), nullptr, nullptr);
+    if (restricted) {
+        si.lpAttributeList = list;
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = log;
     }
     std::wstring command = L"\"" + exe + L"\" " + args + L" --host 127.0.0.1 --port " + std::to_wstring(port_);
     PROCESS_INFORMATION pi{};
     // Suspended until it is inside the job, so it can never be orphaned.
-    const BOOL ok = CreateProcessW(nullptr, &command[0], nullptr, nullptr, TRUE,
-        CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &si, &pi);
+    const BOOL ok = CreateProcessW(nullptr, &command[0], nullptr, nullptr, restricted ? TRUE : FALSE,
+        CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &si.StartupInfo, &pi);
+    if (listed) DeleteProcThreadAttributeList(list);
     if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
-    if (!ok) {
-        Stop();
+    if (!ok) return false;
+    if (!AssignProcessToJobObject(job_, pi.hProcess)) {
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
         return false;
     }
     process_ = pi.hProcess;
-    if (!AssignProcessToJobObject(job_, process_)) {
-        TerminateProcess(process_, 1);
-        CloseHandle(pi.hThread);
-        Stop();
-        return false;
-    }
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     return true;
 }
 
+bool ServerProcess::StartAndWait(const std::wstring& exe, const std::wstring& args, const std::wstring& log_path,
+                                 const wchar_t* health_path, int timeout_ms, const std::function<bool()>& cancelled) {
+    std::string response;
+    for (int attempt = 0; attempt < 2 && !cancelled(); ++attempt) {
+        if (!Start(exe, args, log_path)) continue;
+        const ULONGLONG start = GetTickCount64();
+        while (!cancelled() && Running() && GetTickCount64() - start < static_cast<ULONGLONG>(timeout_ms)) {
+            if (Request(L"GET", health_path, "", "", response, 2000) == 200) return true;
+            Sleep(200);
+        }
+        // Only an early exit is worth a second try.
+        if (Running() || GetTickCount64() - start > 5000) break;
+    }
+    return false;
+}
+
+void ServerProcess::Kill() {
+    std::lock_guard<std::mutex> lock(handles_);
+    if (job_) TerminateJobObject(job_, 0);
+}
+
 void ServerProcess::Stop() {
+    std::lock_guard<std::mutex> lock(handles_);
     if (job_) {
         TerminateJobObject(job_, 0);
         CloseHandle(job_);

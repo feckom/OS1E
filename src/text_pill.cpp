@@ -25,6 +25,7 @@ bool SaveDib(HANDLE dib) {
     file.bfType = 0x4D42;
     file.bfOffBits = sizeof(file) + offset;
     file.bfSize = sizeof(file) + size;
+    CreateDirectoryW(L".cache", nullptr);
     HANDLE out = CreateFileW(kPasteFile, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     DWORD written = 0;
     const bool ok = out != INVALID_HANDLE_VALUE && WriteFile(out, &file, sizeof(file), &written, nullptr) &&
@@ -51,6 +52,7 @@ bool TextPill::Char(HWND, wchar_t c) {
 }
 
 void TextPill::Escape() {
+    if (image_ == kPasteFile) DeleteFileW(kPasteFile); // discarded without being sent
     text_.clear();
     image_.clear();
 }
@@ -100,6 +102,7 @@ void TextPill::Take(std::string& text, std::wstring& image) {
     text.assign(n, '\0');
     if (n) WideCharToMultiByte(CP_UTF8, 0, text_.c_str(), static_cast<int>(text_.size()), &text[0], n, nullptr, nullptr);
     image = image_;
+    image_.clear(); // the receiver deletes a pasted file after reading it
     Escape();
 }
 
@@ -113,21 +116,24 @@ bool TextPill::OnAttachButton(float x, float y) const {
 
 void TextPill::Draw(ID2D1RenderTarget* target, IDWriteTextFormat* font, float width, float height, bool caret) {
     rect_ = D2D1::RectF(width * 0.18f, height * 0.76f - 20.0f, width * 0.82f, height * 0.76f + 20.0f);
-    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
-    const D2D1_COLOR_F cream = D2D1::ColorF(0.953f, 0.875f, 0.824f);
-    target->CreateSolidColorBrush(cream, brush.GetAddressOf());
+    if (target != brush_target_ || !brush_) {
+        brush_.Reset();
+        target->CreateSolidColorBrush(D2D1::ColorF(0.953f, 0.875f, 0.824f), brush_.GetAddressOf());
+        brush_target_ = target;
+    }
+    ID2D1SolidColorBrush* brush = brush_.Get();
     if (!brush || !font) return;
     auto alpha = [&](float a) { brush->SetOpacity(a); };
     const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(rect_, 20.0f, 20.0f);
     alpha(0.14f);
-    target->FillRoundedRectangle(pill, brush.Get());
+    target->FillRoundedRectangle(pill, brush);
     alpha(0.45f);
-    target->DrawRoundedRectangle(pill, brush.Get(), 1.0f);
+    target->DrawRoundedRectangle(pill, brush, 1.0f);
 
     const float cy = (rect_.top + rect_.bottom) * 0.5f, bx = rect_.left + 22.0f;
     alpha(0.9f);
-    target->DrawLine(D2D1::Point2F(bx - 7, cy), D2D1::Point2F(bx + 7, cy), brush.Get(), 1.8f);
-    target->DrawLine(D2D1::Point2F(bx, cy - 7), D2D1::Point2F(bx, cy + 7), brush.Get(), 1.8f);
+    target->DrawLine(D2D1::Point2F(bx - 7, cy), D2D1::Point2F(bx + 7, cy), brush, 1.8f);
+    target->DrawLine(D2D1::Point2F(bx, cy - 7), D2D1::Point2F(bx, cy + 7), brush, 1.8f);
 
     std::wstring shown = text_;
     if (!image_.empty()) {
@@ -136,29 +142,33 @@ void TextPill::Draw(ID2D1RenderTarget* target, IDWriteTextFormat* font, float wi
     }
     const bool hint = shown.empty();
     if (hint) shown = L"Type a message, Enter to send";
-    Microsoft::WRL::ComPtr<IDWriteFactory> dwrite;
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
-    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-            reinterpret_cast<IUnknown**>(dwrite.GetAddressOf()))) ||
-        FAILED(dwrite->CreateTextLayout(shown.c_str(), static_cast<UINT32>(shown.size()), font, 4000.0f, 20.0f,
-            layout.GetAddressOf()))) {
+    if (!dwrite_ && FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+            reinterpret_cast<IUnknown**>(dwrite_.GetAddressOf())))) {
         return;
     }
-    layout->SetFontSize(14.0f, { 0, static_cast<UINT32>(shown.size()) });
-    layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    if (!layout_ || shown != laid_out_) {
+        layout_.Reset();
+        if (FAILED(dwrite_->CreateTextLayout(shown.c_str(), static_cast<UINT32>(shown.size()), font, 4000.0f, 20.0f,
+                layout_.GetAddressOf()))) {
+            return;
+        }
+        layout_->SetFontSize(14.0f, { 0, static_cast<UINT32>(shown.size()) });
+        layout_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        laid_out_ = shown;
+    }
     DWRITE_TEXT_METRICS metrics{};
-    layout->GetMetrics(&metrics);
+    layout_->GetMetrics(&metrics);
     const D2D1_RECT_F view = D2D1::RectF(rect_.left + 44.0f, rect_.top, rect_.right - 18.0f, rect_.bottom);
     // Scroll so the end of a long message stays visible.
     const float overflow = metrics.widthIncludingTrailingWhitespace - (view.right - view.left - 4.0f);
     const float x = view.left - (!hint && overflow > 0 ? overflow : 0.0f);
     target->PushAxisAlignedClip(view, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     alpha(hint ? 0.55f : 1.0f);
-    target->DrawTextLayout(D2D1::Point2F(x, cy - 10.0f), layout.Get(), brush.Get());
+    target->DrawTextLayout(D2D1::Point2F(x, cy - 10.0f), layout_.Get(), brush);
     if (caret) {
         const float cx = hint ? view.left : x + metrics.widthIncludingTrailingWhitespace + 1.0f;
         alpha(0.9f);
-        target->DrawLine(D2D1::Point2F(cx, cy - 9), D2D1::Point2F(cx, cy + 9), brush.Get(), 1.2f);
+        target->DrawLine(D2D1::Point2F(cx, cy - 9), D2D1::Point2F(cx, cy + 9), brush, 1.2f);
     }
     target->PopAxisAlignedClip();
 }

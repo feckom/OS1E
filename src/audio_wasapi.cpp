@@ -75,7 +75,10 @@ WasapiAudioEngine::~WasapiAudioEngine() {
 
 bool WasapiAudioEngine::Start(const std::wstring& input_device_id) {
     if (running_.load()) return true;
-    target_input_id_ = input_device_id;
+    {
+        std::lock_guard<std::mutex> lock(device_mutex_);
+        target_input_id_ = input_device_id;
+    }
     running_.store(true);
     capture_thread_ = std::thread(&WasapiAudioEngine::CaptureThreadProc, this);
     return true;
@@ -90,11 +93,15 @@ void WasapiAudioEngine::Stop() {
 }
 
 void WasapiAudioEngine::SetInputDevice(const std::wstring& device_id) {
-    target_input_id_ = device_id;
+    {
+        std::lock_guard<std::mutex> lock(device_mutex_);
+        target_input_id_ = device_id;
+    }
     restart_capture_.store(true);
 }
 
 void WasapiAudioEngine::SetOutputDevice(const std::wstring& device_id) {
+    std::lock_guard<std::mutex> lock(device_mutex_);
     target_output_id_ = device_id;
 }
 
@@ -103,6 +110,11 @@ void WasapiAudioEngine::CaptureThreadProc() {
 
     while (running_.load()) {
         restart_capture_.store(false);
+        std::wstring wanted;
+        {
+            std::lock_guard<std::mutex> lock(device_mutex_);
+            wanted = target_input_id_;
+        }
 
         Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
         if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator)))) {
@@ -112,10 +124,10 @@ void WasapiAudioEngine::CaptureThreadProc() {
 
         Microsoft::WRL::ComPtr<IMMDevice> device;
         HRESULT hr = E_FAIL;
-        if (target_input_id_.empty() || target_input_id_ == L"default") {
+        if (wanted.empty() || wanted == L"default") {
             hr = enumerator->GetDefaultAudioEndpoint(eCapture, eConsole, &device);
         } else {
-            hr = enumerator->GetDevice(target_input_id_.c_str(), &device);
+            hr = enumerator->GetDevice(wanted.c_str(), &device);
             if (FAILED(hr)) {
                 hr = enumerator->GetDefaultAudioEndpoint(eCapture, eConsole, &device);
             }
@@ -155,10 +167,14 @@ void WasapiAudioEngine::CaptureThreadProc() {
             continue;
         }
 
-        audio_client->Start();
+        if (FAILED(audio_client->Start())) {
+            Sleep(500);
+            continue;
+        }
+        bool failed = false; // reopen the device instead of polling a broken stream
 
         std::vector<float> mono_buf;
-        while (running_.load() && !restart_capture_.load()) {
+        while (running_.load() && !restart_capture_.load() && !failed) {
             Sleep(10);
             UINT32 packet_len = 0;
             if (FAILED(capture_client->GetNextPacketSize(&packet_len))) break;
@@ -169,6 +185,7 @@ void WasapiAudioEngine::CaptureThreadProc() {
                 DWORD flags = 0;
                 UINT64 qpc = 0;
                 if (FAILED(capture_client->GetBuffer(&data, &num_frames, &flags, nullptr, &qpc))) {
+                    failed = true;
                     break;
                 }
 
@@ -186,6 +203,8 @@ void WasapiAudioEngine::CaptureThreadProc() {
                     }
                 }
 
+                // 0 tells the processor that this timestamp cannot be trusted.
+                if (flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) qpc = 0;
                 if (!muted && processor_) processor_(mono_buf, qpc);
                 if (!mono_buf.empty()) {
                     mic_ring_buf_.clear(); // only the UI peeks at it; without this it fills up and stalls
@@ -206,6 +225,7 @@ void WasapiAudioEngine::CaptureThreadProc() {
         }
 
         audio_client->Stop();
+        if (failed) Sleep(250);
     }
 
     CoUninitialize();

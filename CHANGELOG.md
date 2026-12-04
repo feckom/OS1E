@@ -3,6 +3,22 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.10] - 2026-12-04
+### Fixed
+- Audit of v0.2.7: thread safety of audio buffers and device ids, no database access on audio threads, database
+  errors surfaced, server shutdown and startup, device and timestamp error recovery, restricted handle inheritance,
+  paths resolved from the executable, memory writes blocked after attached images, camera and temporary-file
+  cleanup, whole-word tool phrases, UTF-8 and SQL LIKE edge cases, DPI and fullscreen handling, settings saving.
+- `init_os1e.ps1` no longer overwrites existing files.
+
+### Changed
+- Debug overlay covers the whole window: recent activity on top, telemetry below.
+- No personal email or location in the shipped defaults.
+
+### Added
+- `clean_build_archive.bat`: clean build, tests and an uncompressed portable `.7z` with empty memory.
+- `LICENSE` (no license chosen yet) and `THIRD_PARTY_NOTICES.md`.
+
 ## [0.2.9] - 2026-12-04
 ### Added
 - The main visualizer follows `music/` while it plays and nobody is talking or typing, then returns to the
@@ -135,3 +151,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 06:13] v0.2.7 (Added) feat: camera and screen vision, echo cancellation, captions, sleep recovery
 - [2026-12-04 06:18] v0.2.8 (Changed) fix: caption text uses the visualizer colour
 - [2026-12-04 06:24] v0.2.9 (Added) feat: visualizer follows music, switches to the assistant on input
+- [2026-12-04 06:43] v0.2.10 (Fixed) fix: v0.2.7 audit findings, full-window debug overlay, portable archive script

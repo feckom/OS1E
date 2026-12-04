@@ -9,6 +9,7 @@
 #include "music.h"
 #include "capture.h"
 #include "echo.h"
+#include "vision.h"
 #include "text_pill.h"
 #include <mmdeviceapi.h>
 #include <shellapi.h>
@@ -49,27 +50,35 @@ enum MenuIds {
 
 constexpr UINT kMsgDevicesChanged = WM_APP + 10;
 
-// Posts a message whenever audio endpoints appear, disappear or change.
+// Posts a message whenever audio endpoints appear, disappear or change. Reference
+// counted: the audio service may still hold it while the app is closing.
 class DeviceWatcher : public IMMNotificationClient {
 public:
     void Watch(HWND hwnd) {
-        hwnd_ = hwnd;
+        hwnd_.store(hwnd);
         if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator_)))) {
             enumerator_->RegisterEndpointNotificationCallback(this);
         }
     }
+    // After Unregister returns no further callbacks start.
     void Stop() {
+        hwnd_.store(nullptr);
         if (enumerator_) enumerator_->UnregisterEndpointNotificationCallback(this);
         enumerator_.Reset();
     }
-    ULONG STDMETHODCALLTYPE AddRef() override { return 1; } // owned by MainApp
-    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG left = --references_;
+        if (!left) delete this;
+        return left;
+    }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
         if (id != __uuidof(IUnknown) && id != __uuidof(IMMNotificationClient)) {
             *out = nullptr;
             return E_NOINTERFACE;
         }
         *out = static_cast<IMMNotificationClient*>(this);
+        AddRef();
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { return Notify(); }
@@ -79,22 +88,39 @@ public:
     HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
 
 private:
+    virtual ~DeviceWatcher() = default;
     HRESULT Notify() {
-        PostMessageW(hwnd_, kMsgDevicesChanged, 0, 0);
+        if (const HWND hwnd = hwnd_.load()) PostMessageW(hwnd, kMsgDevicesChanged, 0, 0);
         return S_OK;
     }
-    HWND hwnd_ = nullptr;
+    std::atomic<ULONG> references_{ 1 };
+    std::atomic<HWND> hwnd_{ nullptr };
     ComPtr<IMMDeviceEnumerator> enumerator_;
 };
+
+// Declared first in MainApp, so COM is released only after every COM object.
+struct ComApartment {
+    const bool ok = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+    ~ComApartment() { if (ok) CoUninitialize(); }
+};
+
+// Temporary images that must not outlive their use.
+inline void DeleteTemporaryImages() {
+    for (const wchar_t* path : { L".cache\\paste.bmp", L".cache\\look.bmp", L".cache\\camera-test.bmp" }) {
+        DeleteFileW(path);
+    }
+}
 
 class MainApp {
 public:
     bool Init(HINSTANCE hInst, bool start_fullscreen) {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-
-        // Resolve portable paths relative to executable or CWD
-        db_.Open("memory/assistant.db");
+        CreateDirectoryW(L".cache", nullptr);
+        DeleteTemporaryImages(); // left behind by a crash
+        if (!db_.Open("memory/assistant.db")) {
+            const std::string why = "Memory database problem: " + db_.LastError();
+            MessageBoxA(nullptr, why.c_str(), "OS1E", MB_ICONWARNING);
+        }
         db_.StartSession();
 
         int w_dips = db_.GetSettingInt("window.width", 760);
@@ -108,10 +134,8 @@ public:
         audio_.SetOutputVolume(db_.GetSettingFloat("audio.output_volume", 0.85f));
         LoadCaptions();
         echo_.SetEnabled(db_.GetSettingInt("audio.aec_enabled", 1) != 0);
-        echo_.Start([this] {
-            const std::string id = db_.GetSetting("audio.output_device_id", "default");
-            return std::wstring(id.begin(), id.end());
-        });
+        ApplyOutputDevice(); // before the audio threads start
+        echo_.Start(output_device_);
         audio_.SetProcessor([this](std::vector<float>& block, unsigned long long qpc) { echo_.Process(block, qpc); });
         brain_.Tools().can_look = [this](const std::string& source) {
             if (!db_.GetSettingInt("vision.enabled", 1)) return false;
@@ -133,11 +157,7 @@ public:
         };
         music_.Start(
             [this] { return typing_.load() || listener_.UserActive() || brain_.IsBusy() || (speech_.IsSpeaking() && !speech_.IsSilentPacing()); },
-            [this] { return audio_.GetOutputVolume(); },
-            [this] {
-                const std::string id = db_.GetSetting("audio.output_device_id", "default");
-                return std::wstring(id.begin(), id.end());
-            });
+            [this] { return audio_.GetOutputVolume(); });
         brain_.Tools().music = [this](const std::string& action, const std::string& query, std::string& out) {
             return music_.Control(action, query, out);
         };
@@ -183,15 +203,21 @@ public:
 
         if (!hwnd_) return false;
 
-        MARGINS margins{ 1, 1, 1, 1 };
-        DwmExtendFrameIntoClientArea(hwnd_, &margins);
+        // The window may have landed on a monitor with a different scale.
+        const UINT window_dpi = GetDpiForWindow(hwnd_);
+        if (window_dpi != dpi) {
+            SetWindowPos(hwnd_, nullptr, 0, 0, MulDiv(w_dips, window_dpi, 96), MulDiv(h_dips, window_dpi, 96),
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        SetFrameMargins(1);
 
         // -f: take the monitor bounds before the first ShowWindow, so nothing flashes.
         if (start_fullscreen) ToggleFullscreen();
         CreateDeviceResources();
         ShowWindow(hwnd_, SW_SHOW);
         DragAcceptFiles(hwnd_, TRUE);
-        watcher_.Watch(hwnd_);
+        watcher_ = new DeviceWatcher();
+        watcher_->Watch(hwnd_);
         UpdateInputMode();
         if (!SettingsWindow::AreRequiredModelsPresent()) {
             settings_win_->Show(hwnd_, 3); // Models page
@@ -199,7 +225,25 @@ public:
         return true;
     }
 
-    ~MainApp() { Shutdown(); }
+    ~MainApp() {
+        Shutdown();
+        if (watcher_) watcher_->Release();
+    }
+
+    void SetFrameMargins(int width) {
+        const MARGINS margins{ width, width, width, width };
+        DwmExtendFrameIntoClientArea(hwnd_, &margins);
+    }
+
+    // Audio threads get the setting pushed to them; they never read the database.
+    void ApplyOutputDevice() {
+        const std::string id = db_.GetSetting("audio.output_device_id", "default");
+        output_device_.assign(id.begin(), id.end()); // endpoint IDs are ASCII
+        echo_.SetOutputDevice(output_device_);
+        music_.SetOutputDevice(output_device_);
+    }
+
+    float DipScale() const { return 96.0f / GetDpiForWindow(hwnd_); }
 
     // Voice when a usable microphone exists, otherwise the text pill. Never an error.
     void UpdateInputMode() {
@@ -219,12 +263,9 @@ public:
         }
     }
 
-    void LoadCaptions() {
-        captions_ = db_.GetSettingInt("ui.captions", 0) != 0;
-        speech_.SetCaptions(captions_);
-    }
+    void LoadCaptions() { speech_.SetCaptions(db_.GetSettingInt("ui.captions", 0) != 0); }
     void ToggleCaptions() {
-        db_.SetSetting("ui.captions", captions_ ? "0" : "1");
+        db_.SetSetting("ui.captions", speech_.Captions() ? "0" : "1");
         LoadCaptions();
     }
 
@@ -271,7 +312,10 @@ public:
 
     // Capture feeds the listener, so it stops first; then the child server is killed.
     void Shutdown() {
-        watcher_.Stop();
+        if (shut_down_) return;
+        shut_down_ = true;
+        if (watcher_) watcher_->Stop();
+        AbortVision(); // do not wait for a description that nobody will hear
         audio_.Stop();
         listener_.Stop();
         StopReply();
@@ -279,9 +323,9 @@ public:
         if (settings_win_) settings_win_->Hide();
         if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
         music_.Shutdown();
-        audio_.Stop();
         echo_.Stop();
         brain_.Shutdown(); // recap first, then llama-server is killed
+        DeleteTemporaryImages();
     }
 
     void StopReply() {
@@ -306,11 +350,13 @@ public:
             last = now;
             if (dt > 0.0f) fps_ += (1.0f / dt - fps_) * 0.05f;
             debug_age_ += dt;
+            debug_slow_age_ += dt;
             config_age_ += dt;
             if (config_age_ >= 1.0f) {
                 config_age_ = 0.0f;
                 UpdateInputMode(); // the input setting can change in Settings
                 LoadCaptions();
+                ApplyOutputDevice();
                 echo_.SetEnabled(db_.GetSettingInt("audio.aec_enabled", 1) != 0);
                 listener_.Configure(db_.GetSettingFloat("vad.threshold", 0.5f),
                     db_.GetSettingInt("vad.trailing_silence_ms", 500));
@@ -344,7 +390,7 @@ private:
             if (TextMode() && hit == HTCLIENT) {
                 POINT p{ static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)) };
                 ScreenToClient(hwnd, &p);
-                const float s = 96.0f / GetDpiForSystem();
+                const float s = DipScale();
                 if (pill_.Contains(p.x * s, p.y * s)) return HTCLIENT;
             }
             if (fullscreen_) return hit; // nothing to drag
@@ -358,7 +404,7 @@ private:
             return 0;
         }
         case WM_LBUTTONUP: {
-            const float s = 96.0f / GetDpiForSystem();
+            const float s = DipScale();
             if (TextMode() && pill_.OnAttachButton(static_cast<short>(LOWORD(lParam)) * s,
                     static_cast<short>(HIWORD(lParam)) * s)) {
                 pill_.Browse(hwnd);
@@ -394,13 +440,16 @@ private:
         case kMsgDevicesChanged:
             audio_.Restart();
             echo_.Restart();
+            music_.Restart(); // also when the setting stays "default"
             UpdateInputMode();
             return 0;
         case WM_KEYDOWN:
             // While typing, letters belong to the pill; shortcuts need Ctrl.
             if (TextMode()) {
                 const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+                const bool repeat = (lParam & (1 << 30)) != 0;
                 if (ctrl && wParam == 'V') pill_.Paste(hwnd);
+                else if (ctrl && repeat) return 0; // toggles must not flicker while held
                 else if (ctrl && wParam == 'F') ToggleFullscreen();
                 else if (ctrl && wParam == 'T') ToggleCaptions();
                 else if (ctrl && wParam == 'D') { show_debug_ = !show_debug_; debug_age_ = 1.0f; }
@@ -462,8 +511,18 @@ private:
                 break;
             }
             return 0;
+        case WM_DPICHANGED: {
+            const UINT dpi = HIWORD(wParam);
+            if (rt_) rt_->SetDpi(static_cast<float>(dpi), static_cast<float>(dpi));
+            const RECT* to = reinterpret_cast<const RECT*>(lParam);
+            MONITORINFO mi{ sizeof(mi) };
+            if (fullscreen_ && GetMonitorInfoW(MonitorFromRect(to, MONITOR_DEFAULTTONEAREST), &mi)) to = &mi.rcMonitor;
+            SetWindowPos(hwnd, nullptr, to->left, to->top, to->right - to->left, to->bottom - to->top,
+                SWP_NOZORDER | SWP_NOACTIVATE);
+            return 0;
+        }
         case WM_SIZE:
-            if (rt_) {
+            if (rt_ && wParam != SIZE_MINIMIZED) {
                 RECT rc;
                 GetClientRect(hwnd_, &rc);
                 rt_->Resize(D2D1::SizeU(rc.right - rc.left, rc.bottom - rc.top));
@@ -486,93 +545,148 @@ private:
             if (!GetWindowRect(hwnd_, &windowed_rect_) ||
                 !GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi)) return;
             fullscreen_ = true;
+            SetFrameMargins(0);
             const RECT& r = mi.rcMonitor;
             SetWindowPos(hwnd_, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
                 SWP_NOZORDER | SWP_FRAMECHANGED);
         } else {
             fullscreen_ = false;
+            SetFrameMargins(1);
             const RECT& r = windowed_rect_;
             SetWindowPos(hwnd_, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
                 SWP_NOZORDER | SWP_FRAMECHANGED);
         }
     }
 
-    void DrawDebugOverlay() {
-        // Slow-changing values are refreshed twice a second.
-        if (debug_age_ >= 0.5f) {
-            debug_age_ = 0.0f;
-            const GpuTelemetry now = QueryGpuTelemetry(
-                static_cast<uint64_t>(db_.GetSettingInt("gpu.min_vram_mb", 8192)));
-            const std::string name = db_.GetActiveAssistantName();
-            RECT rc;
-            GetClientRect(hwnd_, &rc);
-            wchar_t buf[512];
-            swprintf_s(buf, L"%.0f FPS  (%.1f ms)\nWindow %ldx%ld px, %u DPI%ls\nGPU %ls\n"
-                L"VRAM available %llu / %llu MB\nRequired models %ls\nAssistant %hs",
-                fps_, fps_ > 0.0f ? 1000.0f / fps_ : 0.0f, rc.right, rc.bottom, GetDpiForWindow(hwnd_),
-                fullscreen_ ? L", fullscreen" : L"", now.adapter_name.c_str(),
-                static_cast<unsigned long long>(now.free_vram_mb),
-                static_cast<unsigned long long>(now.total_vram_mb),
-                SettingsWindow::AreRequiredModelsPresent() ? L"present" : L"MISSING", name.c_str());
-            debug_static_ = buf;
-        }
-        wchar_t live[160];
-        swprintf_s(live, L"\nMic RMS %.4f%ls\nOutput level %.3f",
-            audio_.GetMicRmsLevel(), audio_.IsMicMuted() ? L" (muted)" : L"", out_amp_);
-        const Listener::Status heard = listener_.GetStatus();
+    // Where the overlay's content may end: above the input pill, version label and caption strip.
+    float DebugLimit(float h) const { return TextMode() ? h * 0.76f - 28.0f : h - 28.0f; }
+
+    // Text for the two halves of the overlay, rebuilt a few times a second.
+    void RefreshDebugText() {
         auto widen = [](const std::string& s) {
             const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
             std::wstring w(n, L'\0');
             MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), &w[0], n);
+            for (wchar_t& ch : w) {
+                if (ch == L'\n' || ch == L'\r') ch = L' '; // one entry, one line
+            }
             return w;
         };
-        std::wstring text = debug_static_ + live + L"\nListener " +
-            (!voice_mode_ ? std::wstring(L"off (no microphone, typing)")
-                : manual_text_ ? std::wstring(L"muted while typing") : widen(heard.state)) +
-            L"\nVAD " + std::to_wstring(static_cast<int>(heard.probability * 100)) + L"%, segments " +
-            std::to_wstring(heard.segments) + L", barge-ins " + std::to_wstring(heard.barge_ins) +
-            L", STT " + std::to_wstring(heard.stt_ms) + L" ms";
+        const Listener::Status heard = listener_.GetStatus();
+        const Brain::Status thought = brain_.GetStatus();
 
-        const std::deque<std::string> spoken = speech_.RecentSpoken();
+        std::wstring activity;
         auto section = [&](const wchar_t* title, const std::deque<std::string>& lines) {
-            text += L"\n\n";
-            text += title;
-            if (lines.empty()) text += L"\n  (none yet)";
-            for (const std::string& line : lines) {
-                std::wstring w = widen(line);
-                if (w.size() > 90) w = w.substr(0, 89) + L"…";
-                text += L"\n  " + w;
-            }
+            activity += title;
+            if (lines.empty()) activity += L"\n   (none yet)";
+            for (const std::string& line : lines) activity += L"\n   " + widen(line);
+            activity += L"\n";
         };
         section(L"Last heard", heard.recent);
-        const Brain::Status thought = brain_.GetStatus();
         section(L"Last replies", thought.replies);
-        text += L"\n  Qwen3 " + widen(thought.state) + L", first sentence " +
-            std::to_wstring(thought.first_sentence_ms) + L" ms, facts in prompt " + std::to_wstring(thought.memory_facts);
+        section(L"Last tool calls", thought.tools);
         std::wstring used;
         auto add = [&](bool on, const wchar_t* name) {
             if (on) used += (used.empty() ? L"" : L", ") + std::wstring(name);
         };
         add(heard.segments > 0, L"Silero VAD");
         add(!heard.recent.empty(), L"Whisper STT");
-        add(!spoken.empty(), L"Kokoro TTS");
+        add(!speech_.RecentSpoken().empty(), L"Kokoro TTS");
         add(thought.turns > 0, L"Qwen3, SQLite memory");
-        text += L"\n\nModules used: " + (used.empty() ? std::wstring(L"none") : used);
-        section(L"Last tool calls", thought.tools);
-        text += L"\nMusic: " + widen(music_.StatusText());
-        text += std::wstring(L"\nVisualizer: ") + visual_source_;
-        text += std::wstring(L"\nCamera: ") + (CameraBusy() ? L"capturing" : L"idle") + L"   AEC: " +
-            (echo_.Active() ? L"on" : L"off") + L"   Last vision: " +
-            (thought.vision_source.empty() ? std::wstring(L"none") : widen(thought.vision_source));
-        version_font_->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        activity += L"Modules used: " + (used.empty() ? std::wstring(L"none") : used);
 
-        ComPtr<ID2D1SolidColorBrush> panel, ink;
-        rt_->CreateSolidColorBrush(D2D1::ColorF(0.07f, 0.075f, 0.086f, 0.80f), panel.GetAddressOf());
-        rt_->CreateSolidColorBrush(D2D1::ColorF(0.953f, 0.875f, 0.824f, 1.0f), ink.GetAddressOf());
-        if (!version_font_ || !panel || !ink) return;
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(10, 10, 430, rt_->GetSize().height - 30.0f), 8, 8), panel.Get());
-        rt_->DrawText(text.c_str(), static_cast<UINT32>(text.size()), version_font_.Get(),
-            D2D1::RectF(20, 18, 422, rt_->GetSize().height - 36.0f), ink.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        // Database and GPU queries are slower-changing.
+        if (debug_slow_age_ >= 1.0f || debug_gpu_.empty()) {
+            debug_slow_age_ = 0.0f;
+            const GpuTelemetry now = QueryGpuTelemetry(
+                static_cast<uint64_t>(db_.GetSettingInt("gpu.min_vram_mb", 8192)));
+            debug_gpu_ = L"GPU " + now.adapter_name + L"   VRAM free " + std::to_wstring(now.free_vram_mb) + L" / " +
+                std::to_wstring(now.total_vram_mb) + L" MB   Models " +
+                (SettingsWindow::AreRequiredModelsPresent() ? L"present" : L"MISSING") + L"   Assistant " +
+                widen(db_.GetActiveAssistantName());
+        }
+        RECT rc;
+        GetClientRect(hwnd_, &rc);
+        wchar_t frame[200], levels[200];
+        swprintf_s(frame, L"%.0f FPS (%.1f ms)   Window %ldx%ld px, %u DPI%ls", fps_,
+            fps_ > 0.0f ? 1000.0f / fps_ : 0.0f, rc.right, rc.bottom, GetDpiForWindow(hwnd_),
+            fullscreen_ ? L", fullscreen" : L"");
+        swprintf_s(levels, L"Mic RMS %.4f%ls   Output level %.3f", audio_.GetMicRmsLevel(),
+            audio_.IsMicMuted() ? L" (muted)" : L"", out_amp_);
+        const std::wstring listener = !voice_mode_ ? std::wstring(L"off (no microphone)")
+            : manual_text_ ? std::wstring(L"muted while typing") : widen(heard.state);
+        const std::wstring telemetry = std::wstring(frame) + L"\n" + debug_gpu_ + L"\n" + levels + L"   Listener " +
+            listener + L"\nVAD " + std::to_wstring(static_cast<int>(heard.probability * 100)) + L"%   segments " +
+            std::to_wstring(heard.segments) + L"   barge-ins " + std::to_wstring(heard.barge_ins) + L"   STT " +
+            std::to_wstring(heard.stt_ms) + L" ms   Qwen3 " + widen(thought.state) + L", first sentence " +
+            std::to_wstring(thought.first_sentence_ms) + L" ms, facts " + std::to_wstring(thought.memory_facts) +
+            L"\nCamera " + (CameraBusy() ? L"capturing" : L"idle") + L"   AEC " + (echo_.Active() ? L"on" : L"off") +
+            L"   Visualizer " + visual_source_ + L"   Last vision " +
+            (thought.vision_source.empty() ? std::wstring(L"none") : widen(thought.vision_source)) +
+            L"\nMusic " + widen(music_.StatusText());
+
+        if (activity != debug_activity_text_) {
+            debug_activity_text_ = activity;
+            debug_activity_.Reset();
+        }
+        if (telemetry != debug_telemetry_text_) {
+            debug_telemetry_text_ = telemetry;
+            debug_telemetry_.Reset();
+        }
+    }
+
+    // One line per entry, cut with an ellipsis at the window edge.
+    ComPtr<IDWriteTextLayout> DebugLayout(const std::wstring& text, float width) {
+        ComPtr<IDWriteTextLayout> layout;
+        if (!debug_format_) {
+            if (!dwrite_ || FAILED(dwrite_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 11.0f, L"en-us", &debug_format_))) {
+                return layout;
+            }
+            debug_format_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            ComPtr<IDWriteInlineObject> ellipsis;
+            const DWRITE_TRIMMING trimming{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+            if (SUCCEEDED(dwrite_->CreateEllipsisTrimmingSign(debug_format_.Get(), &ellipsis))) {
+                debug_format_->SetTrimming(&trimming, ellipsis.Get());
+            }
+        }
+        dwrite_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), debug_format_.Get(), width, 2000.0f,
+            &layout);
+        return layout;
+    }
+
+    // Full-window backdrop: recent activity on top, live telemetry at the bottom.
+    void DrawDebugOverlay(float w, float h, float limit) {
+        if (debug_age_ >= 0.25f) {
+            debug_age_ = 0.0f;
+            RefreshDebugText();
+        }
+        brush_->SetColor(D2D1::ColorF(0.07f, 0.075f, 0.086f, 0.84f));
+        rt_->FillRectangle(D2D1::RectF(0, 0, w, h), brush_.Get());
+
+        const float width = w - 32.0f;
+        if (width < 50.0f) return;
+        if (width != debug_width_) {
+            debug_width_ = width;
+            debug_activity_.Reset();
+            debug_telemetry_.Reset();
+        }
+        if (!debug_activity_) debug_activity_ = DebugLayout(debug_activity_text_, width);
+        if (!debug_telemetry_) debug_telemetry_ = DebugLayout(debug_telemetry_text_, width);
+        if (!debug_activity_ || !debug_telemetry_) return;
+
+        DWRITE_TEXT_METRICS size{};
+        debug_telemetry_->GetMetrics(&size);
+        const float split = (std::max)(10.0f, limit - size.height);
+        brush_->SetColor(D2D1::ColorF(0.953f, 0.875f, 0.824f, 1.0f));
+        rt_->PushAxisAlignedClip(D2D1::RectF(0, 8.0f, w, split - 8.0f), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        rt_->DrawTextLayout(D2D1::Point2F(16.0f, 10.0f), debug_activity_.Get(), brush_.Get());
+        rt_->PopAxisAlignedClip();
+        rt_->PushAxisAlignedClip(D2D1::RectF(0, split, w, limit), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        rt_->DrawTextLayout(D2D1::Point2F(16.0f, split), debug_telemetry_.Get(), brush_.Get());
+        rt_->PopAxisAlignedClip();
+        brush_->SetColor(D2D1::ColorF(0.953f, 0.875f, 0.824f, 0.3f));
+        rt_->DrawLine(D2D1::Point2F(16.0f, split - 4.0f), D2D1::Point2F(w - 16.0f, split - 4.0f), brush_.Get(), 1.0f);
     }
 
     void ShowContextMenu(POINT pt) {
@@ -586,7 +700,7 @@ private:
         AppendMenuW(menu, MF_STRING | (TextMode() ? MF_CHECKED : 0) | (voice_mode_ ? 0 : MF_GRAYED),
             IDM_TEXT_INPUT, L"Keyboard && Image Input (I)");
         AppendMenuW(menu, MF_STRING | (fullscreen_ ? MF_CHECKED : 0), IDM_FULLSCREEN, L"Fullscreen (F)");
-        AppendMenuW(menu, MF_STRING | (captions_ ? MF_CHECKED : 0), IDM_CAPTIONS, L"Captions (T)");
+        AppendMenuW(menu, MF_STRING | (speech_.Captions() ? MF_CHECKED : 0), IDM_CAPTIONS, L"Captions (T)");
         AppendMenuW(menu, MF_STRING | (show_debug_ ? MF_CHECKED : 0), IDM_DEBUG, L"Debug Info (D)");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, IDM_EXIT, L"Exit OS1E");
@@ -601,8 +715,9 @@ private:
         RECT rc;
         GetClientRect(hwnd_, &rc);
         D2D1_SIZE_U size = D2D1::SizeU(rc.right - rc.left, rc.bottom - rc.top);
+        const float dpi = static_cast<float>(GetDpiForWindow(hwnd_));
         return factory_->CreateHwndRenderTarget(
-            D2D1::RenderTargetProperties(),
+            D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(), dpi, dpi),
             D2D1::HwndRenderTargetProperties(hwnd_, size),
             rt_.GetAddressOf());
     }
@@ -621,7 +736,7 @@ private:
 
         // Typing means the I pill is open, or there is text in the permanent (no mic) pill.
         typing_.store(manual_text_ || (!voice_mode_ && !pill_.Empty()));
-        const bool speaking = speech_.IsSpeaking();
+        const bool speaking = speech_.IsSpeaking() && !speech_.IsSilentPacing();
         const bool input = typing_.load() || listener_.UserActive() || brain_.IsBusy();
         if (speaking || input) {
             visual_source_ = L"assistant";
@@ -636,35 +751,46 @@ private:
     }
 
     // Visualizer-coloured text on the app background between the two bands, one sentence at a time.
-    void DrawCaption(float w, float h) {
+    void DrawCaption(float w, float top, float bottom, float h) {
         const std::string text = speech_.Caption();
-        if (text.empty() || !dwrite_) return;
-        std::wstring wide(MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0), 0);
-        MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), &wide[0], static_cast<int>(wide.size()));
+        if (text.empty() || !dwrite_ || w < 120.0f || bottom - top < 16.0f) return;
+        const float width = (std::min)(w - 80.0f, 900.0f), room = bottom - top;
 
-        const float width = (std::min)(w - 80.0f, 900.0f), room = h * 0.26f;
-        ComPtr<IDWriteTextLayout> layout;
-        DWRITE_TEXT_METRICS size{};
-        // Shrink long sentences until they fit.
-        for (float points = (std::max)(18.0f, h * 0.04f); points >= 11.0f; points -= 1.0f) {
-            ComPtr<IDWriteTextFormat> format;
-            if (FAILED(dwrite_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, points, L"en-us", &format))) return;
-            format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            layout.Reset();
-            if (FAILED(dwrite_->CreateTextLayout(wide.c_str(), static_cast<UINT32>(wide.size()), format.Get(), width,
-                    1000.0f, &layout)) || FAILED(layout->GetMetrics(&size))) return;
-            if (size.height <= room) break;
+        if (text != caption_text_ || width != caption_width_ || room != caption_room_) {
+            caption_layout_.Reset();
+            std::wstring wide(MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0), 0);
+            MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), &wide[0],
+                static_cast<int>(wide.size()));
+            // Shrink long sentences until they fit.
+            for (float points = (std::max)(18.0f, h * 0.04f); points >= 10.0f; points -= 1.0f) {
+                ComPtr<IDWriteTextFormat> format;
+                if (FAILED(dwrite_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, points, L"en-us", &format))) return;
+                format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                caption_layout_.Reset();
+                DWRITE_TEXT_METRICS size{};
+                if (FAILED(dwrite_->CreateTextLayout(wide.c_str(), static_cast<UINT32>(wide.size()), format.Get(), width,
+                        1000.0f, &caption_layout_)) || FAILED(caption_layout_->GetMetrics(&size))) return;
+                caption_height_ = size.height;
+                if (size.height <= room) break;
+            }
+            caption_text_ = text;
+            caption_width_ = width;
+            caption_room_ = room;
         }
-        ComPtr<ID2D1SolidColorBrush> front; // no box: the app background shows through
-        rt_->CreateSolidColorBrush(D2D1::ColorF(0.953f, 0.875f, 0.824f), front.GetAddressOf()); // visualizer cream
-        if (!front) return;
-        const float left = (w - width) / 2.0f, top = h * 0.60f - size.height / 2.0f;
-        rt_->DrawTextLayout(D2D1::Point2F(left, top), layout.Get(), front.Get());
+        if (!caption_layout_) return;
+        brush_->SetColor(D2D1::ColorF(0.953f, 0.875f, 0.824f)); // visualizer cream
+        rt_->PushAxisAlignedClip(D2D1::RectF(0, top, w, bottom), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        const float y = top + (std::max)(0.0f, (room - caption_height_) / 2.0f);
+        rt_->DrawTextLayout(D2D1::Point2F((w - width) / 2.0f, y), caption_layout_.Get(), brush_.Get());
+        rt_->PopAxisAlignedClip();
     }
 
     void Render() {
-        if (FAILED(CreateDeviceResources())) return;
+        if (IsIconic(hwnd_) || FAILED(CreateDeviceResources())) return;
+        if (!brush_ && FAILED(rt_->CreateSolidColorBrush(D2D1::ColorF(0.953f, 0.875f, 0.824f), &brush_))) return;
+        const D2D1_SIZE_F area = rt_->GetSize();
+        if (area.width < 1.0f || area.height < 1.0f) return;
 
         rt_->BeginDraw();
         D2D1_SIZE_F sz = rt_->GetSize();
@@ -687,9 +813,8 @@ private:
         }
 
         // 2. Subtle 1px hairline inner stroke rgba(243, 223, 210, 0.14)
-        ComPtr<ID2D1SolidColorBrush> border_brush;
-        rt_->CreateSolidColorBrush(D2D1::ColorF(0.953f, 0.875f, 0.824f, 0.14f), border_brush.GetAddressOf());
-        rt_->DrawRectangle(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), border_brush.Get(), 1.0f);
+        brush_->SetColor(D2D1::ColorF(0.953f, 0.875f, 0.824f, 0.14f));
+        rt_->DrawRectangle(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), brush_.Get(), 1.0f);
 
         // 3. Top Analyzer (Output / Assistant Voice) — multi-loop sinusoidal infinity signature
         const float out_cx = w * 0.5f;
@@ -701,8 +826,7 @@ private:
             float stroke_w = (layer == 0) ? 2.2f : (layer == 1 ? 4.5f : 8.0f);
             float phase = time_sec_ * (1.8f + layer * 0.35f) + layer * 0.6f;
 
-            ComPtr<ID2D1SolidColorBrush> wave_brush;
-            rt_->CreateSolidColorBrush(D2D1::ColorF(0.953f, 0.875f, 0.824f, alpha), wave_brush.GetAddressOf());
+            brush_->SetColor(D2D1::ColorF(0.953f, 0.875f, 0.824f, alpha));
 
             ComPtr<ID2D1PathGeometry> path;
             factory_->CreatePathGeometry(path.GetAddressOf());
@@ -719,7 +843,7 @@ private:
                 }
                 sink->EndFigure(D2D1_FIGURE_END_OPEN);
                 sink->Close();
-                rt_->DrawGeometry(path.Get(), wave_brush.Get(), stroke_w);
+                rt_->DrawGeometry(path.Get(), brush_.Get(), stroke_w);
             }
         }
 
@@ -731,9 +855,8 @@ private:
         const float mic_left = w * 0.18f;
         const float mic_width = w * 0.64f;
 
-        ComPtr<ID2D1SolidColorBrush> mic_brush;
         float mic_alpha = audio_.IsMicMuted() ? 0.22f : (0.55f + 0.40f * mic_amp_);
-        rt_->CreateSolidColorBrush(D2D1::ColorF(0.953f, 0.875f, 0.824f, mic_alpha), mic_brush.GetAddressOf());
+        brush_->SetColor(D2D1::ColorF(0.953f, 0.875f, 0.824f, mic_alpha));
 
         ComPtr<ID2D1PathGeometry> mic_path;
         factory_->CreatePathGeometry(mic_path.GetAddressOf());
@@ -749,37 +872,53 @@ private:
             }
             mic_sink->EndFigure(D2D1_FIGURE_END_OPEN);
             mic_sink->Close();
-            rt_->DrawGeometry(mic_path.Get(), mic_brush.Get(), 1.8f);
+            rt_->DrawGeometry(mic_path.Get(), brush_.Get(), 1.8f);
         }
 
-        } else {
-            pill_.Draw(rt_.Get(), version_font_.Get(), w, h, std::fmod(time_sec_, 1.0f) < 0.55f);
         }
 
-        if (captions_) DrawCaption(w, h);
+        // The overlay keeps clear of a caption strip and the pill, which are drawn above it.
+        const bool captioned = speech_.Captions() && !speech_.Caption().empty();
+        float caption_top = h * 0.53f, caption_bottom = TextMode() ? h * 0.76f - 26.0f : h * 0.72f;
+        if (show_debug_) {
+            float limit = DebugLimit(h);
+            if (captioned) {
+                caption_bottom = limit;
+                caption_top = limit - 48.0f;
+                limit = caption_top - 4.0f;
+            }
+            DrawDebugOverlay(w, h, limit);
+        }
+        if (TextMode()) pill_.Draw(rt_.Get(), version_font_.Get(), w, h, std::fmod(time_sec_, 1.0f) < 0.55f);
+        if (captioned) DrawCaption(w, caption_top, caption_bottom, h);
 
         // 5. App name and version, bottom-left corner
-        ComPtr<ID2D1SolidColorBrush> text_brush;
-        rt_->CreateSolidColorBrush(D2D1::ColorF(0.953f, 0.875f, 0.824f, 0.65f), text_brush.GetAddressOf());
-        if (version_font_ && text_brush) {
+        brush_->SetColor(D2D1::ColorF(0.953f, 0.875f, 0.824f, 0.65f));
+        if (version_font_) {
             const wchar_t* label = OS1E_NAME L" v" OS1E_VERSION;
             rt_->DrawText(label, static_cast<UINT32>(wcslen(label)), version_font_.Get(),
-                D2D1::RectF(12.0f, h - 24.0f, 220.0f, h - 6.0f), text_brush.Get());
+                D2D1::RectF(12.0f, h - 24.0f, 220.0f, h - 6.0f), brush_.Get());
         }
-
-        if (show_debug_) DrawDebugOverlay();
 
         HRESULT hr = rt_->EndDraw();
         if (hr == D2DERR_RECREATE_TARGET) {
             rt_.Reset();
+            brush_.Reset();
         }
     }
 
+    ComApartment com_; // first member: destroyed last
     HWND hwnd_ = nullptr;
     ComPtr<ID2D1Factory> factory_;
     ComPtr<IDWriteFactory> dwrite_;
     ComPtr<IDWriteTextFormat> version_font_;
     ComPtr<ID2D1HwndRenderTarget> rt_;
+    ComPtr<ID2D1SolidColorBrush> brush_; // recoloured per use; recreated with rt_
+    ComPtr<IDWriteTextLayout> caption_layout_;
+    std::string caption_text_;
+    float caption_width_ = 0.0f, caption_room_ = 0.0f, caption_height_ = 0.0f;
+    std::wstring output_device_;
+    bool shut_down_ = false;
 
     Database db_;
     GpuTelemetry gpu_;
@@ -790,7 +929,7 @@ private:
     Brain brain_{ db_ };
     MusicPlayer music_;
     TextPill pill_;
-    DeviceWatcher watcher_;
+    DeviceWatcher* watcher_ = nullptr;
     bool voice_mode_ = true, mode_known_ = false;
     bool manual_text_ = false, muted_before_ = false;
     std::unique_ptr<SettingsWindow> settings_win_;
@@ -798,11 +937,14 @@ private:
     bool always_on_top_ = true;
     bool fullscreen_ = false;
     RECT windowed_rect_{};
-    bool show_debug_ = false, captions_ = false;
+    bool show_debug_ = false;
     float fps_ = 0.0f;
     float debug_age_ = 0.0f;
     float config_age_ = 0.0f;
-    std::wstring debug_static_;
+    float debug_slow_age_ = 0.0f, debug_width_ = 0.0f;
+    std::wstring debug_gpu_, debug_activity_text_, debug_telemetry_text_;
+    ComPtr<IDWriteTextFormat> debug_format_;
+    ComPtr<IDWriteTextLayout> debug_activity_, debug_telemetry_;
 
     float time_sec_ = 0.0f;
     float mic_amp_ = 0.0f;
@@ -822,6 +964,18 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         }
         LocalFree(argv);
     }
+    // models\, memory\, music\, bin\ and .cache\ are found from the executable, not from
+    // wherever it was started: the folder above bin\, or the executable's own folder.
+    wchar_t exe[32768]{};
+    const DWORD length = GetModuleFileNameW(nullptr, exe, 32768);
+    if (length && length < 32768) {
+        std::wstring folder(exe, length);
+        folder.erase(folder.find_last_of(L"\\/"));
+        const size_t slash = folder.find_last_of(L"\\/");
+        if (slash != std::wstring::npos && !_wcsicmp(folder.c_str() + slash + 1, L"bin")) folder.erase(slash);
+        SetCurrentDirectoryW(folder.c_str());
+    }
+    CreateDirectoryW(L"memory", nullptr); // first run
     os1e::MainApp app;
     if (!app.Init(hInst, fullscreen)) return 1;
     return app.Run();

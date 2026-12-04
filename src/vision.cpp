@@ -2,7 +2,9 @@
 #include "db.h"
 #include "server_process.h"
 #include <windows.h>
+#include <atomic>
 #include <fstream>
+#include <thread>
 #include <iterator>
 
 namespace os1e {
@@ -25,26 +27,37 @@ std::string Base64(const std::string& in) {
     return out;
 }
 
+std::atomic<bool> aborting{ false };
+
 } // namespace
+
+void AbortVision() { aborting.store(true); }
 
 std::string DescribeImage(const std::wstring& image_path, const std::string& question) {
     std::ifstream file(image_path.c_str(), std::ios::binary);
     const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    if (bytes.empty() || bytes.size() > 40u * 1024 * 1024) return "";
+    if (aborting.load() || bytes.empty() || bytes.size() > 40u * 1024 * 1024) return "";
 
     ServerProcess server;
-    if (!server.Start(L"bin\\llama\\llama-server.exe",
+    // Ends the child if the app starts closing, which unblocks the request below.
+    std::atomic<bool> done{ false };
+    std::thread watchdog([&] {
+        while (!done.load() && !aborting.load()) Sleep(50);
+        if (!done.load()) server.Kill();
+    });
+    struct Join {
+        std::atomic<bool>& done;
+        std::thread& thread;
+        ~Join() { done.store(true); thread.join(); }
+    } join{ done, watchdog };
+
+    std::string response;
+    if (!server.StartAndWait(L"bin\\llama\\llama-server.exe",
             L"-m models\\visual\\VisionPsy2-850M-q8_0.gguf --mmproj models\\visual\\mmproj-VisionPsy2-850M-q8.gguf "
-            L"-ngl 99 -c 4096 -np 1 --jinja --reasoning off --no-webui", L".cache\\vision-server.log")) {
+            L"-ngl 99 -c 4096 -np 1 --jinja --reasoning off --no-webui", L".cache\\vision-server.log", L"/health",
+            60000, [] { return aborting.load(); })) {
         return "";
     }
-    std::string response;
-    bool ready = false;
-    for (int i = 0; i < 240 && server.Running() && !ready; ++i) {
-        ready = server.Request(L"GET", L"/health", "", "", response) == 200;
-        if (!ready) Sleep(250);
-    }
-    if (!ready) return "";
 
     Database json; // in-memory SQLite, used only for its JSON functions
     if (!json.Open(":memory:")) return "";

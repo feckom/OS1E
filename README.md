@@ -7,13 +7,14 @@ Local English voice assistant for Windows 11 (NVIDIA GPU with 8 GB VRAM or more)
     scripts\download_models.ps1    (once)
     run.bat                        (builds on first use, then starts)
     run.bat -f                     (start directly in fullscreen; also --fullscreen)
+    clean_build_archive.bat        (clean build, tests, portable .7z in this folder; needs 7z on PATH)
 
 ## Start in fullscreen with Windows
 
 1. Press Win+R, type `shell:startup`, press Enter.
 2. Create a shortcut there with the target `C:\path\to\OS1E\bin\os1e.exe -f`.
-3. In the shortcut's properties set **Start in** to the OS1E folder (not `bin`).
-   Models and memory are found relative to it.
+
+Models, memory and music are found from the location of `os1e.exe`, so **Start in** does not matter.
 
 ## Keys
 

@@ -20,8 +20,11 @@ public:
     ~MusicPlayer() { Shutdown(); }
 
     // should_duck and volume are polled on the playback thread.
-    void Start(std::function<bool()> should_duck, std::function<float()> volume, std::function<std::wstring()> device,
-               std::wstring folder = L"music");
+    void Start(std::function<bool()> should_duck, std::function<float()> volume, std::wstring folder = L"music");
+    void SetOutputDevice(const std::wstring& device) { // cheap; reopens only on change
+        std::lock_guard<std::mutex> lock(device_mutex_);
+        device_ = device;
+    }
     void Shutdown();
     void Restart() { reopen_.store(true); } // reopen the output after sleep
 
@@ -42,7 +45,8 @@ private:
 
     std::function<bool()> should_duck_;
     std::function<float()> volume_;
-    std::function<std::wstring()> device_;
+    std::mutex device_mutex_;
+    std::wstring device_ = L"default";
     std::wstring folder_;
 
     std::mutex mutex_; // playlist, index, state

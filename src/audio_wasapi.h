@@ -5,6 +5,7 @@
 #include <vector>
 #include <thread>
 #include <atomic>
+#include <mutex>
 #include <functional>
 
 namespace os1e {
@@ -47,8 +48,8 @@ public:
 
     float GetMicRmsLevel() const { return mic_rms_.load(std::memory_order_relaxed); }
 
-    LockFreeRingBuffer<4096>& MicRingBuffer() { return mic_ring_buf_; }
-    LockFreeRingBuffer<8192>& OutputRingBuffer() { return output_ring_buf_; }
+    SampleWindow<4096>& MicRingBuffer() { return mic_ring_buf_; }
+    SampleWindow<8192>& OutputRingBuffer() { return output_ring_buf_; }
 
     static std::vector<AudioDeviceInfo> EnumerateInputDevices();
     static std::vector<AudioDeviceInfo> EnumerateOutputDevices();
@@ -70,8 +71,9 @@ private:
     std::function<void(const float*, size_t)> sink_;
     std::function<void(std::vector<float>&, unsigned long long)> processor_;
 
-    LockFreeRingBuffer<4096> mic_ring_buf_;
-    LockFreeRingBuffer<8192> output_ring_buf_;
+    SampleWindow<4096> mic_ring_buf_;
+    SampleWindow<8192> output_ring_buf_;
+    std::mutex device_mutex_; // the device ids, shared with the capture thread
 };
 
 } // namespace os1e

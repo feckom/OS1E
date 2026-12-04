@@ -4,6 +4,7 @@
 #include <d2d1.h>
 #include <dwrite.h>
 #include <string>
+#include <wrl/client.h>
 
 namespace os1e {
 
@@ -28,6 +29,11 @@ public:
 private:
     std::wstring text_, image_;
     D2D1_RECT_F rect_{};
+    Microsoft::WRL::ComPtr<IDWriteFactory> dwrite_;
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout_;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
+    ID2D1RenderTarget* brush_target_ = nullptr;
+    std::wstring laid_out_;
 };
 
 } // namespace os1e

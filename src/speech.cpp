@@ -226,18 +226,21 @@ void SpeechEngine::Speak(const std::string& text, const std::string& voice, floa
 }
 
 void SpeechEngine::Stop() {
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        caption_.clear();
-    }
     std::lock_guard<std::mutex> lock(mutex_);
-    jobs_.clear();
     generation_.fetch_add(1);
+    jobs_.clear();
+    caption_.clear();
+    busy_.store(false); // now, not when an in-flight synthesis finishes
+    audio_.OutputRingBuffer().clear();
 }
 
 std::string SpeechEngine::LastError() {
     std::lock_guard<std::mutex> lock(mutex_);
     return error_;
+}
+
+bool SpeechEngine::IsSilentPacing() const {
+    return busy_.load() && captions_.load() && audio_.GetOutputVolume() <= 0.001f;
 }
 
 std::string SpeechEngine::Caption() {
@@ -265,35 +268,32 @@ void SpeechEngine::WorkerProc() {
             jobs_.pop_front();
             generation = generation_.load();
         }
+        // Silent reading needs no synthesis at all.
+        const bool silent = captions_.load() && audio_.GetOutputVolume() <= 0.001f;
         std::string error;
         std::vector<float> pcm;
-        try {
-            if (tts_.Load(error)) pcm = tts_.Synthesize(job.text, job.voice, job.speed);
-        } catch (const std::exception& e) {
-            error = e.what();
+        if (!silent) {
+            try {
+                if (tts_.Load(error)) pcm = tts_.Synthesize(job.text, job.voice, job.speed);
+            } catch (const std::exception& e) {
+                error = e.what();
+            }
         }
-        if (!error.empty()) {
-            std::lock_guard<std::mutex> lock(mutex_);
-            error_ = error;
-        }
-        if (generation != generation_.load()) continue;
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            if (!error.empty()) error_ = error;
+            if (generation != generation_.load()) continue; // cancelled while synthesizing
             caption_ = job.text;
             caption_until_ = 0;
         }
-        if (captions_.load() && audio_.GetOutputVolume() <= 0.001f) {
-            // Silent reading: one sentence at a time, interruptible. Also works if synthesis failed.
-            silent_.store(true);
+        if (silent) {
             const ULONGLONG until = GetTickCount64() + ReadingMs(job.text.size());
             while (GetTickCount64() < until && generation == generation_.load() && !quit_.load()) Sleep(20);
-            silent_.store(false);
         } else if (!pcm.empty()) {
             Play(pcm, job.device, generation);
         }
         std::lock_guard<std::mutex> lock(mutex_);
-        caption_until_ = GetTickCount64() + 2500;
-        if (generation != generation_.load()) caption_.clear(); // interrupted
+        if (generation == generation_.load()) caption_until_ = GetTickCount64() + 2500;
     }
     CoUninitialize();
 }
@@ -340,7 +340,6 @@ void SpeechEngine::Play(const std::vector<float>& pcm, const std::wstring& devic
             const float volume = audio_.GetOutputVolume();
             float* out = reinterpret_cast<float*>(data);
             for (UINT32 i = 0; i < frames; ++i) out[i] = pcm[pos + i] * volume;
-            meter.clear();
             meter.write(out, frames);
             render->ReleaseBuffer(frames, 0);
             pos += frames;

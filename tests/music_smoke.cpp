@@ -28,8 +28,7 @@ int main() {
     DeleteFileA(".cache\\music_test\\calm_test_tone.wav");
     std::atomic<bool> duck{ false };
     MusicPlayer player;
-    player.Start([&] { return duck.load(); }, [] { return 0.02f; }, [] { return std::wstring(L"default"); },
-        L".cache\\music_test");
+    player.Start([&] { return duck.load(); }, [] { return 0.02f; }, L".cache\\music_test");
     std::string out;
     Check(player.Control("play", "", out) && out.rfind("empty", 0) == 0, "empty folder reports empty");
     WriteTone(".cache\\music_test\\calm_test_tone.wav");

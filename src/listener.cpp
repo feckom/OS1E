@@ -77,6 +77,8 @@ Listener::Listener() = default;
 Listener::~Listener() { Stop(); }
 
 void Listener::Start(Hooks hooks, float threshold, int trailing_silence_ms) {
+    if (running_.load()) return;
+    if (worker_.joinable()) worker_.join();
     hooks_ = std::move(hooks);
     Configure(threshold, trailing_silence_ms);
     // Restartable: a microphone can come and go.
@@ -107,6 +109,7 @@ void Listener::Stop() {
         running_.store(false);
     }
     cv_.notify_all();
+    whisper_.Kill(); // unblocks a pending health check or transcription
     if (worker_.joinable()) worker_.join();
     whisper_.Stop();
 }
@@ -232,13 +235,8 @@ void Listener::WorkerProc() {
     SetState("loading Whisper");
     std::string response;
     bool ready = false;
-    if (whisper_.Start(L"bin\\whisper\\Release\\whisper-server.exe", L"-m models\\whisper\\ggml-small.en.bin",
-                       L".cache\\whisper-server.log")) {
-        for (int i = 0; i < 240 && running_.load() && whisper_.Running() && !ready; ++i) {
-            ready = whisper_.Request(L"GET", L"/", "", "", response) == 200;
-            if (!ready) Sleep(250);
-        }
-    }
+    ready = whisper_.StartAndWait(L"bin\\whisper\\Release\\whisper-server.exe", L"-m models\\whisper\\ggml-small.en.bin",
+        L".cache\\whisper-server.log", L"/", 60000, [this] { return !running_.load(); });
     SetState(ready ? "listening" : "Whisper failed (see .cache/whisper-server.log)");
     Log(ready ? "whisper ready" : "whisper failed");
 
@@ -269,7 +267,10 @@ void Listener::WorkerProc() {
                 if (status_.recent.size() > 3) status_.recent.pop_front();
             }
             status_.stt_ms = ms;
-            status_.state = code == 200 ? "listening" : "transcription failed";
+            // A newer utterance may already be in progress; leave its state alone.
+            if (status_.state != "hearing speech") {
+                status_.state = !queue_.empty() ? "transcribing" : code == 200 ? "listening" : "transcription failed";
+            }
         }
         if (!text.empty() && hooks_.heard && running_.load()) hooks_.heard(text);
         Log("transcript (" + std::to_string(ms) + " ms, HTTP " + std::to_string(code) + "): " + text);

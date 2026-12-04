@@ -61,7 +61,8 @@ std::string UrlEncode(const std::string& s) {
 std::string UrlDecode(const std::string& s) {
     std::string out;
     for (size_t i = 0; i < s.size(); ++i) {
-        if (s[i] == '%' && i + 2 < s.size()) {
+        if (s[i] == '%' && i + 2 < s.size() && std::isxdigit(static_cast<unsigned char>(s[i + 1])) &&
+            std::isxdigit(static_cast<unsigned char>(s[i + 2]))) {
             out += static_cast<char>(std::strtol(s.substr(i + 1, 2).c_str(), nullptr, 16));
             i += 2;
         } else {
@@ -369,7 +370,8 @@ std::string BuiltinTools::FormatForecast(const std::string& json, const std::str
 
 ToolResult BuiltinTools::GetWeather(const std::string& location, int days) {
     const std::string wanted = location.empty()
-        ? db_.GetSetting("weather.default_location", "Your City") : location;
+        ? db_.GetSetting("weather.default_location", "") : location;
+    if (wanted.empty()) return { false, "No default location is set. Ask the user which city they mean." };
     days = (std::max)(1, (std::min)(7, days == 0 ? 3 : days));
 
     // Primary: Open-Meteo. The geocoder takes a bare place name; ", Country" only disambiguates.
@@ -430,7 +432,7 @@ std::string BuiltinTools::ParseSearchResults(const std::string& html, int limit)
         if (s != std::string::npos && (next == std::string::npos || s < next)) {
             const size_t from = html.find('>', s), to = html.find("</a>", s);
             if (from != std::string::npos && to != std::string::npos) {
-                snippet = PlainText(html.substr(from + 1, to - from - 1)).substr(0, 300);
+                snippet = Utf8Prefix(PlainText(html.substr(from + 1, to - from - 1)), 300);
             }
         }
         out << ++found << ". " << PlainText(html.substr(close + 1, end - close - 1)) << "\n   " << url << "\n   "
@@ -451,10 +453,11 @@ ToolResult BuiltinTools::WebSearch(const std::string& query) {
 ToolResult BuiltinTools::MemoryUpsertFact(const std::string& key, const std::string& value, long long source_episode) {
     if (key.empty() || value.empty()) return { false, "Both key and value are required." };
     if (IsTransientWeather(key, value)) return { false, "Weather is not stored in memory; ask for it live." };
-    db_.Query("INSERT INTO facts (fact_key, fact_value, confidence, source_episode_id) "
+    const bool saved = db_.Run("INSERT INTO facts (fact_key, fact_value, confidence, source_episode_id) "
         "VALUES (?1, ?2, 1.0, NULLIF(?3, '0')) ON CONFLICT(fact_key) DO UPDATE SET fact_value = excluded.fact_value, "
         "confidence = 1.0, source_episode_id = excluded.source_episode_id, "
         "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');", { key, value, std::to_string(source_episode) });
+    if (!saved) return { false, "The fact could not be saved." };
     return { true, "Remembered " + key + ": " + value };
 }
 
@@ -483,15 +486,16 @@ ToolResult BuiltinTools::MemoryManageTask(const std::string& action, const std::
         // By id, otherwise by text; refuse to guess between several matches.
         auto rows = db_.Query("SELECT id, content FROM tasks_reminders WHERE id = ?;", { std::to_string(id) });
         if (rows.empty() && !content.empty()) {
-            rows = db_.Query("SELECT id, content FROM tasks_reminders WHERE status = 'open' AND content LIKE ?;",
-                { "%" + content + "%" });
+            rows = db_.Query("SELECT id, content FROM tasks_reminders WHERE status = 'open' AND content LIKE ? ESCAPE '\\';",
+                { LikeContains(content) });
         }
         if (rows.size() != 1) {
             return { false, rows.empty() ? "No matching task. List the tasks first."
                                          : "Several tasks match; ask the user which one." };
         }
-        db_.Query("UPDATE tasks_reminders SET status = COALESCE(NULLIF(?1,''), status), "
+        const bool updated = db_.Run("UPDATE tasks_reminders SET status = COALESCE(NULLIF(?1,''), status), "
             "due_at = COALESCE(NULLIF(?2,''), due_at) WHERE id = ?3;", { status, due_at, rows[0][0] });
+        if (!updated) return { false, "The task could not be updated." };
         return { true, "Updated task " + rows[0][0] + ": " + rows[0][1] + (status.empty() ? "" : " is now " + status) };
     }
     return { false, "Action must be add, update or list." };

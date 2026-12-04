@@ -64,6 +64,7 @@ int main() {
     {
         Database db;
         db.Open(".cache/brain_test/t.db");
+        db.SetSetting("weather.default_location", "London");
         db.StartSession();
         Brain brain(db);
         brain.Start(speak);
@@ -211,6 +212,9 @@ int main() {
         const int shots_before = shots;
         Ask(brain, "Tell me about cameras in general in one sentence.");
         Check(shots == shots_before || used("look_camera"), "camera not opened for small talk");
+        Check(!Brain::RequiredTool("does it seem like my outlook on the screenplay") &&
+              !Brain::RequiredTool("what do you seem to think") &&
+              std::string(Brain::RequiredTool("what's on my screen?")) == "look_screen", "tool phrases need whole words");
         Ask(brain, "Read me a quote.");
         Check(used("get_quote"), "model reads a quote");
         Check(!brain.GetStatus().tools.empty(), "tool use visible to debug view");

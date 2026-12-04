@@ -211,13 +211,29 @@ void SettingsWindow::LoadState() {
     retention_ = static_cast<float>(db_.GetSettingInt("memory.retention_days", 0));
     auto_facts_ = db_.GetSettingInt("memory.auto_facts", 1) != 0;
     greet_ = db_.GetSettingInt("audio.greet_on_startup", 0) != 0;
+    LoadLabels();
     aec_ = db_.GetSettingInt("audio.aec_enabled", 1) != 0;
     vision_ = db_.GetSettingInt("vision.enabled", 1) != 0;
     think_ = db_.GetSettingInt("llm.think_mode", 0) != 0;
     autocommit_ = db_.GetSettingInt("git.auto_commit", 1) != 0;
 
     SetWindowTextW(edt_name_, Utf8ToWide(db_.GetSetting("identity.custom_name", "")).c_str());
-    SetWindowTextW(edt_weather_, Utf8ToWide(db_.GetSetting("weather.default_location", "Your City")).c_str());
+    SetWindowTextW(edt_weather_, Utf8ToWide(db_.GetSetting("weather.default_location", "")).c_str());
+}
+
+void SettingsWindow::SaveSliders() {
+    db_.SetSetting("vad.threshold", WideToUtf8(Format(L"%.2f", vad_)));
+    db_.SetSetting("audio.input_gain", WideToUtf8(Format(L"%.2f", gain_)));
+    db_.SetSetting("audio.output_volume", WideToUtf8(Format(L"%.2f", volume_)));
+    db_.SetSetting("tts.speed", WideToUtf8(Format(L"%.2f", speed_)));
+    db_.SetSetting("llm.history_turns", std::to_string(static_cast<int>(turns_ + 0.5f)));
+    db_.SetSetting("memory.retention_days", std::to_string(static_cast<int>(retention_ + 0.5f)));
+}
+
+void SettingsWindow::LoadLabels() {
+    assistant_name_ = Utf8ToWide(db_.GetActiveAssistantName());
+    author_ = Utf8ToWide(db_.GetSetting("app.author", ""));
+    captions_ = db_.GetSettingInt("ui.captions", 0) != 0; // T changes it from the main window
 }
 
 void SettingsWindow::SaveEdits() {
@@ -338,6 +354,7 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         const float target = (std::min)(1.0f, audio_.GetMicRmsLevel() * 4.0f);
         const float next = mic_level_ + (target - mic_level_) * (target > mic_level_ ? 0.6f : 0.18f); // fast up, slow down
         mic_level_ = next;
+        if (++ticks_ % 20 == 0) LoadLabels();
         // The audio page repaints every tick for the meter and the Test Voice/Stop label.
         if (active_tab_ == 0 || (active_tab_ == 3 && downloading_)) Redraw();
         return 0;
@@ -384,15 +401,11 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         return 0;
     }
     case WM_LBUTTONUP:
+    case WM_CAPTURECHANGED: // also when the drag is taken away (Alt+Tab, a dialog)
         if (dragging_) {
-            dragging_ = nullptr;
-            ReleaseCapture();
-            db_.SetSetting("vad.threshold", WideToUtf8(Format(L"%.2f", vad_)));
-            db_.SetSetting("audio.input_gain", WideToUtf8(Format(L"%.2f", gain_)));
-            db_.SetSetting("audio.output_volume", WideToUtf8(Format(L"%.2f", volume_)));
-            db_.SetSetting("tts.speed", WideToUtf8(Format(L"%.2f", speed_)));
-            db_.SetSetting("llm.history_turns", std::to_string(static_cast<int>(turns_ + 0.5f)));
-            db_.SetSetting("memory.retention_days", std::to_string(static_cast<int>(retention_ + 0.5f)));
+            dragging_ = nullptr; // before releasing, which sends WM_CAPTURECHANGED again
+            if (msg == WM_LBUTTONUP) ReleaseCapture();
+            SaveSliders();
         }
         return 0;
     case WM_MOUSEWHEEL:
@@ -603,8 +616,10 @@ void SettingsWindow::DrawAudioPage() {
     Slider(588, speed_, 0.5f, 1.5f, Format(L"%.2fx", speed_), [this](float v) { speed_ = v; });
     Label(626, L"Greet me on startup");
     Label(664, L"Captions (T)");
-    Toggle(664, db_.GetSettingInt("ui.captions", 0) != 0, [this]() {
-        db_.SetSetting("ui.captions", db_.GetSettingInt("ui.captions", 0) ? "0" : "1");
+    Toggle(664, captions_, [this]() {
+        captions_ = !captions_;
+        db_.SetSetting("ui.captions", captions_ ? "1" : "0");
+        speech_.SetCaptions(captions_);
     });
     Toggle(626, greet_, [this]() {
         greet_ = !greet_;
@@ -740,14 +755,18 @@ void SettingsWindow::DrawMemoryPage() {
                 MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES || mem_sel_ < 0) {
             return;
         }
-        db_.DeleteMemoryRow(mem_rows_[mem_sel_].table_name, mem_rows_[mem_sel_].id);
+        if (!db_.DeleteMemoryRow(mem_rows_[mem_sel_].table_name, mem_rows_[mem_sel_].id)) {
+            MessageBoxW(hwnd_, L"The entry could not be deleted.", L"Memory", MB_ICONERROR);
+        }
         db_.Compact();
         RefreshMemoryList();
     });
     Button(Rect(right - 204, by, 204, 34), L"Clear all + VACUUM", true, true, [this]() {
         if (MessageBoxW(hwnd_, L"Clear ALL episodes, sessions, facts, tasks, and tool logs, then VACUUM?",
                 L"Confirm Clear Memory", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
-            db_.ClearMemory(true, true, true, true);
+            if (!db_.ClearMemory(true, true, true, true)) {
+                MessageBoxW(hwnd_, L"Memory could not be cleared; nothing was deleted.", L"Memory", MB_ICONERROR);
+            }
             db_.Compact();
             RefreshMemoryList();
         }
@@ -872,7 +891,7 @@ void SettingsWindow::Paint() {
     // Sidebar
     Fill(D2D1::RectF(0, 0, kSide, height_), kSidebar);
     Text(L"OS1E", Rect(24, 18, 160, 30), f_title_.Get(), kText);
-    Text(Utf8ToWide(db_.GetActiveAssistantName()), Rect(24, 46, 160, 20), f_small_.Get(), kMuted);
+    Text(assistant_name_, Rect(24, 46, 160, 20), f_small_.Get(), kMuted);
     for (int i = 0; i < 5; ++i) {
         const D2D1_RECT_F r = Rect(12, 86.0f + i * 42, kSide - 24, 36);
         const bool active = (i == active_tab_);
@@ -888,8 +907,7 @@ void SettingsWindow::Paint() {
     }
     Text(L"Changes save automatically", Rect(24, height_ - 72, 180, 20), f_small_.Get(), kMuted);
     Text(OS1E_NAME L" v" OS1E_VERSION, Rect(24, height_ - 48, 180, 20), f_small_.Get(), kText);
-    Text(L"Author: " + Utf8ToWide(db_.GetSetting("app.author", "user@example.com")),
-        Rect(24, height_ - 28, kSide - 30, 20), f_small_.Get(), kMuted);
+    if (!author_.empty()) Text(L"Author: " + author_, Rect(24, height_ - 28, kSide - 30, 20), f_small_.Get(), kMuted);
 
     Text(kTabs[active_tab_], Rect(kLeft, 18, 400, 36), f_title_.Get(), kText);
     switch (active_tab_) {

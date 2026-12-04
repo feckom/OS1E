@@ -1,4 +1,5 @@
 #include "db.h"
+#include <windows.h>
 #include <algorithm>
 #include <fstream>
 #include <iterator>
@@ -13,9 +14,12 @@ bool Database::Open(const std::string& db_path) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (db_) return true;
     if (sqlite3_open(db_path.c_str(), &db_) != SQLITE_OK) {
+        error_ = db_ ? sqlite3_errmsg(db_) : "out of memory";
+        sqlite3_close(db_); // a handle is allocated even when opening fails
         db_ = nullptr;
         return false;
     }
+    sqlite3_busy_timeout(db_, 3000);
     sqlite3_exec(db_, "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;", nullptr, nullptr, nullptr);
 
     // The database is not tracked by git, so create it from the schema (idempotent).
@@ -23,9 +27,26 @@ bool Database::Open(const std::string& db_path) {
     std::ifstream file((slash == std::string::npos ? "" : db_path.substr(0, slash + 1)) + "schema.sql",
                        std::ios::binary);
     std::string schema((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    if (schema.empty()) { // missing file: use the copy built into the app
+        const HRSRC found = FindResourceW(nullptr, L"SCHEMA_SQL", MAKEINTRESOURCEW(10) /* RCDATA */);
+        const HGLOBAL loaded = found ? LoadResource(nullptr, found) : nullptr;
+        if (loaded) schema.assign(static_cast<const char*>(LockResource(loaded)), SizeofResource(nullptr, found));
+    }
     if (schema.compare(0, 3, "\xEF\xBB\xBF") == 0) schema.erase(0, 3);
-    if (!schema.empty()) sqlite3_exec(db_, schema.c_str(), nullptr, nullptr, nullptr);
-    return true;
+    bool ok = true;
+    if (!schema.empty() && sqlite3_exec(db_, schema.c_str(), nullptr, nullptr, nullptr) != SQLITE_OK) {
+        Failed("schema");
+        ok = false;
+    }
+    // Index rows written before the FTS tables existed; skipped once they match.
+    for (const std::string table : { "episodes", "facts" }) {
+        std::vector<std::vector<std::string>> rows;
+        if (Step("SELECT (SELECT count(*) FROM " + table + ") <> (SELECT count(*) FROM " + table + "_fts_docsize);",
+                {}, &rows) && !rows.empty() && rows[0][0] == "1") {
+            ok = Step("INSERT INTO " + table + "_fts(" + table + "_fts) VALUES ('rebuild');", {}, nullptr) && ok;
+        }
+    }
+    return ok;
 }
 
 void Database::StartSession() {
@@ -64,24 +85,52 @@ void Database::Close() {
     }
 }
 
-std::vector<std::vector<std::string>> Database::Query(const std::string& sql, const std::vector<std::string>& params) {
+void Database::Failed(const char* what) {
+    error_ = std::string(what) + ": " + (db_ ? sqlite3_errmsg(db_) : "database is not open");
+    OutputDebugStringA(("OS1E database error, " + error_ + "\n").c_str());
+}
+
+std::string Database::LastError() {
     std::lock_guard<std::mutex> lock(mutex_);
-    std::vector<std::vector<std::string>> rows;
+    return error_;
+}
+
+bool Database::Step(const std::string& sql, const std::vector<std::string>& params,
+                    std::vector<std::vector<std::string>>* rows) {
     sqlite3_stmt* stmt = nullptr;
-    if (!db_ || sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) return rows;
+    if (!db_ || sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        Failed("prepare");
+        return false;
+    }
     for (size_t i = 0; i < params.size(); ++i) {
         sqlite3_bind_text(stmt, static_cast<int>(i) + 1, params[i].c_str(), -1, SQLITE_TRANSIENT);
     }
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (!rows) continue;
         std::vector<std::string> row;
         for (int c = 0; c < sqlite3_column_count(stmt); ++c) {
             const unsigned char* t = sqlite3_column_text(stmt, c);
             row.emplace_back(t ? reinterpret_cast<const char*>(t) : "");
         }
-        rows.push_back(std::move(row));
+        rows->push_back(std::move(row));
     }
+    if (rc != SQLITE_DONE) Failed("step");
     sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE;
+}
+
+std::vector<std::vector<std::string>> Database::Query(const std::string& sql, const std::vector<std::string>& params) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<std::vector<std::string>> rows;
+    // A failed statement yields nothing: partial rows must not look like success.
+    if (!Step(sql, params, &rows)) rows.clear();
     return rows;
+}
+
+bool Database::Run(const std::string& sql, const std::vector<std::string>& params) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return Step(sql, params, nullptr);
 }
 
 std::string Database::Json(const std::string& sql, const std::vector<std::string>& params) {
@@ -280,19 +329,16 @@ bool Database::ClearMemory(bool episodes_sessions, bool facts, bool tasks, bool 
     std::lock_guard<std::mutex> lock(mutex_);
     if (!db_) return false;
     ++purges_;
-    if (episodes_sessions) {
-        sqlite3_exec(db_, "DELETE FROM episodes; DELETE FROM sessions;", nullptr, nullptr, nullptr);
-    }
-    if (facts) {
-        sqlite3_exec(db_, "DELETE FROM facts;", nullptr, nullptr, nullptr);
-    }
-    if (tasks) {
-        sqlite3_exec(db_, "DELETE FROM tasks_reminders;", nullptr, nullptr, nullptr);
-    }
-    if (tool_logs) {
-        sqlite3_exec(db_, "DELETE FROM tool_logs;", nullptr, nullptr, nullptr);
-    }
-    return true;
+    std::string sql = "BEGIN;";
+    if (episodes_sessions) sql += "DELETE FROM episodes; DELETE FROM sessions;";
+    if (facts) sql += "DELETE FROM facts;";
+    if (tasks) sql += "DELETE FROM tasks_reminders;";
+    if (tool_logs) sql += "DELETE FROM tool_logs;";
+    sql += "COMMIT;";
+    if (sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK) return true;
+    Failed("clear");
+    sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+    return false;
 }
 
 bool Database::Vacuum() {

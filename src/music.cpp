@@ -103,10 +103,9 @@ ComPtr<IAudioClient> OpenOutput(const std::wstring& id, ComPtr<IAudioRenderClien
 } // namespace
 
 void MusicPlayer::Start(std::function<bool()> should_duck, std::function<float()> volume,
-                        std::function<std::wstring()> device, std::wstring folder) {
+                        std::wstring folder) {
     should_duck_ = std::move(should_duck);
     volume_ = std::move(volume);
-    device_ = std::move(device);
     folder_ = std::move(folder);
     CreateDirectoryW(folder_.c_str(), nullptr);
     quit_.store(false);
@@ -151,9 +150,12 @@ std::vector<MusicPlayer::Track> MusicPlayer::Scan() {
 }
 
 bool MusicPlayer::Control(const std::string& action, const std::string& query, std::string& out) {
+    // Walk the folder before taking the lock the UI and audio threads use.
+    std::vector<Track> found;
+    if (action == "play" || action == "status") found = Scan();
     std::lock_guard<std::mutex> lock(mutex_);
     if (action == "play") {
-        std::vector<Track> tracks = Scan();
+        std::vector<Track> tracks = std::move(found);
         if (tracks.empty()) {
             out = "empty: there are no audio files in the music folder.";
             return true;
@@ -176,7 +178,7 @@ bool MusicPlayer::Control(const std::string& action, const std::string& query, s
         ++change_;
         out = "Playing " + playlist_[0].name;
     } else if (action == "status") {
-        const size_t count = Scan().size();
+        const size_t count = found.size();
         if (!count) out = "empty: there are no audio files in the music folder.";
         else if (!playing_) out = "Nothing is playing. " + std::to_string(count) + " tracks are available.";
         else out = (paused_ ? "Paused: " : "Playing: ") + playlist_[index_].name;
@@ -240,7 +242,11 @@ void MusicPlayer::ThreadProc() {
                 pcm.clear();
                 if (!path.empty()) reader = OpenTrack(path);
             }
-            const std::wstring wanted = active ? device_() : device;
+            std::wstring wanted = device;
+            if (active) {
+                std::lock_guard<std::mutex> lock(device_mutex_);
+                wanted = device_;
+            }
             if (!active || wanted != device || reopen_.exchange(false)) {
                 if (client) client->Stop();
                 client.Reset();
@@ -289,6 +295,10 @@ void MusicPlayer::ThreadProc() {
                     rms_.store(std::sqrt(energy / (take * kChannels)));
                     gain_.store(gain);
                     failures = 0;
+                } else {
+                    client.Reset(); // reopen on the next pass
+                    render.Reset();
+                    Sleep(100);
                 }
             }
             if (ended && pcm.size() < kChannels) { // next track

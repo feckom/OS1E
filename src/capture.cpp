@@ -145,13 +145,25 @@ bool CaptureCamera(const std::wstring& device, const std::wstring& bmp_path, std
         error = "No camera is available.";
         return false;
     }
-    camera_busy.store(true);
-    ComPtr<IMFMediaSource> source;
-    bool ok = SUCCEEDED(chosen->ActivateObject(IID_PPV_ARGS(&source))) && ReadFrame(source.Get(), bmp_path);
-    // Release the device immediately, which also turns its light off.
-    if (source) source->Shutdown();
-    chosen->ShutdownObject();
-    camera_busy.store(false);
+    // Releases the device on every path, which also turns its light off.
+    struct Session {
+        IMFActivate* activate;
+        ComPtr<IMFMediaSource> source;
+        explicit Session(IMFActivate* a) : activate(a) { camera_busy.store(true); }
+        ~Session() {
+            if (source) source->Shutdown();
+            source.Reset();
+            activate->ShutdownObject();
+            camera_busy.store(false);
+        }
+    } session(chosen.Get());
+    bool ok = false;
+    try {
+        ok = SUCCEEDED(chosen->ActivateObject(IID_PPV_ARGS(&session.source))) &&
+             ReadFrame(session.source.Get(), bmp_path);
+    } catch (const std::exception&) {
+        ok = false; // out of memory on a huge frame
+    }
     if (!ok) error = "The camera could not be read. It may be in use or blocked in Windows privacy settings.";
     return ok;
 }

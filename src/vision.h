@@ -8,4 +8,7 @@ namespace os1e {
 // stopped again afterwards to free VRAM. Returns empty on failure.
 std::string DescribeImage(const std::wstring& image_path, const std::string& question);
 
+// Ends a running description and refuses new ones; call when the app is closing.
+void AbortVision();
+
 } // namespace os1e

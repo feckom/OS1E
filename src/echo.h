@@ -1,7 +1,6 @@
 #pragma once
 
 #include <atomic>
-#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -31,7 +30,8 @@ private:
 class EchoCanceller {
 public:
     ~EchoCanceller() { Stop(); }
-    void Start(std::function<std::wstring()> output_device);
+    void Start(const std::wstring& output_device = L"default");
+    void SetOutputDevice(const std::wstring& device); // cheap; reopens only on change
     void Stop();
     void SetEnabled(bool on) { enabled_.store(on); }
     void Restart() { restart_.store(true); } // after device changes or sleep
@@ -46,7 +46,10 @@ private:
     void ThreadProc();
     void WriteReference(const float* samples, size_t count, long long at);
 
-    std::function<std::wstring()> device_;
+    std::wstring Device();
+    std::wstring device_;
+    std::mutex device_mutex_;
+    unsigned long long last_mic_qpc_ = 0, last_ref_qpc_ = 0;
     std::thread thread_;
     std::atomic<bool> quit_{ false }, restart_{ false }, enabled_{ false }, referencing_{ false };
 

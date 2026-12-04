@@ -39,6 +39,9 @@ public:
     void Submit(const std::string& utterance, const std::wstring& image = L"");
     void Interrupt(); // barge-in: abandon the reply being generated
     bool IsBusy() const { return busy_.load(); }
+    // Tool that a plainly worded request (lower case) requires, or nullptr.
+    static const char* RequiredTool(const std::string& said);
+    static bool Mentions(const std::string& said, const char* phrase); // whole words only
     BuiltinTools& Tools() { return tools_; } // for hooks set before Start()
     bool IsReady() const { return ready_.load(); }
     Status GetStatus();

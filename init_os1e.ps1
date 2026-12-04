@@ -2,6 +2,12 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# These templates are from v0.1: they only fill gaps and never replace newer files.
+function Write-IfMissing([string]$Path, [string]$Content) {
+    if (Test-Path $Path) { Write-Host "Keeping existing $Path" -ForegroundColor DarkGray }
+    else { Set-Content -Path $Path -Value $Content -Encoding UTF8 }
+}
+
 $ProjectRoot = if ($args.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($args[0])) {
     $args[0]
 } else {
@@ -58,7 +64,7 @@ out/
 *.ilk
 *.pdb
 "@
-Set-Content -Path $GitIgnorePath -Value $GitIgnoreContent -Encoding UTF8
+Write-IfMissing $GitIgnorePath $GitIgnoreContent
 
 foreach ($keepDir in @("bin", "models\llm", "models\vad", "models\whisper", "models\visual", "memory", "scripts", "src")) {
     $keepFile = Join-Path -Path $ProjectRoot -ChildPath "$keepDir\.gitkeep"
@@ -119,7 +125,7 @@ $AgentsContent = @"
 - Keep all build caches, temporary files, and virtual environments inside `.cache/`.
 - Update `CHANGELOG.md` and run `scripts/auto_commit.ps1` after every verified milestone.
 "@
-Set-Content -Path $AgentsPath -Value $AgentsContent -Encoding UTF8
+Write-IfMissing $AgentsPath $AgentsContent
 
 # 5. Automated Changelog + Git Commit Helper Script
 $AutoCommitPath = Join-Path -Path $ProjectRoot -ChildPath "scripts\auto_commit.ps1"
@@ -156,7 +162,7 @@ try {
     Pop-Location
 }
 "@
-Set-Content -Path $AutoCommitPath -Value $AutoCommitContent -Encoding UTF8
+Write-IfMissing $AutoCommitPath $AutoCommitContent
 
 # 6. Initial SQLite3 Schema & Default Settings
 $SchemaPath = Join-Path -Path $ProjectRoot -ChildPath "memory\schema.sql"
@@ -245,10 +251,10 @@ INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('llm.context_size', '8192'),
     ('llm.gpu_layers', '99'),
     ('gpu.min_vram_mb', '8192'),
-    ('weather.default_location', 'Your City'),
+    ('weather.default_location', ''),
     ('git.auto_commit', '1');
 "@
-Set-Content -Path $SchemaPath -Value $SchemaSql -Encoding UTF8
+Write-IfMissing $SchemaPath $SchemaSql
 
 $SqliteCmd = Get-Command "sqlite3" -ErrorAction SilentlyContinue
 $PythonCmd = Get-Command "python" -ErrorAction SilentlyContinue
@@ -279,18 +285,20 @@ if ($GitCmd) {
         if (-not (Test-Path ".git")) {
             & $GitCmd.Source init | Out-Null
         }
-        & $GitCmd.Source add . | Out-Null
         $hasHead = $true
         try {
             & $GitCmd.Source rev-parse --verify HEAD 2>$null | Out-Null
         } catch {
             $hasHead = $false
         }
+        & $GitCmd.Source rev-parse --verify --quiet HEAD | Out-Null
+        if ($LASTEXITCODE -ne 0) { $hasHead = $false }
         if (-not $hasHead) {
+            & $GitCmd.Source add . | Out-Null
             & $GitCmd.Source commit -m "chore: initialize OS1E workspace, SQLite settings/memory schema, and changelog" | Out-Null
             Write-Host "Local .git repository initialized with initial commit." -ForegroundColor Green
         } else {
-            Write-Host "Local .git repository already has commits; staged changes ready." -ForegroundColor Yellow
+            Write-Host "Local .git repository already has commits; nothing staged or committed." -ForegroundColor Yellow
         }
     } finally {
         Pop-Location
