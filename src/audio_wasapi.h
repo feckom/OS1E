@@ -5,6 +5,7 @@
 #include <vector>
 #include <thread>
 #include <atomic>
+#include <functional>
 
 namespace os1e {
 
@@ -18,6 +19,9 @@ class WasapiAudioEngine {
 public:
     WasapiAudioEngine() = default;
     ~WasapiAudioEngine();
+
+    // Receives 16 kHz mono capture. Set before Start().
+    void SetCaptureSink(std::function<void(const float*, size_t)> sink) { sink_ = std::move(sink); }
 
     bool Start(const std::wstring& input_device_id = L"default");
     void Stop();
@@ -59,6 +63,7 @@ private:
     std::wstring target_input_id_ = L"default";
     std::wstring target_output_id_ = L"default";
     std::thread capture_thread_;
+    std::function<void(const float*, size_t)> sink_;
 
     LockFreeRingBuffer<4096> mic_ring_buf_;
     LockFreeRingBuffer<8192> output_ring_buf_;

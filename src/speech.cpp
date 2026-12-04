@@ -210,6 +210,8 @@ SpeechEngine::~SpeechEngine() {
 void SpeechEngine::Speak(const std::string& text, const std::string& voice, float speed, const std::wstring& device) {
     // One job per sentence so playback starts early and stops promptly.
     std::lock_guard<std::mutex> lock(mutex_);
+    spoken_.push_back(text);
+    if (spoken_.size() > 3) spoken_.pop_front();
     std::string sentence;
     for (size_t i = 0; i < text.size(); ++i) {
         sentence += text[i];
@@ -232,6 +234,11 @@ void SpeechEngine::Stop() {
 std::string SpeechEngine::LastError() {
     std::lock_guard<std::mutex> lock(mutex_);
     return error_;
+}
+
+std::deque<std::string> SpeechEngine::RecentSpoken() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return spoken_;
 }
 
 void SpeechEngine::WorkerProc() {

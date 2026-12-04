@@ -1,0 +1,262 @@
+#include "listener.h"
+#include <onnxruntime_cxx_api.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+
+namespace os1e {
+
+namespace {
+constexpr size_t kFrame = 512;   // 32 ms at 16 kHz
+constexpr size_t kContext = 64;  // Silero v5 wants the previous 64 samples prepended
+constexpr int kFrameMs = 32;
+
+std::string Wav16k(const std::vector<float>& pcm) {
+    std::string w = "RIFF....WAVEfmt ";
+    auto put = [&](uint32_t v, int bytes) { for (int i = 0; i < bytes; ++i) w += static_cast<char>(v >> (8 * i)); };
+    put(16, 4); put(1, 2); put(1, 2); put(16000, 4); put(32000, 4); put(2, 2); put(16, 2);
+    w += "data";
+    put(static_cast<uint32_t>(pcm.size() * 2), 4);
+    for (float s : pcm) put(static_cast<uint16_t>(static_cast<int16_t>((std::max)(-1.0f, (std::min)(1.0f, s)) * 32767)), 2);
+    const uint32_t riff = static_cast<uint32_t>(w.size() - 8);
+    for (int i = 0; i < 4; ++i) w[4 + i] = static_cast<char>(riff >> (8 * i));
+    return w;
+}
+
+// Trims, joins lines and drops non-speech markers such as [BLANK_AUDIO] or (music).
+std::string Clean(const std::string& raw) {
+    std::string out;
+    int depth = 0;
+    bool starred = false; // *cough* style markers
+    for (char c : raw) {
+        if (c == '*') starred = !starred;
+        else if (starred) continue;
+        else if (c == '[' || c == '(') ++depth;
+        else if ((c == ']' || c == ')') && depth) --depth;
+        else if (!depth) {
+            const char d = (c == '\n' || c == '\r') ? ' ' : c;
+            if (d != ' ' || (!out.empty() && out.back() != ' ')) out += d;
+        }
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+} // namespace
+
+struct Listener::Vad {
+    Ort::Env env{ ORT_LOGGING_LEVEL_ERROR, "vad" };
+    std::unique_ptr<Ort::Session> session;
+    std::vector<float> state = std::vector<float>(2 * 1 * 128, 0.0f);
+    std::vector<float> input = std::vector<float>(kContext + kFrame, 0.0f);
+
+    float Run(const std::vector<float>& frame) {
+        std::copy(input.end() - kContext, input.end(), input.begin());
+        std::copy(frame.begin(), frame.end(), input.begin() + kContext);
+        int64_t rate = 16000;
+        const int64_t in_shape[2] = { 1, static_cast<int64_t>(input.size()) };
+        const int64_t state_shape[3] = { 2, 1, 128 };
+        auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        Ort::Value values[3] = {
+            Ort::Value::CreateTensor<float>(memory, input.data(), input.size(), in_shape, 2),
+            Ort::Value::CreateTensor<float>(memory, state.data(), state.size(), state_shape, 3),
+            Ort::Value::CreateTensor<int64_t>(memory, &rate, 1, nullptr, 0),
+        };
+        const char* in_names[3] = { "input", "state", "sr" };
+        const char* out_names[2] = { "output", "stateN" };
+        auto out = session->Run(Ort::RunOptions{ nullptr }, in_names, values, 3, out_names, 2);
+        const float* next = out[1].GetTensorData<float>();
+        std::copy(next, next + state.size(), state.begin());
+        return out[0].GetTensorData<float>()[0];
+    }
+};
+
+Listener::Listener() = default;
+Listener::~Listener() { Stop(); }
+
+void Listener::Start(Hooks hooks, float threshold, int trailing_silence_ms) {
+    hooks_ = std::move(hooks);
+    Configure(threshold, trailing_silence_ms);
+    try {
+        auto vad = std::make_unique<Vad>();
+        Ort::SessionOptions options;
+        options.SetIntraOpNumThreads(1);
+        vad->session = std::make_unique<Ort::Session>(vad->env, L"models/vad/silero_vad.onnx", options);
+        vad_ = std::move(vad);
+    } catch (const std::exception& e) {
+        SetState("VAD failed to load");
+        Log(e.what());
+        return;
+    }
+    running_.store(true);
+    worker_ = std::thread(&Listener::WorkerProc, this);
+}
+
+void Listener::Stop() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        running_.store(false);
+    }
+    cv_.notify_all();
+    if (worker_.joinable()) worker_.join();
+    whisper_.Stop();
+}
+
+void Listener::Configure(float threshold, int trailing_silence_ms) {
+    threshold_.store((std::max)(0.1f, (std::min)(0.9f, threshold)));
+    silence_ms_.store((std::max)(100, trailing_silence_ms));
+}
+
+Listener::Status Listener::GetStatus() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return status_;
+}
+
+void Listener::SetState(const char* state) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    status_.state = state;
+}
+
+// Transcripts are personal data: only written to disk when OS1E_LOG is set.
+void Listener::Log(const std::string& line) {
+    char* enabled = nullptr;
+    size_t len = 0;
+    if (_dupenv_s(&enabled, &len, "OS1E_LOG") || !enabled) return;
+    free(enabled);
+    FILE* f = nullptr;
+    if (!fopen_s(&f, ".cache/listener.log", "a") && f) {
+        fprintf(f, "%s\n", line.c_str());
+        fclose(f);
+    }
+}
+
+void Listener::Feed(const float* samples, size_t count) {
+    if (!running_.load()) return;
+    for (size_t i = 0; i < count; ++i) {
+        frame_.push_back(samples[i]);
+        if (frame_.size() == kFrame) {
+            try { ProcessFrame(); } catch (const std::exception& e) { Log(e.what()); }
+            frame_.clear();
+        }
+    }
+}
+
+void Listener::ProcessFrame() {
+    const float p = vad_->Run(frame_);
+    float energy = 0.0f;
+    for (float s : frame_) energy += s * s;
+    const float mic = std::sqrt(energy / kFrame);
+
+    // Echo gate. There is no echo canceller yet, so while the assistant talks, the user
+    // must be clearly louder than the leakage learned from the speakers.
+    if (hooks_.is_speaking && hooks_.is_speaking()) playback_tail_ = 400 / kFrameMs;
+    else if (playback_tail_) --playback_tail_;
+    const bool playing = playback_tail_ > 0;
+    const float threshold = threshold_.load();
+    bool voiced = p >= (in_speech_ ? threshold - 0.15f : threshold);
+    if (playing && !in_speech_) {
+        const float out = hooks_.output_rms ? hooks_.output_rms() : 0.0f;
+        echo_rms_ = (std::max)(out, echo_rms_ * 0.85f); // covers speaker-to-mic delay
+        const bool loud = mic > coupling_ * echo_rms_ * 2.0f + 0.012f;
+        voiced = p >= (std::max)(threshold, 0.75f) && loud;
+        if (!voiced && echo_rms_ > 0.01f) coupling_ = (std::max)(mic / echo_rms_, coupling_ * 0.995f);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        status_.probability = p;
+    }
+
+    if (!in_speech_) {
+        preroll_.insert(preroll_.end(), frame_.begin(), frame_.end());
+        while (preroll_.size() > 16000 * 4 / 10) preroll_.pop_front();
+        voiced_run_ = voiced ? voiced_run_ + 1 : 0;
+        // Interrupting needs a longer run (~190 ms) than starting from silence (~96 ms).
+        if (voiced_run_ >= (playing ? 6 : 3)) {
+            in_speech_ = true;
+            segment_.assign(preroll_.begin(), preroll_.end());
+            voiced_frames_ = voiced_run_;
+            silent_frames_ = 0;
+            if (playing && hooks_.barge_in) {
+                hooks_.barge_in();
+                playback_tail_ = 0;
+                std::lock_guard<std::mutex> lock(mutex_);
+                ++status_.barge_ins;
+            }
+            SetState("hearing speech");
+            Log("speech start" + std::string(playing ? " (barge-in)" : ""));
+        }
+        return;
+    }
+
+    segment_.insert(segment_.end(), frame_.begin(), frame_.end());
+    if (voiced) { ++voiced_frames_; silent_frames_ = 0; }
+    else ++silent_frames_;
+    if (silent_frames_ * kFrameMs >= silence_ms_.load() || segment_.size() > 16000 * 25) {
+        in_speech_ = false;
+        voiced_run_ = 0;
+        preroll_.clear();
+        if (voiced_frames_ * kFrameMs >= 200) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            queue_.push_back(std::move(segment_));
+            ++status_.segments;
+            status_.state = "transcribing";
+            cv_.notify_all();
+        } else {
+            SetState("listening");
+        }
+        segment_.clear();
+        Log("speech end");
+    }
+}
+
+void Listener::WorkerProc() {
+    SetState("loading Whisper");
+    std::string response;
+    bool ready = false;
+    if (whisper_.Start(L"bin\\whisper\\Release\\whisper-server.exe", L"-m models\\whisper\\ggml-small.en.bin",
+                       L".cache\\whisper-server.log")) {
+        for (int i = 0; i < 240 && running_.load() && whisper_.Running() && !ready; ++i) {
+            ready = whisper_.Request(L"GET", L"/", "", "", response) == 200;
+            if (!ready) Sleep(250);
+        }
+    }
+    SetState(ready ? "listening" : "Whisper failed (see .cache/whisper-server.log)");
+    Log(ready ? "whisper ready" : "whisper failed");
+
+    while (running_.load()) {
+        std::vector<float> pcm;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            cv_.wait(lock, [this] { return !running_.load() || !queue_.empty(); });
+            if (!running_.load()) break;
+            pcm = std::move(queue_.front());
+            queue_.pop_front();
+        }
+        const std::string boundary = "----os1e";
+        const std::string body = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; "
+            "filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n" + Wav16k(pcm) +
+            "\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\ntext\r\n--" +
+            boundary + "--\r\n";
+        const auto start = std::chrono::steady_clock::now();
+        const int code = whisper_.Request(L"POST", L"/inference", "multipart/form-data; boundary=" + boundary,
+            body, response);
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        const std::string text = code == 200 ? Clean(response) : "";
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!text.empty()) {
+                status_.transcript = text;
+                status_.recent.push_back(text);
+                if (status_.recent.size() > 3) status_.recent.pop_front();
+            }
+            status_.stt_ms = ms;
+            status_.state = code == 200 ? "listening" : "transcription failed";
+        }
+        Log("transcript (" + std::to_string(ms) + " ms, HTTP " + std::to_string(code) + "): " + text);
+    }
+}
+
+} // namespace os1e

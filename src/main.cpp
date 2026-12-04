@@ -4,6 +4,7 @@
 #include "audio_wasapi.h"
 #include "settings_window.h"
 #include "speech.h"
+#include "listener.h"
 #include "version.h"
 
 #include <windows.h>
@@ -14,6 +15,7 @@
 #include <cmath>
 #include <vector>
 #include <string>
+#include <deque>
 #include <memory>
 
 #pragma comment(lib, "d2d1.lib")
@@ -57,6 +59,18 @@ public:
         std::wstring in_wide(in_id.begin(), in_id.end()); // endpoint IDs are ASCII
         audio_.SetInputGain(db_.GetSettingFloat("audio.input_gain", 1.0f));
         audio_.SetOutputVolume(db_.GetSettingFloat("audio.output_volume", 0.85f));
+        listener_.Start({
+            [this] { return speech_.IsSpeaking(); },
+            [this] {
+                float s[128]{};
+                audio_.OutputRingBuffer().peek_latest(s, 128);
+                float sum = 0.0f;
+                for (float v : s) sum += v * v;
+                return std::sqrt(sum / 128.0f);
+            },
+            [this] { speech_.Stop(); } },
+            db_.GetSettingFloat("vad.threshold", 0.5f), db_.GetSettingInt("vad.trailing_silence_ms", 500));
+        audio_.SetCaptureSink([this](const float* s, size_t n) { listener_.Feed(s, n); });
         audio_.Start(in_wide);
         settings_win_ = std::make_unique<SettingsWindow>(db_, audio_, speech_, gpu_);
 
@@ -104,6 +118,15 @@ public:
         return true;
     }
 
+    ~MainApp() { Shutdown(); }
+
+    // Capture feeds the listener, so it stops first; then the child server is killed.
+    void Shutdown() {
+        audio_.Stop();
+        speech_.Stop();
+        listener_.Stop();
+    }
+
     int Run() {
         MSG msg{};
         LARGE_INTEGER freq, last, now;
@@ -121,6 +144,12 @@ public:
             last = now;
             if (dt > 0.0f) fps_ += (1.0f / dt - fps_) * 0.05f;
             debug_age_ += dt;
+            config_age_ += dt;
+            if (config_age_ >= 1.0f) {
+                config_age_ = 0.0f;
+                listener_.Configure(db_.GetSettingFloat("vad.threshold", 0.5f),
+                    db_.GetSettingInt("vad.trailing_silence_ms", 500));
+            }
             if (dt > 0.05f) dt = 0.05f;
 
             UpdateAnimation(dt);
@@ -206,7 +235,7 @@ private:
             }
             return 0;
         case WM_DESTROY:
-            audio_.Stop();
+            Shutdown();
             PostQuitMessage(0);
             return 0;
         }
@@ -252,15 +281,50 @@ private:
         wchar_t live[160];
         swprintf_s(live, L"\nMic RMS %.4f%ls\nOutput level %.3f",
             audio_.GetMicRmsLevel(), audio_.IsMicMuted() ? L" (muted)" : L"", out_amp_);
-        const std::wstring text = debug_static_ + live;
+        const Listener::Status heard = listener_.GetStatus();
+        auto widen = [](const std::string& s) {
+            const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+            std::wstring w(n, L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), &w[0], n);
+            return w;
+        };
+        std::wstring text = debug_static_ + live + L"\nListener " + widen(heard.state) +
+            L"\nVAD " + std::to_wstring(static_cast<int>(heard.probability * 100)) + L"%, segments " +
+            std::to_wstring(heard.segments) + L", barge-ins " + std::to_wstring(heard.barge_ins) +
+            L", STT " + std::to_wstring(heard.stt_ms) + L" ms";
+
+        const std::deque<std::string> spoken = speech_.RecentSpoken();
+        auto section = [&](const wchar_t* title, const std::deque<std::string>& lines) {
+            text += L"\n\n";
+            text += title;
+            if (lines.empty()) text += L"\n  (none yet)";
+            for (const std::string& line : lines) {
+                std::wstring w = widen(line);
+                if (w.size() > 90) w = w.substr(0, 89) + L"…";
+                text += L"\n  " + w;
+            }
+        };
+        section(L"Last heard", heard.recent);
+        // No language model yet, so these are only texts sent to speech (e.g. Test Voice).
+        section(L"Last spoken (no LLM answers yet)", spoken);
+        std::wstring used;
+        auto add = [&](bool on, const wchar_t* name) {
+            if (on) used += (used.empty() ? L"" : L", ") + std::wstring(name);
+        };
+        add(heard.segments > 0, L"Silero VAD");
+        add(!heard.recent.empty(), L"Whisper STT");
+        add(!spoken.empty(), L"Kokoro TTS");
+        text += L"\n\nModules used: " + (used.empty() ? std::wstring(L"none") : used);
+        text += L"\nTools (weather, search, ...): not connected yet";
+        version_font_->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
 
         ComPtr<ID2D1SolidColorBrush> panel, ink;
         rt_->CreateSolidColorBrush(D2D1::ColorF(0.07f, 0.075f, 0.086f, 0.80f), panel.GetAddressOf());
         rt_->CreateSolidColorBrush(D2D1::ColorF(0.953f, 0.875f, 0.824f, 1.0f), ink.GetAddressOf());
         if (!version_font_ || !panel || !ink) return;
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(10, 10, 310, 152), 8, 8), panel.Get());
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(10, 10, 430, rt_->GetSize().height - 30.0f), 8, 8), panel.Get());
         rt_->DrawText(text.c_str(), static_cast<UINT32>(text.size()), version_font_.Get(),
-            D2D1::RectF(20, 18, 302, 148), ink.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            D2D1::RectF(20, 18, 422, rt_->GetSize().height - 36.0f), ink.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
 
     void ShowContextMenu(POINT pt) {
@@ -420,6 +484,7 @@ private:
     GpuTelemetry gpu_;
     WasapiAudioEngine audio_;
     SpeechEngine speech_{ audio_ };
+    Listener listener_;
     std::unique_ptr<SettingsWindow> settings_win_;
 
     bool always_on_top_ = true;
@@ -428,6 +493,7 @@ private:
     bool show_debug_ = false;
     float fps_ = 0.0f;
     float debug_age_ = 0.0f;
+    float config_age_ = 0.0f;
     std::wstring debug_static_;
 
     float time_sec_ = 0.0f;

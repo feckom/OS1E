@@ -131,35 +131,28 @@ void WasapiAudioEngine::CaptureThreadProc() {
             continue;
         }
 
-        WAVEFORMATEX* pwfx = nullptr;
-        if (FAILED(audio_client->GetMixFormat(&pwfx)) || !pwfx) {
-            Sleep(500);
-            continue;
-        }
-
-        const REFERENCE_TIME hns_requested = 200000; // 20 ms
-        hr = audio_client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, hns_requested, 0, pwfx, nullptr);
+        // Let Windows convert whatever the device delivers to 16 kHz mono float.
+        WAVEFORMATEX format{};
+        format.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
+        format.nChannels = 1;
+        format.nSamplesPerSec = 16000;
+        format.wBitsPerSample = 32;
+        format.nBlockAlign = 4;
+        format.nAvgBytesPerSec = 16000 * 4;
+        const REFERENCE_TIME hns_requested = 1000000; // 100 ms
+        hr = audio_client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+            AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+            hns_requested, 0, &format, nullptr);
         if (FAILED(hr)) {
-            CoTaskMemFree(pwfx);
             Sleep(500);
             continue;
         }
 
         Microsoft::WRL::ComPtr<IAudioCaptureClient> capture_client;
         if (FAILED(audio_client->GetService(IID_PPV_ARGS(&capture_client)))) {
-            CoTaskMemFree(pwfx);
             Sleep(500);
             continue;
         }
-
-        bool is_float = (pwfx->wFormatTag == WAVE_FORMAT_IEEE_FLOAT);
-        if (pwfx->wFormatTag == WAVE_FORMAT_EXTENSIBLE) {
-            auto* ext = reinterpret_cast<WAVEFORMATEXTENSIBLE*>(pwfx);
-            is_float = (ext->SubFormat == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
-        }
-        const WORD channels = pwfx->nChannels;
-        const WORD bits = pwfx->wBitsPerSample;
-        CoTaskMemFree(pwfx);
 
         audio_client->Start();
 
@@ -184,26 +177,19 @@ void WasapiAudioEngine::CaptureThreadProc() {
 
                 if (muted || !data) {
                     std::fill(mono_buf.begin(), mono_buf.end(), 0.0f);
-                } else if (is_float && bits == 32) {
+                } else {
                     const float* fdata = reinterpret_cast<const float*>(data);
                     for (UINT32 i = 0; i < num_frames; ++i) {
-                        float s = fdata[i * channels] * gain;
+                        float s = fdata[i] * gain;
                         mono_buf[i] = (std::max)(-1.0f, (std::min)(1.0f, s));
                         sum_sq += static_cast<double>(mono_buf[i]) * mono_buf[i];
                     }
-                } else if (bits == 16) {
-                    const int16_t* sdata = reinterpret_cast<const int16_t*>(data);
-                    for (UINT32 i = 0; i < num_frames; ++i) {
-                        float s = (static_cast<float>(sdata[i * channels]) / 32768.0f) * gain;
-                        mono_buf[i] = (std::max)(-1.0f, (std::min)(1.0f, s));
-                        sum_sq += static_cast<double>(mono_buf[i]) * mono_buf[i];
-                    }
-                } else {
-                    std::fill(mono_buf.begin(), mono_buf.end(), 0.0f);
                 }
 
                 if (num_frames > 0) {
+                    mic_ring_buf_.clear(); // only the UI peeks at it; without this it fills up and stalls
                     mic_ring_buf_.write(mono_buf.data(), num_frames);
+                    if (sink_) sink_(mono_buf.data(), num_frames);
                     float rms = static_cast<float>(std::sqrt(sum_sq / num_frames));
                     mic_rms_.store(rms, std::memory_order_relaxed);
                 }

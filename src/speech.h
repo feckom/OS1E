@@ -39,6 +39,7 @@ public:
     void Stop(); // drops queued text and silences playback
     bool IsSpeaking() const { return busy_.load(); }
     std::string LastError();
+    std::deque<std::string> RecentSpoken(); // last 3 texts queued, newest last
 
 private:
     struct Job {
@@ -55,6 +56,7 @@ private:
     std::condition_variable cv_;
     std::deque<Job> jobs_;
     std::string error_;
+    std::deque<std::string> spoken_;
     std::atomic<unsigned> generation_{ 0 }; // bumped by Stop()
     std::atomic<bool> busy_{ false };
     std::atomic<bool> quit_{ false };

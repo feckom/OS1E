@@ -56,7 +56,11 @@ Write-Host "Built $BinDir\os1e.exe" -ForegroundColor Green
 
 if ($Test) {
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\tts_smoke.exe`" `"$Root\tests\tts_smoke.cpp`" `"$Root\src\speech.cpp`" `"$Root\src\audio_wasapi.cpp`" /link $Libs"
+    Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\listen_smoke.exe`" `"$Root\tests\listen_smoke.cpp`" `"$Root\src\listener.cpp`" `"$Root\src\server_process.cpp`" /link $Libs"
     Push-Location $Root
-    try { & "$BinDir\tts_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "tts_smoke failed" } }
+    try {
+        & "$BinDir\tts_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "tts_smoke failed" }
+        & "$BinDir\listen_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "listen_smoke failed" }
+    }
     finally { Pop-Location }
 }
