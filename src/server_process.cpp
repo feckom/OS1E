@@ -1,3 +1,4 @@
+#include <map>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include "server_process.h"
@@ -9,6 +10,11 @@
 #pragma comment(lib, "winhttp.lib")
 
 namespace os1e {
+
+namespace {
+std::mutex children_mutex;
+std::map<DWORD, std::wstring> children;
+} // namespace
 
 namespace {
 int FreeLoopbackPort() {
@@ -79,6 +85,11 @@ bool ServerProcess::Start(const std::wstring& exe, const std::wstring& args, con
         return fail();
     }
     process_ = pi.hProcess;
+    pid_ = pi.dwProcessId;
+    {
+        std::lock_guard<std::mutex> lock(children_mutex);
+        children[pid_] = command;
+    }
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     return true;
@@ -116,7 +127,14 @@ void ServerProcess::Stop() {
         WaitForSingleObject(process_, 3000);
         CloseHandle(process_);
         process_ = nullptr;
+        std::lock_guard<std::mutex> children_lock(children_mutex);
+        children.erase(pid_);
     }
+}
+
+std::vector<std::pair<DWORD, std::wstring>> ServerProcess::Children() {
+    std::lock_guard<std::mutex> lock(children_mutex);
+    return { children.begin(), children.end() };
 }
 
 bool ServerProcess::Running() const {

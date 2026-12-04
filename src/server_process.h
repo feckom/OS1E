@@ -4,6 +4,8 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace os1e {
 
@@ -12,6 +14,8 @@ namespace os1e {
 class ServerProcess {
 public:
     ~ServerProcess() { Stop(); }
+    // (process id, command line) of every child started and not yet stopped.
+    static std::vector<std::pair<DWORD, std::wstring>> Children();
     // `args` must not contain --host/--port; they are appended here.
     bool Start(const std::wstring& exe, const std::wstring& args, const std::wstring& log_path);
     // Start() plus waiting for GET health_path to answer 200. Retries once with a new port
@@ -49,6 +53,7 @@ private:
     mutable std::mutex handles_; // Kill() and Running() against Start()/Stop()
     HANDLE job_ = nullptr;
     HANDLE process_ = nullptr;
+    DWORD pid_ = 0;
     mutable HANDLE cancel_ = nullptr; // of the in-flight Stream()
     int port_ = 0;
 };

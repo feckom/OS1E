@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.73] - 2026-12-05
+### Added
+- The Models tab shows the RAM and VRAM in use now, per process that runs models.
+
 ## [0.2.71] - 2026-12-04
 ### Added
 - "What do you see?" and other camera looks show a live preview in the top-right corner with a 3-second countdown. Any key, speaking, typing or minimising cancels it; a camera that is off is never opened; a minimised window is asked to be restored first.
@@ -491,3 +495,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 23:36] v0.2.70 (Changed) ui: on-screen time and date lower
 - [2026-12-04 23:48] v0.2.71 (Added) feat: 3-second top-right camera preview before look_camera, cancellable
 - [2026-12-04 23:53] v0.2.72 (Changed) docs: bring the changelog up to date; log only the first line of commit messages
+- [2026-12-05 00:01] v0.2.73 (Added) ui: RAM and VRAM in use on the Models tab

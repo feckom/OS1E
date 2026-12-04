@@ -272,6 +272,7 @@ void SettingsWindow::ProbeModels() {
 }
 
 void SettingsWindow::SwitchTab(int tab) {
+    if (tab == 3) usage_ = SampleModelUsage();
     active_tab_ = tab;
     drop_.id = 0;
     selecting_ = false;
@@ -537,7 +538,11 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         mic_level_ = next;
         if (++ticks_ % 20 == 0) {
             LoadLabels();
-            if (active_tab_ == 3) ProbeModels(); // once a second
+            if (active_tab_ == 3) {
+                ProbeModels(); // once a second
+                usage_ = SampleModelUsage();
+                Redraw();
+            }
             SampleCpu();
             if (active_tab_ == 4 || active_tab_ == 1) Redraw(); // load, RAM use, camera state
         }
@@ -1145,6 +1150,33 @@ void SettingsWindow::DrawModelsPage() {
     const std::wstring note = !download_note_.empty() ? download_note_
         : (AreRequiredModelsPresent() ? L"All required models are installed." : L"Some required models are missing.");
     Text(note, D2D1::RectF(kLeft, 504, width_ - 28.0f, 528), f_small_.Get(), kMuted);
+
+    // Windows counts memory per process, so models sharing one share a row.
+    Card(540, 188, L"Memory in use now");
+    const float ram_x = width_ - 250.0f, vram_x = width_ - 140.0f;
+    auto row = [&](float y, const wchar_t* name, const std::wstring& ram, const std::wstring& vram, bool head) {
+        const auto color = head ? kMuted : kText;
+        Text(name, D2D1::RectF(kLeft + 18, y, ram_x - 8.0f, y + 22), f_small_.Get(), color);
+        Text(ram, D2D1::RectF(ram_x, y, ram_x + 94.0f, y + 22), f_small_.Get(), color, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        Text(vram, D2D1::RectF(vram_x, y, vram_x + 94.0f, y + 22), f_small_.Get(), color,
+            DWRITE_TEXT_ALIGNMENT_TRAILING);
+    };
+    auto size_text = [](unsigned long long bytes) {
+        return bytes >= (1ULL << 30) ? Format(L"%.2f GB", bytes / 1073741824.0) : Format(L"%.0f MB", bytes / 1048576.0);
+    };
+    row(570, L"Model", L"RAM", L"VRAM", true);
+    const wchar_t* const names[kModelHosts] = { L"Qwen3-4B (language)", L"Whisper (speech to text)",
+        L"VisionPsy2 + projector (only while looking)", L"Kokoro, voices, Silero VAD (whole OS1E app)" };
+    HostUsage total;
+    for (int i = 0; i < kModelHosts; ++i) {
+        const HostUsage& host = usage_.host[i];
+        total.ram += host.ram;
+        total.vram += host.vram;
+        row(594.0f + i * 22, names[i], host.loaded ? size_text(host.ram) : std::wstring(L"not loaded"),
+            !host.loaded ? std::wstring(L"-") : usage_.vram_known ? size_text(host.vram) : std::wstring(L"n/a"), false);
+    }
+    Fill(D2D1::RectF(kLeft + 18, 686, width_ - 46.0f, 687), kLine, 0.0f);
+    row(694, L"Total", size_text(total.ram), usage_.vram_known ? size_text(total.vram) : std::wstring(L"n/a"), false);
 }
 
 // The processor's own brand string and its logical processor count.

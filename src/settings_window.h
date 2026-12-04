@@ -7,6 +7,7 @@
 #include "audio_wasapi.h"
 #include "speech.h"
 #include "capture.h"
+#include "model_usage.h"
 #include <windows.h>
 #include <d2d1.h>
 #include <dwrite.h>
@@ -171,6 +172,7 @@ private:
     std::thread camera_thread_;
     void UpdatePreview();  // starts or stops the live feed to match what is shown
     CameraPreview preview_;
+    ModelUsage usage_;   // sampled once a second on the Models tab
     std::vector<unsigned char> preview_pixels_;
     int preview_width_ = 0, preview_height_ = 0;
     unsigned preview_seen_ = 0;
