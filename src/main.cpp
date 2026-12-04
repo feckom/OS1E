@@ -179,6 +179,7 @@ public:
             return ok;
         };
         brain_.Start([this](const std::string& sentence) {
+            reply_turn_.store(brain_.AnsweringTurn());
             const std::string id = db_.GetSetting("audio.output_device_id", "default");
             speech_.Speak(sentence, db_.GetSetting("tts.voice_id", "af_sky"), db_.GetSettingFloat("tts.speed", 1.0f),
                 std::wstring(id.begin(), id.end()));
@@ -323,22 +324,24 @@ public:
     }
 
     void TakeNotes(float dt) {
-        std::string heard, sound, title;
+        std::string sound, title;
         {
             std::lock_guard<std::mutex> lock(note_mutex_);
-            heard.swap(heard_text_);
+            if (!heard_text_.empty()) {
+                gate_.Heard(heard_turn_, "\xE2\x80\xBA " + Utf8Prefix(heard_text_, 160)); // "›"
+                heard_text_.clear();
+            }
             sound.swap(heard_sound_);
             title.swap(shown_title_);
         }
-        heard_left_ -= dt;
         laugh_left_ = (std::max)(0.0f, laugh_left_ - dt);
         soft_left_ = (std::max)(0.0f, soft_left_ - dt);
         cough_wait_ -= dt;
-        if (!heard.empty()) {
-            heard_line_ = "\xE2\x80\xBA " + Utf8Prefix(heard, 160); // "›"
-            heard_left_ = 4.0f;
+        if (speech_.Captions()) caption_ = gate_.Compose(dt, speech_.Caption(), reply_turn_.load());
+        else {
+            gate_.Clear();
+            caption_.clear();
         }
-        if (heard_left_ <= 0.0f) heard_line_.clear();
         if (!title.empty()) ShowStatus(title);
         if (sound == "laughter") laugh_left_ = 1.6f;
         else if (sound == "sigh" || sound == "gasp") soft_left_ = 2.5f;
@@ -474,8 +477,10 @@ public:
             },
             [this] { StopReply(); },
             [this](const std::string& text) {
-                PostNote(heard_text_, text);
-                brain_.Submit(text);
+                // Under the lock, so the input is registered before any frame can show its reply.
+                std::lock_guard<std::mutex> lock(note_mutex_);
+                heard_text_ = text;
+                heard_turn_ = brain_.Submit(text);
             },
             [this] { return music_.OutputRms(); },
             [this] { return echo_.Active(); },
@@ -489,6 +494,7 @@ public:
         pill_.Take(text, image);
         StopReply();
         brain_.Submit(text, image);
+        gate_.Clear();
     }
 
     // Capture feeds the listener, so it stops first; then the child server is killed.
@@ -1142,9 +1148,7 @@ private:
         }
 
         // The overlay keeps clear of a caption strip and the pill, which are drawn above it.
-        std::string words = speech_.Captions() ? speech_.Caption() : std::string();
-        // What was heard, until the reply starts.
-        if (speech_.Captions() && !heard_line_.empty() && !speech_.IsSpeaking()) words = heard_line_;
+        std::string words = caption_; // what was heard, then the reply
         if (words.empty() && speech_.Captions()) words = lyric_;
         if (words.empty()) words = ambient_text_;
         if (!status_text_.empty()) words = status_text_;
@@ -1239,8 +1243,11 @@ private:
     CuePlayer cue_player_;
     float cue_volume_ = 0.7f;
     std::mutex note_mutex_;
-    std::string heard_text_, heard_sound_, shown_title_, heard_line_;
-    float heard_left_ = 0.0f, laugh_left_ = 0.0f, soft_left_ = 0.0f, cough_wait_ = 0.0f;
+    std::string heard_text_, heard_sound_, shown_title_, caption_;
+    unsigned long long heard_turn_ = 0; // under note_mutex_
+    std::atomic<unsigned long long> reply_turn_{ 0 };
+    CaptionGate gate_;
+    float laugh_left_ = 0.0f, soft_left_ = 0.0f, cough_wait_ = 0.0f;
     std::atomic<bool> dim_request_{ false };
     bool force_dim_ = false, dim_settled_ = false; // "go dark": until the next interaction
     POINT ambient_mouse_{};

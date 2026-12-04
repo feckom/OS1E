@@ -210,6 +210,7 @@ SpeechEngine::~SpeechEngine() {
 void SpeechEngine::Speak(const std::string& text, const std::string& voice, float speed, const std::wstring& device) {
     // One job per sentence so playback starts early and stops promptly.
     std::lock_guard<std::mutex> lock(mutex_);
+    if (!busy_.load()) caption_.clear(); // a lingering sentence must not pass for the new reply
     spoken_.push_back(text);
     if (spoken_.size() > 3) spoken_.pop_front();
     std::string sentence;

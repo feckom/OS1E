@@ -36,7 +36,9 @@ public:
     void Start(std::function<void(const std::string&)> speak);
     // Summarizes the current session (within kExitBudgetMs), then kills the server.
     void Shutdown();
-    void Submit(const std::string& utterance, const std::wstring& image = L"");
+    // Returns the turn number, counting up from 1.
+    unsigned long long Submit(const std::string& utterance, const std::wstring& image = L"");
+    unsigned long long AnsweringTurn() const { return answering_.load(); }
     void Interrupt(); // barge-in: abandon the reply being generated
     bool IsBusy() const { return busy_.load(); }
     // Tool that a plainly worded request (lower case) requires, or nullptr.
@@ -104,6 +106,8 @@ private:
     Deadline exit_deadline_{};
     bool finished_ = false;
     std::atomic<unsigned long long> quiet_until_{ 0 };
+    unsigned long long submitted_ = 0; // under mutex_
+    std::atomic<unsigned long long> answering_{ 0 };
     std::atomic<unsigned> generation_{ 0 };
     std::atomic<bool> quit_{ false }, busy_{ false }, ready_{ false };
     std::thread worker_;

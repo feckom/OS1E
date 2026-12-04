@@ -297,6 +297,38 @@ inline std::string NonSpeech(const std::string& transcript) {
     return "";
 }
 
+// Keeps "what you said" and the reply in order. Turns are numbered as they are submitted.
+class CaptionGate {
+public:
+    static constexpr float kHold = 1.3f, kLinger = 4.0f; // seconds
+
+    // Voice input of `turn`; ignored if that turn or a later one was already answered on screen.
+    void Heard(unsigned long long turn, const std::string& line) {
+        if (turn <= shown_) return;
+        turn_ = turn;
+        input_ = line;
+        age_ = 0.0f;
+    }
+    void Clear() { input_.clear(); } // typed input needs no echo
+
+    // reply: the speech caption now (may be empty); reply_turn: the turn it answers.
+    std::string Compose(float dt, const std::string& reply, unsigned long long reply_turn) {
+        if (!input_.empty()) {
+            age_ += dt;
+            const bool answered = reply_turn > turn_ || (reply_turn == turn_ && !reply.empty());
+            if (age_ < kHold || (!answered && age_ < kLinger)) return input_;
+            input_.clear();
+        }
+        if (!reply.empty() && reply_turn > shown_) shown_ = reply_turn;
+        return reply;
+    }
+
+private:
+    unsigned long long turn_ = 0, shown_ = 0;
+    std::string input_;
+    float age_ = 0.0f;
+};
+
 // Listening cues: two warm notes (sine with a little fifth and octave), each entering with a
 // Hann fade and ringing out. Start rises (250 ms), end falls (500 ms).
 inline std::vector<uint8_t> ListeningCueWav(bool start, float level) {

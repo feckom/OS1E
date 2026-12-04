@@ -104,11 +104,12 @@ void Brain::Shutdown() {
     llama_.Stop();
 }
 
-void Brain::Submit(const std::string& utterance, const std::wstring& image) {
+unsigned long long Brain::Submit(const std::string& utterance, const std::wstring& image) {
     std::lock_guard<std::mutex> lock(mutex_);
     inbox_.push_back({ utterance, image });
     busy_.store(true);
     cv_.notify_all();
+    return ++submitted_;
 }
 
 void Brain::Interrupt() {
@@ -196,6 +197,7 @@ void Brain::WorkerProc() {
                 utterance = std::move(inbox_.front().first);
                 image = std::move(inbox_.front().second);
                 inbox_.pop_front();
+                answering_.fetch_add(1); // first in, first out: matches Submit's number
             }
         }
         const auto now = std::chrono::steady_clock::now();

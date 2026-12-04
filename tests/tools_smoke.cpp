@@ -135,6 +135,19 @@ int main() {
         Check(NonSpeech(" [cough]") == "cough" && NonSpeech("(Laughter)") == "laughter" && NonSpeech("*sighs*") == "sigh" &&
               NonSpeech("[sneezing]") == "sneeze" && NonSpeech("[BLANK_AUDIO]").empty() && NonSpeech("I have a cough").empty(),
             "non-speech tags");
+        {
+            CaptionGate gate;
+            gate.Heard(1, "> hi");
+            Check(gate.Compose(0.01f, "Noted.", 1) == "> hi" && gate.Compose(1.0f, "Noted.", 1) == "> hi" &&
+                  gate.Compose(0.5f, "Noted.", 1) == "Noted.", "instant reply waits for the input hold");
+            gate.Heard(1, "> hi");
+            Check(gate.Compose(0.01f, "Noted.", 1) == "Noted.", "input never returns after its reply");
+            gate.Heard(2, "> more");
+            Check(gate.Compose(2.0f, "Noted.", 1) == "> more" && gate.Compose(0.01f, "Sure.", 2) == "Sure.",
+                "old reply does not hide new input; slow reply replaces it at once");
+            gate.Heard(3, "> quiet");
+            Check(gate.Compose(5.0f, "", 2).empty(), "input fades without a reply");
+        }
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");
         const auto rise = ListeningCueWav(true, 1.0f), fall = ListeningCueWav(false, 1.0f);
