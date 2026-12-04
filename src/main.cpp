@@ -132,7 +132,7 @@ public:
             return CaptureCamera(name, path, error);
         };
         music_.Start(
-            [this] { return listener_.UserActive() || brain_.IsBusy() || (speech_.IsSpeaking() && !speech_.IsSilentPacing()); },
+            [this] { return typing_.load() || listener_.UserActive() || brain_.IsBusy() || (speech_.IsSpeaking() && !speech_.IsSilentPacing()); },
             [this] { return audio_.GetOutputVolume(); },
             [this] {
                 const std::string id = db_.GetSetting("audio.output_device_id", "default");
@@ -560,6 +560,7 @@ private:
         text += L"\n\nModules used: " + (used.empty() ? std::wstring(L"none") : used);
         section(L"Last tool calls", thought.tools);
         text += L"\nMusic: " + widen(music_.StatusText());
+        text += std::wstring(L"\nVisualizer: ") + visual_source_;
         text += std::wstring(L"\nCamera: ") + (CameraBusy() ? L"capturing" : L"idle") + L"   AEC: " +
             (echo_.Active() ? L"on" : L"off") + L"   Last vision: " +
             (thought.vision_source.empty() ? std::wstring(L"none") : widen(thought.vision_source));
@@ -617,6 +618,20 @@ private:
         for (float s : out_samples) out_rms += s * s;
         out_rms = std::sqrt(out_rms / 128.0f);
         float target_out = (std::min)(1.0f, out_rms * 5.0f);
+
+        // Typing means the I pill is open, or there is text in the permanent (no mic) pill.
+        typing_.store(manual_text_ || (!voice_mode_ && !pill_.Empty()));
+        const bool speaking = speech_.IsSpeaking();
+        const bool input = typing_.load() || listener_.UserActive() || brain_.IsBusy();
+        if (speaking || input) {
+            visual_source_ = L"assistant";
+        } else if (music_.IsPlaying()) {
+            // After ducking, wait until the volume is mostly back before following the music.
+            if (visual_source_ != std::wstring(L"assistant") || music_.Gain() > 0.6f) visual_source_ = L"music";
+            if (visual_source_ == std::wstring(L"music")) target_out = (std::min)(1.0f, music_.OutputRms() * 4.0f);
+        } else {
+            visual_source_ = L"idle";
+        }
         out_amp_ += (target_out - out_amp_) * (std::min)(1.0f, dt * 14.0f);
     }
 
@@ -792,6 +807,8 @@ private:
     float time_sec_ = 0.0f;
     float mic_amp_ = 0.0f;
     float out_amp_ = 0.0f;
+    const wchar_t* visual_source_ = L"idle";
+    std::atomic<bool> typing_{ false }; // read by the music thread
 };
 
 } // namespace os1e

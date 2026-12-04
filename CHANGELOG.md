@@ -3,6 +3,11 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.9] - 2026-12-04
+### Added
+- The main visualizer follows `music/` while it plays and nobody is talking or typing, then returns to the
+  assistant's voice. Typing also ducks the music. Debug shows the visualizer source.
+
 ## [0.2.7] - 2026-12-04
 ### Added
 - `look_camera` and `look_screen` tools: one image, described by VisionPsy2, deleted; the description is kept.
@@ -129,3 +134,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 05:56] v0.2.6 (Added) feat: Qwen3 tools, quote library, music with ducking, -f fullscreen
 - [2026-12-04 06:13] v0.2.7 (Added) feat: camera and screen vision, echo cancellation, captions, sleep recovery
 - [2026-12-04 06:18] v0.2.8 (Changed) fix: caption text uses the visualizer colour
+- [2026-12-04 06:24] v0.2.9 (Added) feat: visualizer follows music, switches to the assistant on input

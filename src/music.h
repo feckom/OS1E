@@ -29,6 +29,11 @@ public:
     bool Control(const std::string& action, const std::string& query, std::string& out);
     float OutputRms() const { return rms_.load(); } // level being played, after gain
     std::string StatusText();
+    bool IsPlaying() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return playing_ && !paused_;
+    }
+    float Gain() const { return gain_.load(); } // 1 = full volume, kDuckGain = ducked
 
 private:
     struct Track { std::wstring path; std::string name; };
