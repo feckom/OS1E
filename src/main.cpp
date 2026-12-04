@@ -1,0 +1,341 @@
+#include "ring_buffer.h"
+#include "gpu_info.h"
+#include "db.h"
+#include "audio_wasapi.h"
+#include "settings_window.h"
+
+#include <windows.h>
+#include <d2d1.h>
+#include <dwmapi.h>
+#include <wrl/client.h>
+#include <cmath>
+#include <vector>
+#include <string>
+#include <memory>
+
+#pragma comment(lib, "d2d1.lib")
+#pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
+
+using Microsoft::WRL::ComPtr;
+
+namespace os1e {
+
+enum MenuIds {
+    IDM_SETTINGS = 3001,
+    IDM_MUTE_MIC = 3002,
+    IDM_STOP_SPEAKING = 3003,
+    IDM_ALWAYS_ON_TOP = 3004,
+    IDM_EXIT = 3005
+};
+
+class MainApp {
+public:
+    bool Init(HINSTANCE hInst) {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+        // Resolve portable paths relative to executable or CWD
+        db_.Open("memory/assistant.db");
+
+        int w_dips = db_.GetSettingInt("window.width", 760);
+        int h_dips = db_.GetSettingInt("window.height", 440);
+        always_on_top_ = (db_.GetSettingInt("window.always_on_top", 1) != 0);
+
+        uint64_t min_vram = static_cast<uint64_t>(db_.GetSettingInt("gpu.min_vram_mb", 8192));
+        gpu_ = QueryGpuTelemetry(min_vram);
+
+        audio_.Start(L"default");
+        settings_win_ = std::make_unique<SettingsWindow>(db_, audio_, gpu_);
+
+        if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory_.GetAddressOf()))) {
+            return false;
+        }
+
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = MainApp::WndProc;
+        wc.hInstance = hInst;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.lpszClassName = L"OS1EMainWindow";
+        RegisterClassExW(&wc);
+
+        UINT dpi = GetDpiForSystem();
+        int px_w = MulDiv(w_dips, dpi, 96);
+        int px_h = MulDiv(h_dips, dpi, 96);
+        int sx = (GetSystemMetrics(SM_CXSCREEN) - px_w) / 2;
+        int sy = (GetSystemMetrics(SM_CYSCREEN) - px_h) / 2;
+
+        DWORD ex_style = WS_EX_APPWINDOW | (always_on_top_ ? WS_EX_TOPMOST : 0);
+        hwnd_ = CreateWindowExW(
+            ex_style, L"OS1EMainWindow", L"OS1E",
+            WS_POPUP | WS_VISIBLE,
+            sx, sy, px_w, px_h,
+            nullptr, nullptr, hInst, this);
+
+        if (!hwnd_) return false;
+
+        MARGINS margins{ 1, 1, 1, 1 };
+        DwmExtendFrameIntoClientArea(hwnd_, &margins);
+
+        CreateDeviceResources();
+        return true;
+    }
+
+    int Run() {
+        MSG msg{};
+        LARGE_INTEGER freq, last, now;
+        QueryPerformanceFrequency(&freq);
+        QueryPerformanceCounter(&last);
+
+        while (true) {
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) return static_cast<int>(msg.wParam);
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            QueryPerformanceCounter(&now);
+            float dt = static_cast<float>(now.QuadPart - last.QuadPart) / static_cast<float>(freq.QuadPart);
+            last = now;
+            if (dt > 0.05f) dt = 0.05f;
+
+            UpdateAnimation(dt);
+            Render();
+            Sleep(1);
+        }
+    }
+
+private:
+    static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+        MainApp* self = nullptr;
+        if (msg == WM_NCCREATE) {
+            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+            self = reinterpret_cast<MainApp*>(cs->lpCreateParams);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+        } else {
+            self = reinterpret_cast<MainApp*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        }
+        if (self) return self->HandleMessage(hwnd, msg, wParam, lParam);
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+        switch (msg) {
+        case WM_NCHITTEST: {
+            LRESULT hit = DefWindowProcW(hwnd, msg, wParam, lParam);
+            return (hit == HTCLIENT) ? HTCAPTION : hit;
+        }
+        case WM_RBUTTONUP: {
+            POINT pt;
+            GetCursorPos(&pt);
+            ShowContextMenu(pt);
+            return 0;
+        }
+        case WM_KEYDOWN:
+            if (wParam == VK_ESCAPE || wParam == VK_SPACE) {
+                barge_in_.store(true);
+                state_.store(AssistantState::INTERRUPTED);
+                audio_.OutputRingBuffer().clear();
+            } else if (wParam == 'M') {
+                audio_.SetMicMuted(!audio_.IsMicMuted());
+            }
+            return 0;
+        case WM_COMMAND:
+            switch (LOWORD(wParam)) {
+            case IDM_SETTINGS:
+                settings_win_->Show(hwnd_);
+                break;
+            case IDM_MUTE_MIC:
+                audio_.SetMicMuted(!audio_.IsMicMuted());
+                break;
+            case IDM_STOP_SPEAKING:
+                barge_in_.store(true);
+                state_.store(AssistantState::INTERRUPTED);
+                audio_.OutputRingBuffer().clear();
+                break;
+            case IDM_ALWAYS_ON_TOP:
+                always_on_top_ = !always_on_top_;
+                SetWindowPos(hwnd_, always_on_top_ ? HWND_TOPMOST : HWND_NOTOPMOST,
+                    0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                db_.SetSetting("window.always_on_top", always_on_top_ ? "1" : "0");
+                break;
+            case IDM_EXIT:
+                PostQuitMessage(0);
+                break;
+            }
+            return 0;
+        case WM_SIZE:
+            if (rt_) {
+                RECT rc;
+                GetClientRect(hwnd_, &rc);
+                rt_->Resize(D2D1::SizeU(rc.right - rc.left, rc.bottom - rc.top));
+            }
+            return 0;
+        case WM_DESTROY:
+            audio_.Stop();
+            PostQuitMessage(0);
+            return 0;
+        }
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    void ShowContextMenu(POINT pt) {
+        HMENU menu = CreatePopupMenu();
+        AppendMenuW(menu, MF_STRING, IDM_SETTINGS, L"Settings & Memory Explorer...");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING | (audio_.IsMicMuted() ? MF_CHECKED : 0), IDM_MUTE_MIC, L"Mute Microphone (M)");
+        AppendMenuW(menu, MF_STRING, IDM_STOP_SPEAKING, L"Stop Speaking / Barge-In (Esc)");
+        AppendMenuW(menu, MF_STRING | (always_on_top_ ? MF_CHECKED : 0), IDM_ALWAYS_ON_TOP, L"Always on Top");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, IDM_EXIT, L"Exit OS1E");
+
+        SetForegroundWindow(hwnd_);
+        TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
+        DestroyMenu(menu);
+    }
+
+    HRESULT CreateDeviceResources() {
+        if (rt_) return S_OK;
+        RECT rc;
+        GetClientRect(hwnd_, &rc);
+        D2D1_SIZE_U size = D2D1::SizeU(rc.right - rc.left, rc.bottom - rc.top);
+        return factory_->CreateHwndRenderTarget(
+            D2D1::RenderTargetProperties(),
+            D2D1::HwndRenderTargetProperties(hwnd_, size),
+            rt_.GetAddressOf());
+    }
+
+    void UpdateAnimation(float dt) {
+        time_sec_ += dt;
+        float target_mic = (std::min)(1.0f, audio_.GetMicRmsLevel() * 6.5f);
+        mic_amp_ += (target_mic - mic_amp_) * (std::min)(1.0f, dt * 16.0f);
+
+        float out_samples[128]{};
+        audio_.OutputRingBuffer().peek_latest(out_samples, 128);
+        float out_rms = 0.0f;
+        for (float s : out_samples) out_rms += s * s;
+        out_rms = std::sqrt(out_rms / 128.0f);
+        float target_out = (std::min)(1.0f, out_rms * 5.0f);
+        out_amp_ += (target_out - out_amp_) * (std::min)(1.0f, dt * 14.0f);
+    }
+
+    void Render() {
+        if (FAILED(CreateDeviceResources())) return;
+
+        rt_->BeginDraw();
+        D2D1_SIZE_F sz = rt_->GetSize();
+        const float w = sz.width;
+        const float h = sz.height;
+
+        // 1. Terracotta radial vignette background (#C94E30 center -> #A8391E edges)
+        ComPtr<ID2D1GradientStopCollection> stops;
+        D2D1_GRADIENT_STOP gstops[2] = {
+            { 0.0f, D2D1::ColorF(0.788f, 0.306f, 0.188f, 1.0f) }, // #C94E30
+            { 1.0f, D2D1::ColorF(0.659f, 0.224f, 0.118f, 1.0f) }  // #A8391E
+        };
+        if (SUCCEEDED(rt_->CreateGradientStopCollection(gstops, 2, stops.GetAddressOf()))) {
+            ComPtr<ID2D1RadialGradientBrush> bg_brush;
+            D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES props = D2D1::RadialGradientBrushProperties(
+                D2D1::Point2F(w * 0.5f, h * 0.45f), D2D1::Point2F(0, 0), w * 0.65f, h * 0.65f);
+            if (SUCCEEDED(rt_->CreateRadialGradientBrush(props, stops.Get(), bg_brush.GetAddressOf()))) {
+                rt_->FillRectangle(D2D1::RectF(0, 0, w, h), bg_brush.Get());
+            }
+        }
+
+        // 2. Subtle 1px hairline inner stroke rgba(243, 223, 210, 0.14)
+        ComPtr<ID2D1SolidColorBrush> border_brush;
+        rt_->CreateSolidColorBrush(D2D1::ColorF(0.953f, 0.875f, 0.824f, 0.14f), border_brush.GetAddressOf());
+        rt_->DrawRectangle(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), border_brush.Get(), 1.0f);
+
+        // 3. Top Analyzer (Output / Assistant Voice) — multi-loop sinusoidal infinity signature
+        const float out_cx = w * 0.5f;
+        const float out_cy = h * 0.40f;
+        const float breath = 0.18f + 0.05f * std::sin(time_sec_ * 1.6f) + out_amp_ * 0.85f;
+
+        for (int layer = 0; layer < 3; ++layer) {
+            float alpha = (layer == 0) ? 0.92f : (layer == 1 ? 0.38f : 0.16f);
+            float stroke_w = (layer == 0) ? 2.2f : (layer == 1 ? 4.5f : 8.0f);
+            float phase = time_sec_ * (1.8f + layer * 0.35f) + layer * 0.6f;
+
+            ComPtr<ID2D1SolidColorBrush> wave_brush;
+            rt_->CreateSolidColorBrush(D2D1::ColorF(0.953f, 0.875f, 0.824f, alpha), wave_brush.GetAddressOf());
+
+            ComPtr<ID2D1PathGeometry> path;
+            factory_->CreatePathGeometry(path.GetAddressOf());
+            ComPtr<ID2D1GeometrySink> sink;
+            if (path && SUCCEEDED(path->Open(sink.GetAddressOf()))) {
+                const int steps = 160;
+                for (int i = 0; i <= steps; ++i) {
+                    float t = (static_cast<float>(i) / steps) * 6.2831853f;
+                    float x = out_cx + std::sin(t) * (w * 0.14f);
+                    float y = out_cy + std::sin(2.0f * t + phase) * (h * 0.11f * breath)
+                        + std::cos(3.0f * t - phase * 0.7f) * (h * 0.03f * breath);
+                    if (i == 0) sink->BeginFigure(D2D1::Point2F(x, y), D2D1_FIGURE_BEGIN_HOLLOW);
+                    else sink->AddLine(D2D1::Point2F(x, y));
+                }
+                sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                sink->Close();
+                rt_->DrawGeometry(path.Get(), wave_brush.Get(), stroke_w);
+            }
+        }
+
+        // 4. Bottom Analyzer (Mic / User Input) — crisp horizontal precision micro-waveform
+        float mic_samples[128]{};
+        audio_.MicRingBuffer().peek_latest(mic_samples, 128);
+        const float mic_y = h * 0.76f;
+        const float mic_left = w * 0.18f;
+        const float mic_width = w * 0.64f;
+
+        ComPtr<ID2D1SolidColorBrush> mic_brush;
+        float mic_alpha = audio_.IsMicMuted() ? 0.22f : (0.55f + 0.40f * mic_amp_);
+        rt_->CreateSolidColorBrush(D2D1::ColorF(0.953f, 0.875f, 0.824f, mic_alpha), mic_brush.GetAddressOf());
+
+        ComPtr<ID2D1PathGeometry> mic_path;
+        factory_->CreatePathGeometry(mic_path.GetAddressOf());
+        ComPtr<ID2D1GeometrySink> mic_sink;
+        if (mic_path && SUCCEEDED(mic_path->Open(mic_sink.GetAddressOf()))) {
+            for (int i = 0; i < 128; ++i) {
+                float u = static_cast<float>(i) / 127.0f;
+                float env = std::sin(u * 3.1415926f); // Tapered edges
+                float x = mic_left + u * mic_width;
+                float y = mic_y + mic_samples[i] * (h * 0.14f) * env;
+                if (i == 0) mic_sink->BeginFigure(D2D1::Point2F(x, y), D2D1_FIGURE_BEGIN_HOLLOW);
+                else mic_sink->AddLine(D2D1::Point2F(x, y));
+            }
+            mic_sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            mic_sink->Close();
+            rt_->DrawGeometry(mic_path.Get(), mic_brush.Get(), 1.8f);
+        }
+
+        HRESULT hr = rt_->EndDraw();
+        if (hr == D2DERR_RECREATE_TARGET) {
+            rt_.Reset();
+        }
+    }
+
+    HWND hwnd_ = nullptr;
+    ComPtr<ID2D1Factory> factory_;
+    ComPtr<ID2D1HwndRenderTarget> rt_;
+
+    Database db_;
+    GpuTelemetry gpu_;
+    WasapiAudioEngine audio_;
+    std::unique_ptr<SettingsWindow> settings_win_;
+
+    std::atomic<AssistantState> state_{ AssistantState::IDLE };
+    std::atomic<bool> barge_in_{ false };
+    bool always_on_top_ = true;
+
+    float time_sec_ = 0.0f;
+    float mic_amp_ = 0.0f;
+    float out_amp_ = 0.0f;
+};
+
+} // namespace os1e
+
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
+    os1e::MainApp app;
+    if (!app.Init(hInst)) return 1;
+    return app.Run();
+}

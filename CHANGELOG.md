@@ -9,3 +9,4 @@ All notable changes to **OS1E (OS1 Emulator)** will be documented in this file.
 - Initialized portable OS1E workspace (in/, models/, memory/, scripts/, src/, .cache/).
 - Configured SQLite3 schema (settings, sessions, episodes, acts, 	asks_reminders, 	ool_logs) with default rectangular UI, voice-linked persona identity, AEC, and camera-optional settings.
 - Added automated changelog and local .git commit helper (scripts/auto_commit.ps1).
+- [2026-12-04 04:46] (Added) feat: implement Win32 + Direct2D rectangular UI, DXGI GPU check, WASAPI mic capture, and Settings & Memory Explorer
