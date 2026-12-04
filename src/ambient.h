@@ -3,6 +3,7 @@
 // Colour palettes, plainly worded commands and audio cues. No state, so all of it is testable.
 
 #include "commands.h"
+#include <regex>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -130,6 +131,28 @@ inline Command ParseCommand(const std::string& utterance) {
     }
     s = Trimmed(plain);
     if (s.size() > 7 && s.compare(s.size() - 7, 7, " please") == 0) s.erase(s.size() - 7);
+
+    // A snapshot request is said in many ways, often after "uh" or "can you". Left to the model
+    // it gets remembered as a fact and nothing is saved.
+    {
+        std::string asked = s;
+        for (bool more = true; more;) {
+            more = false;
+            for (const char* filler : { "uh ", "uhm ", "um ", "ah ", "ahh ", "hmm ", "okay ", "ok ", "hey ", "so ",
+                                        "please ", "can you ", "could you ", "would you " }) {
+                if (Strip(asked, filler)) more = true;
+            }
+        }
+        static const std::regex backup(
+            "((make|create|save|take|do) ((a|an|the|another) )?(new )?"
+            "(memory (backup|back up|snapshot)|(backup|back up|snapshot) of ((my|your|the) )?memory)"
+            "|(back up|backup|snapshot) ((my|your|the) )?memory"
+            "|memory (backup|snapshot))( now)?( please)?");
+        if (std::regex_match(asked, backup)) {
+            command.kind = Command::Backup;
+            return command;
+        }
+    }
 
     // Whole phrases only.
     for (Command::Kind kind : { Command::Captions, Command::Cues, Command::CueVolume, Command::Music, Command::Volume,

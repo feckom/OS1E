@@ -359,7 +359,16 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
         result = { true, rows.empty() ? "You have no notes." : "Your last note: " + rows[0][0] + "." };
     } else if (name == "back_up_memory") {
         const std::string folder = db_.Snapshot();
-        result = { !folder.empty(), folder.empty() ? "The backup failed." : "Memory backed up." };
+        if (folder.empty()) {
+            Debug("ERR", "memory snapshot failed");
+            result = { false, "The memory snapshot failed." };
+        } else {
+            Debug("SYS", "memory snapshot saved in " + folder);
+            // The folder is named YYYYMMDD_HHMMSS; the time is what is worth saying aloud.
+            const std::string name = folder.substr(folder.find_last_of('/') + 1);
+            result = { true, "Memory snapshot saved at " + name.substr(9, 2) + ":" + name.substr(11, 2) + ":" +
+                name.substr(13, 2) + "." };
+        }
     } else if (name == "set_mute") {
         const bool on = Arg(args, "state") == "on";
         if (mute) mute(on);

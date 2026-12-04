@@ -101,7 +101,7 @@ inline const std::vector<Phrase>& Phrases() {
         { "Tasks, Notes & Backup", C::Tasks, "", "what are my tasks|read my reminders|what tasks do i have|what are my reminders|read my tasks", 2, "list open tasks" },
         { "Tasks, Notes & Backup", C::Done, "", "done with …|complete …", 2, "finish a matching task" },
         { "Tasks, Notes & Backup", C::LastNote, "", "read my last note", 1, "latest note" },
-        { "Tasks, Notes & Backup", C::Backup, "", "back up memory|backup memory|back up your memory", 1, "snapshot to memory/snapshots" },
+        { "Tasks, Notes & Backup", C::Backup, "", "back up memory|backup memory|back up your memory|make a memory snapshot|create a memory backup|save memory snapshot|snapshot memory", 2, "snapshot to memory/snapshots" },
         { "Tasks, Notes & Backup", C::None, "", "forget that|forget everything about …", 2, "delete memories (asks first)" },
 
         { "Screen & Audio", C::Dim, "", "dim screen|go dark|dim the screen", 2, "dim until you return" },

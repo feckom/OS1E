@@ -1,5 +1,6 @@
 // Offline mock test for the web_search tool-call loop and empty lookup promise recovery.
 #include "brain.h"
+#include "../src/ambient.h"
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
@@ -240,6 +241,53 @@ int main() {
         const std::string reply = Ask(brain, said, "Play grimes.");
         if (works) Check(Has(reply, "now playing: grimes test tone") && !Has(reply, "sorry"), "started track is confirmed");
         else Check(Has(reply, "couldn't") && llm_rounds == 2, "failed playback still reaches the model");
+        brain.Shutdown();
+    }
+
+    // 7. Snapshot requests are carried out, not chatted about. Run from a scratch folder, so
+    // memory/snapshots/ there is written and never the real one.
+    {
+        Database db;
+        db.Open(".cache/web_search_test/t.db");
+        db.StartSession();
+        Brain brain(db);
+        int llm_rounds = 0;
+        brain.mock_stream = [&](const std::string&, const std::function<bool(const std::string&)>&) -> int {
+            ++llm_rounds;
+            return 200;
+        };
+        std::vector<std::string> said;
+        brain.Start([&](const std::string& s) { said.push_back(s); });
+        for (int i = 0; i < 100 && !brain.IsReady(); ++i) Sleep(20);
+        char home[MAX_PATH]{};
+        GetCurrentDirectoryA(MAX_PATH, home);
+        CreateDirectoryA(".cache\\snapshot_cmd", nullptr);
+        CreateDirectoryA(".cache\\snapshot_cmd\\memory", nullptr);
+        SetCurrentDirectoryA(".cache\\snapshot_cmd");
+        auto snapshots = [] {
+            int count = 0;
+            WIN32_FIND_DATAA found{};
+            const HANDLE find = FindFirstFileA("memory\\snapshots\\*", &found);
+            if (find == INVALID_HANDLE_VALUE) return count;
+            do {
+                const std::string file = std::string("memory\\snapshots\\") + found.cFileName + "\\assistant.db";
+                if (found.cFileName[0] != '.' && GetFileAttributesA(file.c_str()) != INVALID_FILE_ATTRIBUTES) ++count;
+            } while (FindNextFileA(find, &found));
+            FindClose(find);
+            return count;
+        };
+        bool all = true;
+        for (const char* text : { "backup memory", "Make a memory snapshot.", "uh make memory backup.",
+                 "Ahh... backup memory.", "Can you create a memory backup, please?", "save memory snapshot",
+                 "snapshot memory" }) {
+            const int before = snapshots();
+            const std::string reply = Ask(brain, said, text);
+            all = all && snapshots() == before + 1 && Has(reply, "memory snapshot saved at ");
+        }
+        SetCurrentDirectoryA(home);
+        Check(all && llm_rounds == 0, "every snapshot phrasing creates one and confirms it");
+        Check(ParseCommand("I made a memory backup yesterday").kind == Command::None &&
+              ParseCommand("Don't back up memory").kind == Command::None, "talk about backups does nothing");
         brain.Shutdown();
     }
 
