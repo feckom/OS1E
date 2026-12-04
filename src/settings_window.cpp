@@ -676,7 +676,7 @@ void SettingsWindow::DrawVisionPage() {
     Text(status, D2D1::RectF(kLeft + 18, 292, width_ - 46.0f, 318), f_body_.Get(),
         cameras_.empty() ? kBad : kGood);
     Button(Rect(kLeft + 18, 326, 140, 32), camera_testing_ ? L"Testing..." : L"Test Camera", true,
-        !camera_testing_ && vision_ && cam_sel_ > 0 && !cameras_.empty(), [this]() { TestCamera(); });
+        !camera_testing_ && vision_ && !db_.GetSettingInt("vision.camera_off", 0) && cam_sel_ > 0 && !cameras_.empty(), [this]() { TestCamera(); });
     std::wstring note;
     {
         std::lock_guard<std::mutex> lock(camera_mutex_);

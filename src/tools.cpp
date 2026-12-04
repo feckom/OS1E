@@ -220,11 +220,13 @@ ToolResult BuiltinTools::AddQuote(const std::string& quote, const std::string& a
     return { true, "Saved the quote." };
 }
 
+bool BuiltinTools::CameraOff() { return db_.GetSettingInt("vision.camera_off", 0) != 0; }
+
 std::string BuiltinTools::OfferedSchema() {
     std::string schema = Schema();
     schema.erase(schema.rfind(']'));
     for (const std::string source : { "camera", "screen" }) {
-        if (!can_look || !can_look(source)) continue;
+        if (!can_look || !can_look(source) || (source == "camera" && CameraOff())) continue;
         schema += ",{\"type\":\"function\",\"function\":{\"name\":\"look_" + source + "\",\"description\":\"" +
             (source == "camera" ? "See through the camera. Only when the user asks you to look or what you see."
                                 : "See the user's screen. Only when the user asks about their screen.") +
@@ -234,6 +236,7 @@ std::string BuiltinTools::OfferedSchema() {
 }
 
 ToolResult BuiltinTools::Look(const std::string& source, const std::string& question) {
+    if (source == "camera" && CameraOff()) return { false, "The camera is currently turned off." };
     if (!can_look || !can_look(source) || !capture || !describe) {
         return { false, "Looking at the " + source + " is not available. Check Camera and Vision in Settings." };
     }

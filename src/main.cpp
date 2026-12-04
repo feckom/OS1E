@@ -139,6 +139,10 @@ public:
             CreateDirectoryW(L".cache", nullptr);
             path = L".cache\\look.bmp";
             if (source == "screen") return CaptureScreen(path, error);
+            if (brain_.Tools().CameraOff()) { // never open the device while it is switched off
+                error = "The camera is currently turned off.";
+                return false;
+            }
             const std::string id = db_.GetSetting("vision.device_id", "auto");
             std::wstring name;
             if (id != "auto") {
@@ -373,6 +377,11 @@ public:
             const bool mute = audio_.GetOutputVolume() > 0.001f;
             SetMuted(mute);
             ShowStatus(mute ? "Sound off" : "Sound on");
+        }
+        else if (action == Action::Camera) {
+            const bool off = !brain_.Tools().CameraOff();
+            if (!db_.SetSetting("vision.camera_off", off ? "1" : "0")) ShowStatus("The camera setting could not be saved");
+            else ShowStatus(off ? "Camera off" : "Camera on");
         }
         else if (action == Action::MuteMic) {
             audio_.SetMicMuted(!audio_.IsMicMuted());
@@ -702,7 +711,7 @@ private:
                 return 0;
             }
             const bool toggle = action == Action::Help || action == Action::Debug || action == Action::Captions ||
-                action == Action::Fullscreen || action == Action::SoundMute;
+                action == Action::Fullscreen || action == Action::SoundMute || action == Action::Camera;
             // While typing, letters belong to the pill; shortcuts need Ctrl.
             if (TextMode()) {
                 const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
@@ -1033,6 +1042,7 @@ private:
         switch (item) {
         case DynamicIsland::Mic: Perform(Action::MuteMic); break;
         case DynamicIsland::Sound: Perform(Action::SoundMute); break;
+        case DynamicIsland::Camera: Perform(Action::Camera); break;
         case DynamicIsland::TextInput: SetManualText(!manual_text_); island_.Close(); break;
         case DynamicIsland::Captions: ToggleCaptions(); break;
         case DynamicIsland::Fullscreen: ToggleFullscreen(); break;
@@ -1269,6 +1279,7 @@ private:
         if (island_.Visible()) {
             DynamicIsland::State state;
             state.mic_muted = audio_.IsMicMuted();
+            state.camera_off = brain_.Tools().CameraOff();
             state.sound_muted = audio_.GetOutputVolume() <= 0.001f;
             state.text_input = TextMode();
             state.text_input_available = voice_mode_;

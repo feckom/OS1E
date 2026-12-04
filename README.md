@@ -70,3 +70,4 @@ Right-click, or move the pointer to the top edge, for the icon bar: microphone, 
 sound, fullscreen, Memory Explorer, Settings and exit. `Esc` or a click elsewhere closes it.
 
 `M` mutes OS1E sound and `Shift+M` the microphone. Double-click the window to toggle fullscreen.
+`C` (or the camera icon) switches the camera off; the choice is remembered and screen description still works.

@@ -445,7 +445,10 @@ const char* Brain::RequiredTool(const std::string& said) {
 
 bool Brain::HandleCommand(const std::string& utterance) {
     const Command command = ParseCommand(utterance);
-    if (command.kind == Command::None) return false;
+    // With the camera switched off, a request to look is answered here, not left to the model.
+    const char* wanted = command.kind == Command::None ? RequiredTool(Lower(utterance)) : nullptr;
+    const bool camera_refused = wanted && std::string(wanted) == "look_camera" && tools_.CameraOff();
+    if (command.kind == Command::None && !camera_refused) return false;
     // "Done with ..." is ordinary talk unless it names an open task.
     if (command.kind == Command::Done && db_.Query("SELECT 1 FROM tasks_reminders WHERE status = 'open' "
             "AND content LIKE ?1 ESCAPE '\\';", { LikeContains(command.text) }).empty()) {
@@ -453,7 +456,10 @@ bool Brain::HandleCommand(const std::string& utterance) {
     }
     const unsigned generation = generation_.load();
     std::string tool, arguments, confirmation;
-    if (command.kind == Command::Note || command.kind == Command::Reminder) {
+    if (camera_refused) {
+        tool = "look_camera";
+        arguments = "{}";
+    } else if (command.kind == Command::Note || command.kind == Command::Reminder) {
         tool = "memory_manage_task";
         arguments = db_.Json("SELECT json_object('action','add','content',?1);",
             { (command.kind == Command::Note ? "Note: " : "") + command.text });

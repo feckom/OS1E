@@ -190,7 +190,7 @@ int main() {
                   tools.Execute("show_overlay", "{\"what\":\"debug_on\"}").ok && asked == "debug_on", "overlay commands");
             Check(parsed, "every registered phrase is understood");
             Check(listed, "help lists every command kind and shortcut");
-            Check(KeyAction('H') == Action::Help && KeyAction('M') == Action::SoundMute && KeyAction(0x20) == Action::Stop && KeyAction(0) == Action::None,
+            Check(KeyAction('H') == Action::Help && KeyAction('M') == Action::SoundMute && KeyAction('C') == Action::Camera && KeyAction(0x20) == Action::Stop && KeyAction(0) == Action::None,
                 "keys map to actions");
         }
         std::ofstream(".cache/about_test.md") << "# About\n\n- I am **OS1E**.\nI run `here`.\n";
@@ -238,6 +238,18 @@ int main() {
             island.Close();
             run(0.3f, 380, 10, false);
             Check(!island.IsOpen(), "closing is not undone by the same hover");
+        }
+        {
+            auto can = tools.can_look;
+            tools.can_look = [](const std::string&) { return true; };
+            db.SetSetting("vision.camera_off", "1");
+            const std::string offered = tools.OfferedSchema();
+            const ToolResult refused = tools.Look("camera", "");
+            Check(offered.find("look_camera") == std::string::npos && offered.find("look_screen") != std::string::npos &&
+                  !refused.ok && refused.output.find("turned off") != std::string::npos, "camera off: not offered, refused");
+            db.SetSetting("vision.camera_off", "0");
+            Check(tools.OfferedSchema().find("look_camera") != std::string::npos, "camera on again");
+            tools.can_look = can;
         }
         const auto wav = CueWav(600.0f, 800.0f, 1.0f);
         Check(wav.size() > 44 && std::memcmp(wav.data(), "RIFF", 4) == 0, "cue tone");

@@ -40,6 +40,7 @@ public:
     std::function<bool(const std::string& source, std::wstring& bmp_path, std::string& error)> capture;
     std::function<std::string(const std::wstring& path, const std::string& question)> describe;
     ToolResult Look(const std::string& source, const std::string& question);
+    bool CameraOff(); // the privacy toggle (C and the icon bar)
     std::string OfferedSchema(); // Schema() plus the vision tools that can work right now
 
     void SeedQuotes(); // writes a starter file when none exists

@@ -14,14 +14,14 @@ namespace os1e {
 
 class DynamicIsland {
 public:
-    enum Item { Mic, Sound, TextInput, Captions, Fullscreen, Memory, Settings, Exit, ItemCount };
+    enum Item { Mic, Sound, Camera, TextInput, Captions, Fullscreen, Memory, Settings, Exit, ItemCount };
     static constexpr float kTop = 11.0f, kHeight = 38.0f, kCell = 40.0f, kPad = 8.0f, kDivider = 9.0f;
     static constexpr float kWidth = kCell * ItemCount + kDivider + 2 * kPad;
     static constexpr float kTrigger = 24.0f;                  // top strip that opens it
     static constexpr float kOpenSeconds = 0.2f, kGrace = 0.35f, kUnvisited = 4.0f;
 
     struct State { // what the icons reflect
-        bool mic_muted = false, sound_muted = false, text_input = false, text_input_available = true, captions = false, fullscreen = false;
+        bool mic_muted = false, sound_muted = false, camera_off = false, text_input = false, text_input_available = true, captions = false, fullscreen = false;
     };
 
     // Right-click: stays until the pointer has been on it once (or a few seconds pass).
@@ -182,6 +182,11 @@ private:
                 arc(5, -6.5f, 5, 6.5f, 8, 8, false);
             }
             break;
+        case Camera:
+            box(-9, -4, 4, 6, 2.5f);
+            line(4, -0.5f, 9, -4); line(9, -4, 9, 6); line(9, 6, 4, 2.5f);
+            if (state.camera_off) line(-8, -8, 8, 9);
+            break;
         case TextInput:
             box(-9, -6, 9, 6, 2.5f);
             for (float k = -5; k <= 5; k += 3.4f) line(k, -2, k + 0.2f, -2);
@@ -232,10 +237,11 @@ private:
     void DrawLabel(ID2D1RenderTarget* t, IDWriteFactory* dwrite, ID2D1SolidColorBrush* brush, float width, float top,
                    unsigned ink, unsigned back, const State& state, float e) {
         if (highlight_ <= 0.02f || hovered_ < 0 || !dwrite) return;
-        static const wchar_t* names[ItemCount] = { L"Mute microphone (Shift+M)", L"Mute sound (M)", L"Type or attach image (I)", L"Captions (T)",
+        static const wchar_t* names[ItemCount] = { L"Mute microphone (Shift+M)", L"Mute sound (M)", L"Disable camera (C)", L"Type or attach image (I)", L"Captions (T)",
             L"Fullscreen (F)", L"Memory Explorer", L"Settings", L"Exit OS1E" };
         const wchar_t* text = hovered_ == Mic && state.mic_muted ? L"Unmute microphone (Shift+M)"
-            : hovered_ == Sound && state.sound_muted ? L"Unmute sound (M)" : names[hovered_];
+            : hovered_ == Sound && state.sound_muted ? L"Unmute sound (M)"
+            : hovered_ == Camera && state.camera_off ? L"Enable camera (C)" : names[hovered_];
         if (!format_) {
             if (FAILED(dwrite->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
                     DWRITE_FONT_STRETCH_NORMAL, 11.5f, L"en-us", &format_))) return;

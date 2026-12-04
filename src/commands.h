@@ -21,7 +21,7 @@ struct Command {
 
 // ---- keyboard
 
-enum class Action { None, Help, Debug, Captions, Fullscreen, TextInput, SoundMute, MuteMic, Stop, Paste,
+enum class Action { None, Help, Debug, Captions, Fullscreen, TextInput, SoundMute, Camera, MuteMic, Stop, Paste,
                     SeekBack, SeekForward, VolumeUp, VolumeDown, Count };
 
 struct Shortcut {
@@ -40,6 +40,7 @@ inline const std::vector<Shortcut>& Shortcuts() {
         { Action::TextInput, 0, 0, "I", "type or attach an image (then Ctrl+H, D, T, F)" },
         { Action::Paste, 'V', 0, "Ctrl+V", "paste text or image while typing" },
         { Action::SoundMute, 'M', 0, "M", "mute OS1E sound (Ctrl+M while typing)" },
+        { Action::Camera, 'C', 0, "C", "camera off or on" },
         { Action::MuteMic, 0, 0, "Shift+M", "mute the microphone" },
         { Action::Fullscreen, 0, 0, "Double-click", "fullscreen" },
         { Action::Stop, 0x1B, 0x20, "Esc / Space", "stop speaking" },
