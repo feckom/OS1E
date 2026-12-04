@@ -2,6 +2,7 @@
 #include <ws2tcpip.h>
 #include "server_process.h"
 #include <winhttp.h>
+#include <algorithm>
 
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "winhttp.lib")
@@ -89,14 +90,15 @@ bool ServerProcess::Running() const {
 }
 
 int ServerProcess::Request(const wchar_t* method, const wchar_t* path, const std::string& content_type,
-                           const std::string& body, std::string& response) const {
+                           const std::string& body, std::string& response, int timeout_ms) const {
     response.clear();
     DWORD status = 0, size = sizeof(status);
     HINTERNET session = WinHttpOpen(L"OS1E", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
     HINTERNET connect = session ? WinHttpConnect(session, L"127.0.0.1", static_cast<INTERNET_PORT>(port_), 0) : nullptr;
     HINTERNET request = connect ? WinHttpOpenRequest(connect, method, path, nullptr, nullptr, nullptr, 0) : nullptr;
     if (request) {
-        WinHttpSetTimeouts(request, 2000, 2000, 30000, 60000);
+        WinHttpSetTimeouts(request, (std::min)(2000, timeout_ms), (std::min)(2000, timeout_ms),
+            (std::min)(30000, timeout_ms), timeout_ms);
         const std::wstring header = content_type.empty() ? L""
             : L"Content-Type: " + std::wstring(content_type.begin(), content_type.end());
         if (WinHttpSendRequest(request, header.empty() ? nullptr : header.c_str(), static_cast<DWORD>(-1L),
@@ -114,6 +116,39 @@ int ServerProcess::Request(const wchar_t* method, const wchar_t* path, const std
             }
         }
         WinHttpCloseHandle(request);
+    }
+    if (connect) WinHttpCloseHandle(connect);
+    if (session) WinHttpCloseHandle(session);
+    return static_cast<int>(status);
+}
+
+int ServerProcess::Stream(const wchar_t* path, const std::string& body,
+                          const std::function<bool(const std::string&)>& on_line) const {
+    DWORD status = 0, size = sizeof(status);
+    HINTERNET session = WinHttpOpen(L"OS1E", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
+    HINTERNET connect = session ? WinHttpConnect(session, L"127.0.0.1", static_cast<INTERNET_PORT>(port_), 0) : nullptr;
+    HINTERNET request = connect ? WinHttpOpenRequest(connect, L"POST", path, nullptr, nullptr, nullptr, 0) : nullptr;
+    if (request) {
+        WinHttpSetTimeouts(request, 2000, 2000, 30000, 60000);
+        if (WinHttpSendRequest(request, L"Content-Type: application/json", static_cast<DWORD>(-1L),
+                const_cast<char*>(body.data()), static_cast<DWORD>(body.size()),
+                static_cast<DWORD>(body.size()), 0) &&
+            WinHttpReceiveResponse(request, nullptr)) {
+            WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr,
+                &status, &size, nullptr);
+            std::string buffer;
+            char chunk[4096];
+            DWORD available = 0, read = 0;
+            bool keep = true;
+            while (keep && WinHttpQueryDataAvailable(request, &available) && available) {
+                if (!WinHttpReadData(request, chunk, (std::min)(available, static_cast<DWORD>(sizeof(chunk))), &read)) break;
+                buffer.append(chunk, read);
+                for (size_t nl; keep && (nl = buffer.find('\n')) != std::string::npos; buffer.erase(0, nl + 1)) {
+                    keep = on_line(buffer.substr(0, nl));
+                }
+            }
+        }
+        WinHttpCloseHandle(request); // closing early makes the server stop generating
     }
     if (connect) WinHttpCloseHandle(connect);
     if (session) WinHttpCloseHandle(session);

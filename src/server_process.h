@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <functional>
 #include <string>
 
 namespace os1e {
@@ -17,7 +18,10 @@ public:
     int Port() const { return port_; }
     // Blocking request to the child; returns the HTTP status, or 0 if unreachable.
     int Request(const wchar_t* method, const wchar_t* path, const std::string& content_type,
-                const std::string& body, std::string& response) const;
+                const std::string& body, std::string& response, int timeout_ms = 60000) const;
+    // POSTs JSON and delivers the response line by line; returning false aborts.
+    int Stream(const wchar_t* path, const std::string& body,
+               const std::function<bool(const std::string&)>& on_line) const;
 
 private:
     HANDLE job_ = nullptr;

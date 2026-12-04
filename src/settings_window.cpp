@@ -165,7 +165,7 @@ void SettingsWindow::CreateWindowOnce(HWND parent) {
 
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     const UINT dpi = parent ? GetDpiForWindow(parent) : GetDpiForSystem();
-    RECT rc{ 0, 0, MulDiv(920, dpi, 96), MulDiv(660, dpi, 96) };
+    RECT rc{ 0, 0, MulDiv(920, dpi, 96), MulDiv(700, dpi, 96) };
     AdjustWindowRectExForDpi(&rc, style, FALSE, 0, dpi);
     const int w = rc.right - rc.left, h = rc.bottom - rc.top;
 
@@ -209,7 +209,8 @@ void SettingsWindow::LoadState() {
         }
         return 0;
     };
-    in_sel_ = device_index(in_devices_, Utf8ToWide(db_.GetSetting("audio.input_device_id", "default")));
+    const std::string input = db_.GetSetting("audio.input_device_id", "default");
+    in_sel_ = input == "none" ? static_cast<int>(in_devices_.size()) + 1 : device_index(in_devices_, Utf8ToWide(input));
     out_sel_ = device_index(out_devices_, Utf8ToWide(db_.GetSetting("audio.output_device_id", "default")));
 
     const std::string voice = db_.GetSetting("tts.voice_id", "af_sky");
@@ -228,6 +229,10 @@ void SettingsWindow::LoadState() {
     gain_ = db_.GetSettingFloat("audio.input_gain", 1.0f);
     volume_ = db_.GetSettingFloat("audio.output_volume", 0.85f);
     speed_ = db_.GetSettingFloat("tts.speed", 1.0f);
+    turns_ = static_cast<float>(db_.GetSettingInt("llm.history_turns", 14));
+    retention_ = static_cast<float>(db_.GetSettingInt("memory.retention_days", 0));
+    auto_facts_ = db_.GetSettingInt("memory.auto_facts", 1) != 0;
+    greet_ = db_.GetSettingInt("audio.greet_on_startup", 0) != 0;
     aec_ = db_.GetSettingInt("audio.aec_enabled", 1) != 0;
     vision_ = db_.GetSettingInt("vision.enabled", 1) != 0;
     think_ = db_.GetSettingInt("llm.think_mode", 0) != 0;
@@ -404,6 +409,8 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             db_.SetSetting("audio.input_gain", WideToUtf8(Format(L"%.2f", gain_)));
             db_.SetSetting("audio.output_volume", WideToUtf8(Format(L"%.2f", volume_)));
             db_.SetSetting("tts.speed", WideToUtf8(Format(L"%.2f", speed_)));
+            db_.SetSetting("llm.history_turns", std::to_string(static_cast<int>(turns_ + 0.5f)));
+            db_.SetSetting("memory.retention_days", std::to_string(static_cast<int>(retention_ + 0.5f)));
         }
         return 0;
     case WM_MOUSEWHEEL:
@@ -489,8 +496,8 @@ void SettingsWindow::Toggle(float y, bool value, std::function<void()> click) {
 }
 
 void SettingsWindow::Select(int id, float y, const std::vector<std::wstring>& items, int selected,
-                            std::function<void(int)> pick) {
-    const D2D1_RECT_F r = D2D1::RectF(kLeft + 18 + kLabelW, y, width_ - 46.0f, y + 32);
+                            std::function<void(int)> pick, float right_inset) {
+    const D2D1_RECT_F r = D2D1::RectF(kLeft + 18 + kLabelW, y, width_ - 46.0f - right_inset, y + 32);
     Fill(r, !drop_.id && Hovered(r) ? kHover : kField, 7.0f);
     if (drop_.id == id) Stroke(r, kAccent, 7.0f);
     if (selected >= 0 && selected < static_cast<int>(items.size())) {
@@ -535,6 +542,16 @@ void SettingsWindow::Field(HWND edit, const D2D1_RECT_F& r) {
 
 // --------------------------------------------------------------------- pages
 
+// Short sample in the selected voice, replacing whatever is playing.
+void SettingsWindow::PlaySample() {
+    SaveEdits();
+    speech_.Stop();
+    const std::wstring device = out_sel_ > 0 ? out_devices_[out_sel_ - 1].id : L"default";
+    // With a custom assistant name the name stays; otherwise it follows the voice.
+    speech_.Speak("Hello, I am " + db_.GetActiveAssistantName() + ". This is how I sound.",
+        kVoiceIds[voice_sel_], speed_, device);
+}
+
 void SettingsWindow::DrawAudioPage() {
     const float field_x = kLeft + 18 + kLabelW;
 
@@ -546,9 +563,12 @@ void SettingsWindow::DrawAudioPage() {
 
     Card(72, 206, L"Devices");
     Label(112, L"Microphone");
-    Select(1, 112, names(in_devices_), in_sel_, [this](int i) {
+    std::vector<std::wstring> inputs = names(in_devices_);
+    inputs.push_back(L"None (type instead)");
+    Select(1, 112, inputs, in_sel_, [this](int i) {
         in_sel_ = i;
-        const std::wstring id = i > 0 ? in_devices_[i - 1].id : L"default";
+        const std::wstring id = i > static_cast<int>(in_devices_.size()) ? L"none"
+            : i > 0 ? in_devices_[i - 1].id : L"default";
         db_.SetSetting("audio.input_device_id", WideToUtf8(id));
         audio_.SetInputDevice(id);
     });
@@ -579,13 +599,17 @@ void SettingsWindow::DrawAudioPage() {
         audio_.SetOutputVolume(v);
     });
 
-    Card(428, 200, L"Voice & identity");
+    Card(428, 238, L"Voice & identity");
     Label(468, L"Kokoro voice");
     Select(3, 468, std::vector<std::wstring>(std::begin(kVoiceNames), std::end(kVoiceNames)), voice_sel_,
         [this](int i) {
             voice_sel_ = i;
             db_.SetSetting("tts.voice_id", kVoiceIds[i]);
-        });
+        }, 130.0f);
+    Button(Rect(width_ - 166, 468, 120, 32), speech_.IsSpeaking() ? L"Stop" : L"Test Voice", true, true, [this]() {
+        if (speech_.IsSpeaking()) speech_.Stop();
+        else PlaySample();
+    });
     Label(508, L"Assistant name", L"Leave blank to follow the voice");
     Field(edt_name_, D2D1::RectF(field_x, 508, width_ - 46.0f, 540));
     Label(550, L"Echo cancellation & barge-in");
@@ -595,15 +619,10 @@ void SettingsWindow::DrawAudioPage() {
     });
     Label(588, L"Speech speed");
     Slider(588, speed_, 0.5f, 1.5f, Format(L"%.2fx", speed_), [this](float v) { speed_ = v; });
-    Button(Rect(width_ - 178, 24, 150, 32), speech_.IsSpeaking() ? L"Stop" : L"Test Voice", true, true, [this]() {
-        if (speech_.IsSpeaking()) {
-            speech_.Stop();
-            return;
-        }
-        SaveEdits();
-        const std::wstring device = out_sel_ > 0 ? out_devices_[out_sel_ - 1].id : L"default";
-        speech_.Speak("Hello, I am " + db_.GetActiveAssistantName() + ". This is how I sound.",
-            kVoiceIds[voice_sel_], speed_, device);
+    Label(626, L"Greet me on startup");
+    Toggle(626, greet_, [this]() {
+        greet_ = !greet_;
+        db_.SetSetting("audio.greet_on_startup", greet_ ? "1" : "0");
     });
 }
 
@@ -686,16 +705,29 @@ void SettingsWindow::DrawMemoryPage() {
     }
 
     const float by = height_ - 58.0f;
-    Text(std::to_wstring(count) + L" item(s)", Rect(kLeft + 2, by, 160, 34), f_small_.Get(), kMuted);
+    Text(std::to_wstring(count) + L" item(s)", Rect(kLeft + 2, by, 70, 34), f_small_.Get(), kMuted);
+    Button(Rect(right - 560, by, 186, 34), L"Delete 30+ days old", false, true, [this]() {
+        if (MessageBoxW(hwnd_, L"Delete entries of the selected type older than 30 days?\n"
+                L"\"Everything\" removes only conversations and tool logs.",
+                L"Confirm Delete", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
+            db_.DeleteOlderThan(kTables[filter_sel_], 30);
+            RefreshMemoryList();
+        }
+    });
     Button(Rect(right - 366, by, 150, 34), L"Delete selected", false, mem_sel_ >= 0, [this]() {
+        if (MessageBoxW(hwnd_, L"Are you sure you want to delete the selected entry?", L"Confirm Delete",
+                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES || mem_sel_ < 0) {
+            return;
+        }
         db_.DeleteMemoryRow(mem_rows_[mem_sel_].table_name, mem_rows_[mem_sel_].id);
+        db_.Compact();
         RefreshMemoryList();
     });
     Button(Rect(right - 204, by, 204, 34), L"Clear all + VACUUM", true, true, [this]() {
         if (MessageBoxW(hwnd_, L"Clear ALL episodes, sessions, facts, tasks, and tool logs, then VACUUM?",
                 L"Confirm Clear Memory", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
             db_.ClearMemory(true, true, true, true);
-            db_.Vacuum();
+            db_.Compact();
             RefreshMemoryList();
         }
     });
@@ -753,6 +785,20 @@ void SettingsWindow::DrawAdvancedPage() {
     Toggle(346, autocommit_, [this]() {
         autocommit_ = !autocommit_;
         db_.SetSetting("git.auto_commit", autocommit_ ? "1" : "0");
+    });
+
+    Card(404, 174, L"Memory");
+    Label(444, L"Conversation turns in context");
+    Slider(444, turns_, 4.0f, 30.0f, std::to_wstring(static_cast<int>(turns_ + 0.5f)),
+        [this](float v) { turns_ = v; });
+    const int days = static_cast<int>(retention_ + 0.5f);
+    Label(486, L"Keep raw history", L"Summaries and facts are always kept");
+    Slider(486, retention_, 0.0f, 365.0f, days == 0 ? L"forever" : std::to_wstring(days) + L" d",
+        [this](float v) { retention_ = v; });
+    Label(530, L"Learn facts automatically");
+    Toggle(530, auto_facts_, [this]() {
+        auto_facts_ = !auto_facts_;
+        db_.SetSetting("memory.auto_facts", auto_facts_ ? "1" : "0");
     });
 }
 
@@ -819,8 +865,10 @@ void SettingsWindow::Paint() {
             active ? f_head_.Get() : f_body_.Get(), active ? kText : kMuted);
         hits_.push_back({ r, [this, i]() { SwitchTab(i); }, nullptr });
     }
-    Text(L"Changes save automatically", Rect(24, height_ - 52, 180, 20), f_small_.Get(), kMuted);
-    Text(OS1E_NAME L" v" OS1E_VERSION, Rect(24, height_ - 32, 180, 20), f_small_.Get(), kText);
+    Text(L"Changes save automatically", Rect(24, height_ - 72, 180, 20), f_small_.Get(), kMuted);
+    Text(OS1E_NAME L" v" OS1E_VERSION, Rect(24, height_ - 48, 180, 20), f_small_.Get(), kText);
+    Text(L"Author: " + Utf8ToWide(db_.GetSetting("app.author", "user@example.com")),
+        Rect(24, height_ - 28, kSide - 30, 20), f_small_.Get(), kMuted);
 
     Text(kTabs[active_tab_], Rect(kLeft, 18, 400, 36), f_title_.Get(), kText);
     switch (active_tab_) {

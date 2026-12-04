@@ -5,6 +5,10 @@
 #include "settings_window.h"
 #include "speech.h"
 #include "listener.h"
+#include "brain.h"
+#include "text_pill.h"
+#include <mmdeviceapi.h>
+#include <shellapi.h>
 #include "version.h"
 
 #include <windows.h>
@@ -35,7 +39,48 @@ enum MenuIds {
     IDM_ALWAYS_ON_TOP = 3004,
     IDM_EXIT = 3005,
     IDM_FULLSCREEN = 3006,
-    IDM_DEBUG = 3007
+    IDM_DEBUG = 3007,
+    IDM_TEXT_INPUT = 3008
+};
+
+constexpr UINT kMsgDevicesChanged = WM_APP + 10;
+
+// Posts a message whenever audio endpoints appear, disappear or change.
+class DeviceWatcher : public IMMNotificationClient {
+public:
+    void Watch(HWND hwnd) {
+        hwnd_ = hwnd;
+        if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator_)))) {
+            enumerator_->RegisterEndpointNotificationCallback(this);
+        }
+    }
+    void Stop() {
+        if (enumerator_) enumerator_->UnregisterEndpointNotificationCallback(this);
+        enumerator_.Reset();
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1; } // owned by MainApp
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
+        if (id != __uuidof(IUnknown) && id != __uuidof(IMMNotificationClient)) {
+            *out = nullptr;
+            return E_NOINTERFACE;
+        }
+        *out = static_cast<IMMNotificationClient*>(this);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { return Notify(); }
+    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return Notify(); }
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { return Notify(); }
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow, ERole, LPCWSTR) override { return Notify(); }
+    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
+
+private:
+    HRESULT Notify() {
+        PostMessageW(hwnd_, kMsgDevicesChanged, 0, 0);
+        return S_OK;
+    }
+    HWND hwnd_ = nullptr;
+    ComPtr<IMMDeviceEnumerator> enumerator_;
 };
 
 class MainApp {
@@ -55,23 +100,14 @@ public:
         uint64_t min_vram = static_cast<uint64_t>(db_.GetSettingInt("gpu.min_vram_mb", 8192));
         gpu_ = QueryGpuTelemetry(min_vram);
 
-        const std::string in_id = db_.GetSetting("audio.input_device_id", "default");
-        std::wstring in_wide(in_id.begin(), in_id.end()); // endpoint IDs are ASCII
         audio_.SetInputGain(db_.GetSettingFloat("audio.input_gain", 1.0f));
         audio_.SetOutputVolume(db_.GetSettingFloat("audio.output_volume", 0.85f));
-        listener_.Start({
-            [this] { return speech_.IsSpeaking(); },
-            [this] {
-                float s[128]{};
-                audio_.OutputRingBuffer().peek_latest(s, 128);
-                float sum = 0.0f;
-                for (float v : s) sum += v * v;
-                return std::sqrt(sum / 128.0f);
-            },
-            [this] { speech_.Stop(); } },
-            db_.GetSettingFloat("vad.threshold", 0.5f), db_.GetSettingInt("vad.trailing_silence_ms", 500));
+        brain_.Start([this](const std::string& sentence) {
+            const std::string id = db_.GetSetting("audio.output_device_id", "default");
+            speech_.Speak(sentence, db_.GetSetting("tts.voice_id", "af_sky"), db_.GetSettingFloat("tts.speed", 1.0f),
+                std::wstring(id.begin(), id.end()));
+        });
         audio_.SetCaptureSink([this](const float* s, size_t n) { listener_.Feed(s, n); });
-        audio_.Start(in_wide);
         settings_win_ = std::make_unique<SettingsWindow>(db_, audio_, speech_, gpu_);
 
         if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory_.GetAddressOf()))) {
@@ -112,6 +148,9 @@ public:
         DwmExtendFrameIntoClientArea(hwnd_, &margins);
 
         CreateDeviceResources();
+        DragAcceptFiles(hwnd_, TRUE);
+        watcher_.Watch(hwnd_);
+        UpdateInputMode();
         if (!SettingsWindow::AreRequiredModelsPresent()) {
             settings_win_->Show(hwnd_, 3); // Models page
         }
@@ -120,11 +159,78 @@ public:
 
     ~MainApp() { Shutdown(); }
 
+    // Voice when a usable microphone exists, otherwise the text pill. Never an error.
+    void UpdateInputMode() {
+        const std::string id = db_.GetSetting("audio.input_device_id", "default");
+        const bool voice = id != "none" && !WasapiAudioEngine::EnumerateInputDevices().empty();
+        if (mode_known_ && voice == voice_mode_) return;
+        mode_known_ = true;
+        SetManualText(false); // the automatic fallback takes over independently
+        voice_mode_ = voice;
+        if (voice) {
+            pill_.Escape();
+            StartListener();
+            audio_.Start(std::wstring(id.begin(), id.end())); // endpoint IDs are ASCII
+        } else {
+            audio_.Stop();
+            listener_.Stop(); // also ends whisper-server
+        }
+    }
+
+    // The pill shows without a mic (automatic) or after pressing I (manual).
+    bool TextMode() const { return !voice_mode_ || manual_text_; }
+
+    // The mic is muted while typing by choice, so room noise cannot start a reply.
+    void SetManualText(bool on) {
+        if (on == manual_text_ || (on && !voice_mode_)) return;
+        manual_text_ = on;
+        if (on) {
+            muted_before_ = audio_.IsMicMuted();
+            audio_.SetMicMuted(true);
+        } else {
+            audio_.SetMicMuted(muted_before_);
+            pill_.Escape();
+        }
+    }
+
+    void StartListener() {
+        listener_.Start({
+            [this] { return speech_.IsSpeaking() || brain_.IsBusy(); },
+            [this] {
+                float s[128]{};
+                audio_.OutputRingBuffer().peek_latest(s, 128);
+                float sum = 0.0f;
+                for (float v : s) sum += v * v;
+                return std::sqrt(sum / 128.0f);
+            },
+            [this] { StopReply(); },
+            [this](const std::string& text) { brain_.Submit(text); } },
+            db_.GetSettingFloat("vad.threshold", 0.5f), db_.GetSettingInt("vad.trailing_silence_ms", 500));
+    }
+
+    void SendTyped() {
+        std::string text;
+        std::wstring image;
+        pill_.Take(text, image);
+        StopReply();
+        brain_.Submit(text, image);
+    }
+
     // Capture feeds the listener, so it stops first; then the child server is killed.
     void Shutdown() {
+        watcher_.Stop();
         audio_.Stop();
-        speech_.Stop();
         listener_.Stop();
+        StopReply();
+        // The session recap takes a moment (bounded); get the windows out of the way first.
+        if (settings_win_) settings_win_->Hide();
+        if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
+        brain_.Shutdown(); // recap first, then llama-server is killed
+    }
+
+    void StopReply() {
+        brain_.Interrupt();
+        speech_.Stop();
     }
 
     int Run() {
@@ -147,6 +253,7 @@ public:
             config_age_ += dt;
             if (config_age_ >= 1.0f) {
                 config_age_ = 0.0f;
+                UpdateInputMode(); // the input setting can change in Settings
                 listener_.Configure(db_.GetSettingFloat("vad.threshold", 0.5f),
                     db_.GetSettingInt("vad.trailing_silence_ms", 500));
             }
@@ -176,6 +283,12 @@ private:
         switch (msg) {
         case WM_NCHITTEST: {
             LRESULT hit = DefWindowProcW(hwnd, msg, wParam, lParam);
+            if (TextMode() && hit == HTCLIENT) {
+                POINT p{ static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)) };
+                ScreenToClient(hwnd, &p);
+                const float s = 96.0f / GetDpiForSystem();
+                if (pill_.Contains(p.x * s, p.y * s)) return HTCLIENT;
+            }
             if (fullscreen_) return hit; // nothing to drag
             return (hit == HTCLIENT) ? HTCAPTION : hit;
         }
@@ -186,9 +299,54 @@ private:
             ShowContextMenu(pt);
             return 0;
         }
+        case WM_LBUTTONUP: {
+            const float s = 96.0f / GetDpiForSystem();
+            if (TextMode() && pill_.OnAttachButton(static_cast<short>(LOWORD(lParam)) * s,
+                    static_cast<short>(HIWORD(lParam)) * s)) {
+                pill_.Browse(hwnd);
+            }
+            return 0;
+        }
+        case WM_DROPFILES: {
+            wchar_t path[MAX_PATH]{};
+            if (TextMode() && DragQueryFileW(reinterpret_cast<HDROP>(wParam), 0, path, MAX_PATH)) pill_.Attach(path);
+            DragFinish(reinterpret_cast<HDROP>(wParam));
+            return 0;
+        }
+        case WM_CHAR: {
+            const wchar_t c = static_cast<wchar_t>(wParam);
+            if (GetKeyState(VK_CONTROL) & 0x8000) return 0;
+            if (!TextMode()) {
+                if (c == L'i' || c == L'I') SetManualText(true);
+            } else if (manual_text_ && c == L'i' && pill_.Empty()) {
+                SetManualText(false); // Shift+I types a capital I instead
+            } else if (pill_.Char(hwnd, c)) {
+                SendTyped();
+            }
+            return 0;
+        }
+        case kMsgDevicesChanged:
+            UpdateInputMode();
+            return 0;
         case WM_KEYDOWN:
+            // While typing, letters belong to the pill; shortcuts need Ctrl.
+            if (TextMode()) {
+                const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+                if (ctrl && wParam == 'V') pill_.Paste(hwnd);
+                else if (ctrl && wParam == 'F') ToggleFullscreen();
+                else if (ctrl && wParam == 'D') { show_debug_ = !show_debug_; debug_age_ = 1.0f; }
+                else if (wParam == VK_ESCAPE) {
+                    if (!pill_.Empty()) {
+                        pill_.Escape();
+                    } else {
+                        StopReply();
+                        SetManualText(false);
+                    }
+                }
+                return 0;
+            }
             if (wParam == VK_ESCAPE || wParam == VK_SPACE) {
-                speech_.Stop();
+                StopReply();
             } else if (wParam == 'F' && !(lParam & (1 << 30))) { // ignore key auto-repeat
                 ToggleFullscreen();
             } else if (wParam == 'D' && !(lParam & (1 << 30))) {
@@ -207,13 +365,16 @@ private:
                 audio_.SetMicMuted(!audio_.IsMicMuted());
                 break;
             case IDM_STOP_SPEAKING:
-                speech_.Stop();
+                StopReply();
                 break;
             case IDM_ALWAYS_ON_TOP:
                 always_on_top_ = !always_on_top_;
                 SetWindowPos(hwnd_, always_on_top_ ? HWND_TOPMOST : HWND_NOTOPMOST,
                     0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
                 db_.SetSetting("window.always_on_top", always_on_top_ ? "1" : "0");
+                break;
+            case IDM_TEXT_INPUT:
+                SetManualText(!manual_text_);
                 break;
             case IDM_FULLSCREEN:
                 ToggleFullscreen();
@@ -233,6 +394,9 @@ private:
                 GetClientRect(hwnd_, &rc);
                 rt_->Resize(D2D1::SizeU(rc.right - rc.left, rc.bottom - rc.top));
             }
+            return 0;
+        case WM_ENDSESSION:
+            if (wParam) Shutdown(); // Windows is logging off or shutting down
             return 0;
         case WM_DESTROY:
             Shutdown();
@@ -288,7 +452,9 @@ private:
             MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), &w[0], n);
             return w;
         };
-        std::wstring text = debug_static_ + live + L"\nListener " + widen(heard.state) +
+        std::wstring text = debug_static_ + live + L"\nListener " +
+            (!voice_mode_ ? std::wstring(L"off (no microphone, typing)")
+                : manual_text_ ? std::wstring(L"muted while typing") : widen(heard.state)) +
             L"\nVAD " + std::to_wstring(static_cast<int>(heard.probability * 100)) + L"%, segments " +
             std::to_wstring(heard.segments) + L", barge-ins " + std::to_wstring(heard.barge_ins) +
             L", STT " + std::to_wstring(heard.stt_ms) + L" ms";
@@ -305,8 +471,10 @@ private:
             }
         };
         section(L"Last heard", heard.recent);
-        // No language model yet, so these are only texts sent to speech (e.g. Test Voice).
-        section(L"Last spoken (no LLM answers yet)", spoken);
+        const Brain::Status thought = brain_.GetStatus();
+        section(L"Last replies", thought.replies);
+        text += L"\n  Qwen3 " + widen(thought.state) + L", first sentence " +
+            std::to_wstring(thought.first_sentence_ms) + L" ms, facts in prompt " + std::to_wstring(thought.memory_facts);
         std::wstring used;
         auto add = [&](bool on, const wchar_t* name) {
             if (on) used += (used.empty() ? L"" : L", ") + std::wstring(name);
@@ -314,6 +482,7 @@ private:
         add(heard.segments > 0, L"Silero VAD");
         add(!heard.recent.empty(), L"Whisper STT");
         add(!spoken.empty(), L"Kokoro TTS");
+        add(thought.turns > 0, L"Qwen3, SQLite memory");
         text += L"\n\nModules used: " + (used.empty() ? std::wstring(L"none") : used);
         text += L"\nTools (weather, search, ...): not connected yet";
         version_font_->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
@@ -334,6 +503,9 @@ private:
         AppendMenuW(menu, MF_STRING | (audio_.IsMicMuted() ? MF_CHECKED : 0), IDM_MUTE_MIC, L"Mute Microphone (M)");
         AppendMenuW(menu, MF_STRING, IDM_STOP_SPEAKING, L"Stop Speaking / Barge-In (Esc)");
         AppendMenuW(menu, MF_STRING | (always_on_top_ ? MF_CHECKED : 0), IDM_ALWAYS_ON_TOP, L"Always on Top");
+        // Greyed out without a mic: the pill is then always shown.
+        AppendMenuW(menu, MF_STRING | (TextMode() ? MF_CHECKED : 0) | (voice_mode_ ? 0 : MF_GRAYED),
+            IDM_TEXT_INPUT, L"Keyboard && Image Input (I)");
         AppendMenuW(menu, MF_STRING | (fullscreen_ ? MF_CHECKED : 0), IDM_FULLSCREEN, L"Fullscreen (F)");
         AppendMenuW(menu, MF_STRING | (show_debug_ ? MF_CHECKED : 0), IDM_DEBUG, L"Debug Info (D)");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -429,6 +601,7 @@ private:
             }
         }
 
+        if (!TextMode()) {
         // 4. Bottom Analyzer (Mic / User Input) — crisp horizontal precision micro-waveform
         float mic_samples[128]{};
         audio_.MicRingBuffer().peek_latest(mic_samples, 128);
@@ -455,6 +628,10 @@ private:
             mic_sink->EndFigure(D2D1_FIGURE_END_OPEN);
             mic_sink->Close();
             rt_->DrawGeometry(mic_path.Get(), mic_brush.Get(), 1.8f);
+        }
+
+        } else {
+            pill_.Draw(rt_.Get(), version_font_.Get(), w, h, std::fmod(time_sec_, 1.0f) < 0.55f);
         }
 
         // 5. App name and version, bottom-left corner
@@ -485,6 +662,11 @@ private:
     WasapiAudioEngine audio_;
     SpeechEngine speech_{ audio_ };
     Listener listener_;
+    Brain brain_{ db_ };
+    TextPill pill_;
+    DeviceWatcher watcher_;
+    bool voice_mode_ = true, mode_known_ = false;
+    bool manual_text_ = false, muted_before_ = false;
     std::unique_ptr<SettingsWindow> settings_win_;
 
     bool always_on_top_ = true;

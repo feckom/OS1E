@@ -54,6 +54,32 @@ CREATE INDEX IF NOT EXISTS idx_episodes_session_time ON episodes(session_id, cre
 CREATE INDEX IF NOT EXISTS idx_facts_key ON facts(fact_key);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks_reminders(status);
 
+-- Full-text search over conversations and facts, kept in sync by triggers.
+CREATE VIRTUAL TABLE IF NOT EXISTS episodes_fts USING fts5(transcript, content='episodes', content_rowid='id');
+CREATE TRIGGER IF NOT EXISTS episodes_ai AFTER INSERT ON episodes BEGIN
+    INSERT INTO episodes_fts(rowid, transcript) VALUES (new.id, new.transcript);
+END;
+CREATE TRIGGER IF NOT EXISTS episodes_ad AFTER DELETE ON episodes BEGIN
+    INSERT INTO episodes_fts(episodes_fts, rowid, transcript) VALUES ('delete', old.id, old.transcript);
+END;
+CREATE TRIGGER IF NOT EXISTS episodes_au AFTER UPDATE OF transcript ON episodes BEGIN
+    INSERT INTO episodes_fts(episodes_fts, rowid, transcript) VALUES ('delete', old.id, old.transcript);
+    INSERT INTO episodes_fts(rowid, transcript) VALUES (new.id, new.transcript);
+END;
+INSERT INTO episodes_fts(episodes_fts) VALUES ('rebuild');
+CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(fact_key, fact_value, content='facts', content_rowid='id');
+CREATE TRIGGER IF NOT EXISTS facts_ai AFTER INSERT ON facts BEGIN
+    INSERT INTO facts_fts(rowid, fact_key, fact_value) VALUES (new.id, new.fact_key, new.fact_value);
+END;
+CREATE TRIGGER IF NOT EXISTS facts_ad AFTER DELETE ON facts BEGIN
+    INSERT INTO facts_fts(facts_fts, rowid, fact_key, fact_value) VALUES ('delete', old.id, old.fact_key, old.fact_value);
+END;
+CREATE TRIGGER IF NOT EXISTS facts_au AFTER UPDATE OF fact_key, fact_value ON facts BEGIN
+    INSERT INTO facts_fts(facts_fts, rowid, fact_key, fact_value) VALUES ('delete', old.id, old.fact_key, old.fact_value);
+    INSERT INTO facts_fts(rowid, fact_key, fact_value) VALUES (new.id, new.fact_key, new.fact_value);
+END;
+INSERT INTO facts_fts(facts_fts) VALUES ('rebuild');
+
 -- Default OS1E Settings
 INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('window.width', '760'),
@@ -76,7 +102,13 @@ INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('vision.enabled', '1'),
     ('vision.device_id', 'auto'),
     ('vision.trigger_mode', 'on_demand'),
+    ('app.author', 'user@example.com'),
+    ('audio.greet_on_startup', '0'),
     ('llm.think_mode', '0'),
+    ('llm.history_turns', '14'),
+    ('llm.idle_summary_minutes', '30'),
+    ('memory.retention_days', '0'),
+    ('memory.auto_facts', '1'),
     ('llm.context_size', '8192'),
     ('llm.gpu_layers', '99'),
     ('gpu.min_vram_mb', '8192'),

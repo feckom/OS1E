@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$Message,
-    [string]$Section = "Changed"
+    [string]$Section = "Changed",
+    [switch]$NoBuild
 )
 
 Set-StrictMode -Version Latest
@@ -23,6 +24,10 @@ try {
     Set-Content -Path $VersionFile -Value $Version -Encoding ASCII
 
     $Changelog = Join-Path $RepoRoot "CHANGELOG.md"
+    # The pending changelog section takes the new version number.
+    $text = [IO.File]::ReadAllText($Changelog)
+    $text = $text.Replace("## [Unreleased]", "## [$Version] - $((Get-Date).ToString('yyyy-MM-dd'))")
+    [IO.File]::WriteAllText($Changelog, $text)
     $Timestamp = (Get-Date).ToString("yyyy-MM-dd HH:mm")
     if (Test-Path $Changelog) {
         $Entry = "- [$Timestamp] v$Version ($Section) $Message"
@@ -33,6 +38,9 @@ try {
     git commit -m $Message
     if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
     Write-Host "Committed v${Version}: $Message" -ForegroundColor Green
+
+    # Rebuild so the version shown in the app always matches the changelog.
+    if (-not $NoBuild) { & (Join-Path $PSScriptRoot "build.ps1") }
 } finally {
     Pop-Location
 }

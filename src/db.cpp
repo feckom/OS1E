@@ -16,7 +16,7 @@ bool Database::Open(const std::string& db_path) {
         db_ = nullptr;
         return false;
     }
-    sqlite3_exec(db_, "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;", nullptr, nullptr, nullptr);
+    sqlite3_exec(db_, "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;", nullptr, nullptr, nullptr);
 
     // The database is not tracked by git, so create it from the schema (idempotent).
     const size_t slash = db_path.find_last_of("/\\");
@@ -42,22 +42,86 @@ void Database::StartSession() {
     }
 }
 
+void Database::EndSession() {
+    const std::string id = SessionId();
+    if (id.empty()) return;
+    Query("UPDATE sessions SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE session_id = ?;", { id });
+    std::lock_guard<std::mutex> lock(mutex_);
+    session_id_.clear();
+}
+
+std::string Database::SessionId() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return session_id_;
+}
+
 void Database::Close() {
+    EndSession();
     std::lock_guard<std::mutex> lock(mutex_);
     if (db_) {
-        if (!session_id_.empty()) {
-            sqlite3_stmt* stmt = nullptr;
-            if (sqlite3_prepare_v2(db_, "UPDATE sessions SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') "
-                                        "WHERE session_id = ?;", -1, &stmt, nullptr) == SQLITE_OK) {
-                sqlite3_bind_text(stmt, 1, session_id_.c_str(), -1, SQLITE_TRANSIENT);
-                sqlite3_step(stmt);
-                sqlite3_finalize(stmt);
-            }
-            session_id_.clear();
-        }
         sqlite3_close(db_);
         db_ = nullptr;
     }
+}
+
+std::vector<std::vector<std::string>> Database::Query(const std::string& sql, const std::vector<std::string>& params) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<std::vector<std::string>> rows;
+    sqlite3_stmt* stmt = nullptr;
+    if (!db_ || sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) return rows;
+    for (size_t i = 0; i < params.size(); ++i) {
+        sqlite3_bind_text(stmt, static_cast<int>(i) + 1, params[i].c_str(), -1, SQLITE_TRANSIENT);
+    }
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        std::vector<std::string> row;
+        for (int c = 0; c < sqlite3_column_count(stmt); ++c) {
+            const unsigned char* t = sqlite3_column_text(stmt, c);
+            row.emplace_back(t ? reinterpret_cast<const char*>(t) : "");
+        }
+        rows.push_back(std::move(row));
+    }
+    sqlite3_finalize(stmt);
+    return rows;
+}
+
+std::string Database::Json(const std::string& sql, const std::vector<std::string>& params) {
+    const auto rows = Query(sql, params);
+    return rows.empty() || rows[0].empty() ? "" : rows[0][0];
+}
+
+bool Database::Compact() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!db_) return false;
+    return sqlite3_exec(db_, "INSERT INTO episodes_fts(episodes_fts) VALUES('optimize');"
+                             "INSERT INTO facts_fts(facts_fts) VALUES('optimize');"
+                             "PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);",
+        nullptr, nullptr, nullptr) == SQLITE_OK;
+}
+
+int Database::DeleteOlderThan(const std::string& filter_table, int days) {
+    if (days < 0) return 0;
+    const std::string age = "datetime('now', '-" + std::to_string(days) + " days')";
+    int removed = 0;
+    auto purge = [&](const char* table, const char* column) {
+        removed += static_cast<int>(Query(std::string("DELETE FROM ") + table + " WHERE datetime(" + column + ") < " +
+            age + " RETURNING 1;").size());
+    };
+    const bool all = filter_table == "all";
+    if (all || filter_table == "episodes") purge("episodes", "created_at");
+    if (all || filter_table == "tool_logs") purge("tool_logs", "created_at");
+    if (filter_table == "facts") purge("facts", "updated_at");
+    if (filter_table == "tasks_reminders") purge("tasks_reminders", "created_at");
+    if (filter_table == "sessions") purge("sessions", "started_at");
+    if (removed) {
+        ++purges_;
+        Compact();
+    }
+    return removed;
+}
+
+// "all" covers only raw episodes and tool logs: summaries and facts are preserved.
+void Database::Prune(int days) {
+    if (days > 0) DeleteOlderThan("all", days);
 }
 
 std::string Database::GetSetting(const std::string& key, const std::string& default_val) {
@@ -119,6 +183,8 @@ std::string Database::MapVoiceToName(const std::string& voice_id) {
 std::string Database::GetActiveAssistantName() {
     std::string custom = GetSetting("identity.custom_name", "");
     if (!custom.empty()) return custom;
+    const std::string fact = Json("SELECT fact_value FROM facts WHERE fact_key = ?;", { "assistant_name" });
+    if (!fact.empty()) return fact;
     std::string voice = GetSetting("tts.voice_id", "af_sky");
     return MapVoiceToName(voice);
 }
@@ -206,12 +272,14 @@ bool Database::DeleteMemoryRow(const std::string& table_name, const std::string&
         ok = (sqlite3_step(stmt) == SQLITE_DONE);
         sqlite3_finalize(stmt);
     }
+    if (ok) ++purges_;
     return ok;
 }
 
 bool Database::ClearMemory(bool episodes_sessions, bool facts, bool tasks, bool tool_logs) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!db_) return false;
+    ++purges_;
     if (episodes_sessions) {
         sqlite3_exec(db_, "DELETE FROM episodes; DELETE FROM sessions;", nullptr, nullptr, nullptr);
     }

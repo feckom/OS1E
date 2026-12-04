@@ -3,6 +3,29 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.5] - 2026-12-04
+### Added
+- Qwen3-4B on a hidden CUDA `llama-server` bound to 127.0.0.1; replies stream to Kokoro sentence by sentence.
+- Persona prompt with plain spoken English; replies are stripped of Markdown and emoji.
+- Memory: recent turns, per-session recap, automatic facts, FTS5 search, open tasks in the prompt.
+- Voice commands "forget what I just said" and "forget everything about <topic>"; both ask "are you sure"
+  and delete only on an explicit yes within 30 s. Delete selected in Memory Explorer also confirms.
+- Test Voice button moved beside the voice list.
+- Quiet start; the first reply asks the user's name if unknown. Optional greeting (`audio.greet_on_startup`, off).
+- Without a microphone (or input "None"), a text pill replaces the mic waveform; voice returns on hot-plug.
+- `I` (or the right-click menu) opens the same input pill with a mic present, muting the mic until closed.
+- Image attach (`+`, Ctrl+V, drag and drop), described on demand by VisionPsy2.
+- Retention setting and pruning, delete-older-than in Memory Explorer, wipe with WAL checkpoint and VACUUM.
+- Exit and Windows shutdown write the recap within 4 s; unfinished recaps are redone at next start.
+- Author (`app.author`) shown in Settings; `auto_commit.ps1` versions the changelog and rebuilds.
+- `tests/brain_smoke.cpp`.
+
+### Verified
+- Confirmed by the user: spoken Q&A with follow-up, name recall across restart, forget confirmation,
+  `I` input toggle and image recognition.
+- Automated, with synthesized speech: question to reply, follow-up, restart recall, forget, pruning,
+  barge-in abort and shutdown timing.
+
 ## [0.2.4] - 2026-12-04
 ### Added
 - Silero VAD speech segmentation on the capture thread (`vad.threshold`, `vad.trailing_silence_ms`).
@@ -62,3 +85,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 
 ## Commit log
 - [2026-12-04 05:16] v0.2.4 (Added) feat: Silero VAD, CUDA Whisper speech-to-text and voice barge-in
+- [2026-12-04 05:39] v0.2.5 (Added) feat: Qwen3 conversation with multi-tier memory, text and image input

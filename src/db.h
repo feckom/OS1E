@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <mutex>
+#include <atomic>
 #include <sqlite3.h>
 
 namespace os1e {
@@ -31,6 +32,20 @@ public:
 
     // One row in `sessions` per app run; Close() stamps its end time.
     void StartSession();
+    void EndSession();
+    std::string SessionId();
+
+    // Parameterized statement; every column is returned as text.
+    std::vector<std::vector<std::string>> Query(const std::string& sql, const std::vector<std::string>& params = {});
+    // First column of the first row, or empty.
+    std::string Json(const std::string& sql, const std::vector<std::string>& params);
+
+    // Removes deleted text from the search index, WAL and database file.
+    bool Compact();
+    void Prune(int days); // raw episodes and tool logs only; 0 keeps everything
+    int DeleteOlderThan(const std::string& filter_table, int days);
+    // Changes whenever memory is deleted from outside the conversation.
+    unsigned PurgeGeneration() const { return purges_.load(); }
 
     // Dynamic voice-linked identity
     std::string GetActiveAssistantName();
@@ -46,6 +61,7 @@ private:
     sqlite3* db_ = nullptr;
     std::mutex mutex_;
     std::string session_id_;
+    std::atomic<unsigned> purges_{ 0 };
 };
 
 } // namespace os1e

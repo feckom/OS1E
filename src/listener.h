@@ -20,6 +20,7 @@ public:
         std::function<bool()> is_speaking;       // assistant is synthesizing or playing
         std::function<float()> output_rms;       // level currently being played
         std::function<void()> barge_in;          // user talked over the assistant
+        std::function<void(const std::string&)> heard; // finished transcript
     };
     struct Status {
         std::string state = "starting";

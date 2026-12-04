@@ -31,9 +31,13 @@ $OrtInc = Join-Path $Ort "build\native\include"
 $OrtLib = Join-Path $Ort "runtimes\win-x64\native"
 
 # Runtime files next to the executable.
-Copy-Item (Join-Path $OrtLib "*.dll") $BinDir -Force
+# A running app locks its DLLs; copy only when missing or changed.
+foreach ($dll in Get-ChildItem (Join-Path $OrtLib "*.dll")) {
+    $to = Join-Path $BinDir $dll.Name
+    if (-not (Test-Path $to) -or (Get-Item $to).Length -ne $dll.Length) { Copy-Item $dll.FullName $to -Force }
+}
 $Espeak = Join-Path $BinDir "espeak\eSpeak NG"
-Copy-Item (Join-Path $Espeak "libespeak-ng.dll") $BinDir -Force
+if (-not (Test-Path (Join-Path $BinDir "libespeak-ng.dll"))) { Copy-Item (Join-Path $Espeak "libespeak-ng.dll") $BinDir }
 if (-not (Test-Path (Join-Path $BinDir "espeak-ng-data"))) {
     Copy-Item (Join-Path $Espeak "espeak-ng-data") $BinDir -Recurse
 }
@@ -45,11 +49,18 @@ function Invoke-Msvc([string]$Command) {
 
 $SqliteObj = Join-Path $Build "sqlite3.obj"
 if (-not (Test-Path $SqliteObj)) {
-    Invoke-Msvc "cl.exe /nologo /c /O2 /MD /Fo`"$SqliteObj`" `"$Sqlite\sqlite3.c`""
+    Invoke-Msvc "cl.exe /nologo /c /O2 /MD /DSQLITE_ENABLE_FTS5 /Fo`"$SqliteObj`" `"$Sqlite\sqlite3.c`""
 }
 $Common = "/nologo /utf-8 /std:c++17 /O2 /MD /EHsc /DUNICODE /D_UNICODE /DNOMINMAX /I`"$Sqlite`" /I`"$OrtInc`" /I`"$Build`" /I`"$Root\src`" /Fo`"$Build\\`""
 $Libs = "`"$SqliteObj`" `"$OrtLib\onnxruntime.lib`" ole32.lib user32.lib gdi32.lib"
 $Res = Join-Path $Build "os1e.res"
+# A running instance locks the exe; Windows still allows renaming it out of the way.
+$Exe = Join-Path $BinDir "os1e.exe"
+if (Test-Path $Exe) {
+    try { [IO.File]::OpenWrite($Exe).Close() }
+    catch { Move-Item $Exe (Join-Path $BinDir "os1e.old-$(Get-Date -Format HHmmss).exe") -Force }
+}
+Get-ChildItem $BinDir -Filter "os1e.old*.exe" | Remove-Item -ErrorAction SilentlyContinue
 $Src = (Get-ChildItem (Join-Path $Root "src\*.cpp") | ForEach-Object { "`"$($_.FullName)`"" }) -join " "
 Invoke-Msvc "rc.exe /nologo /fo`"$Res`" `"$Root\res\os1e.rc`" && cl.exe $Common /Fe`"$BinDir\os1e.exe`" $Src /link $Libs `"$Res`" /SUBSYSTEM:WINDOWS"
 Write-Host "Built $BinDir\os1e.exe" -ForegroundColor Green
@@ -57,10 +68,14 @@ Write-Host "Built $BinDir\os1e.exe" -ForegroundColor Green
 if ($Test) {
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\tts_smoke.exe`" `"$Root\tests\tts_smoke.cpp`" `"$Root\src\speech.cpp`" `"$Root\src\audio_wasapi.cpp`" /link $Libs"
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\listen_smoke.exe`" `"$Root\tests\listen_smoke.cpp`" `"$Root\src\listener.cpp`" `"$Root\src\server_process.cpp`" /link $Libs"
+    $BrainSrc = (@("tests\brain_smoke.cpp", "src\brain.cpp", "src\db.cpp", "src\listener.cpp", "src\speech.cpp",
+        "src\audio_wasapi.cpp", "src\server_process.cpp", "src\vision.cpp") | ForEach-Object { "`"$Root\$_`"" }) -join " "
+    Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\brain_smoke.exe`" $BrainSrc /link $Libs"
     Push-Location $Root
     try {
         & "$BinDir\tts_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "tts_smoke failed" }
         & "$BinDir\listen_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "listen_smoke failed" }
+        & "$BinDir\brain_smoke.exe"; if ($LASTEXITCODE -ne 0) { throw "brain_smoke failed" }
     }
     finally { Pop-Location }
 }

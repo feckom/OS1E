@@ -1,0 +1,565 @@
+#include "brain.h"
+#include "vision.h"
+#include <algorithm>
+#include <cctype>
+#include <cstring>
+#include <ctime>
+#include <sstream>
+
+namespace os1e {
+
+namespace {
+
+std::string Lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::string Trim(const std::string& s) {
+    const size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
+    return a == std::string::npos ? "" : s.substr(a, b - a + 1);
+}
+
+// "word" OR "word" ... for FTS5, skipping very short and common words.
+std::string FtsQuery(const std::string& text) {
+    static const char* stop[] = { "the", "and", "you", "what", "that", "this", "with", "have", "for", "are",
+        "can", "was", "how", "about", "tell", "your", "please", "does", "know" };
+    std::string word, query;
+    for (size_t i = 0; i <= text.size(); ++i) {
+        const unsigned char c = i < text.size() ? text[i] : ' ';
+        if (std::isalnum(c) || c >= 0x80) {
+            word += static_cast<char>(std::tolower(c));
+            continue;
+        }
+        if (word.size() > 2 && std::none_of(std::begin(stop), std::end(stop), [&](const char* s) { return word == s; })) {
+            query += (query.empty() ? "\"" : " OR \"") + word + "\"";
+        }
+        word.clear();
+    }
+    return query;
+}
+
+} // namespace
+
+// Removes Markdown, bullets and emoji so the voice reads cleanly.
+std::string Brain::CleanForSpeech(const std::string& text) {
+    std::string out;
+    bool line_start = true;
+    for (size_t i = 0; i < text.size();) {
+        const unsigned char c = text[i];
+        const int len = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+        if (len == 4) { i += 4; continue; } // emoji
+        if (len == 3 && i + 2 < text.size()) {
+            const unsigned cp = ((c & 0x0F) << 12) | ((text[i + 1] & 0x3F) << 6) | (text[i + 2] & 0x3F);
+            if ((cp >= 0x2190 && cp <= 0x2BFF) || cp == 0xFE0F || cp == 0x2022) { i += 3; continue; }
+        }
+        if (c == '*' || c == '#' || c == '`' || c == '|' || c == '_' || c == '~') { ++i; continue; }
+        if (c == '\n' || c == '\r' || c == '\t' || c == ' ') {
+            if (!out.empty() && out.back() != ' ') out += ' ';
+            if (c == '\n') line_start = true;
+            ++i;
+            continue;
+        }
+        if (line_start && (c == '-' || c == '>') && i + 1 < text.size() && text[i + 1] == ' ') { ++i; continue; }
+        line_start = false;
+        out.append(text, i, len);
+        i += len;
+    }
+    return Trim(out);
+}
+
+void Brain::Start(std::function<void(const std::string&)> speak) {
+    speak_ = std::move(speak);
+    quit_.store(false);
+    finished_ = false;
+    worker_ = std::thread(&Brain::WorkerProc, this);
+}
+
+void Brain::Shutdown() {
+    if (!worker_.joinable()) return;
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        exit_deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(kExitBudgetMs);
+        quit_.store(true);
+        generation_.fetch_add(1);
+        inbox_.clear();
+        cv_.notify_all();
+        // The recap runs while the server is still alive; if it overruns, kill the server to unblock.
+        cv_.wait_until(lock, exit_deadline_ + std::chrono::milliseconds(250), [this] { return finished_; });
+    }
+    if (!finished_) llama_.Stop();
+    worker_.join();
+    llama_.Stop();
+}
+
+void Brain::Submit(const std::string& utterance, const std::wstring& image) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    inbox_.push_back({ utterance, image });
+    busy_.store(true);
+    cv_.notify_all();
+}
+
+void Brain::Interrupt() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    generation_.fetch_add(1);
+}
+
+Brain::Status Brain::GetStatus() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return status_;
+}
+
+void Brain::SetState(const char* state) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    status_.state = state;
+}
+
+void Brain::UpsertFact(const std::string& key, const std::string& value, double confidence) {
+    db_.Query("INSERT INTO facts (fact_key, fact_value, confidence) VALUES (?, ?, ?) "
+        "ON CONFLICT(fact_key) DO UPDATE SET fact_value = excluded.fact_value, "
+        "confidence = excluded.confidence, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');",
+        { key, value, std::to_string(confidence) });
+}
+
+bool Brain::KnowsUserName() {
+    return !db_.Json("SELECT fact_value FROM facts WHERE fact_key = ?;", { "user_name" }).empty();
+}
+
+// Runs on the utterance that follows "what should I call you?".
+void Brain::LearnName(const std::string& utterance) {
+    std::string name;
+    if (!Complete("The user was just asked what they want to be called. Output only the name they give, "
+            "with no other words. If they give no name, output NONE.", utterance,
+            std::chrono::steady_clock::now() + std::chrono::seconds(10), name)) {
+        return;
+    }
+    name = CleanForSpeech(name);
+    while (!name.empty() && std::strchr(".!,\"'", name.back())) name.pop_back();
+    // Accept only something the user actually said.
+    if (name.empty() || name.size() > 40 || Lower(name) == "none" ||
+        Lower(utterance).find(Lower(name)) == std::string::npos) {
+        return;
+    }
+    UpsertFact("user_name", name, 1.0);
+}
+
+void Brain::Say(const std::string& sentence, unsigned generation) {
+    // Under the lock so that nothing can be queued after a barge-in.
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (generation == generation_.load() && !sentence.empty() && speak_) speak_(sentence);
+}
+
+void Brain::WorkerProc() {
+    SetState("loading Qwen3");
+    const int context = (std::max)(2048, db_.GetSettingInt("llm.context_size", 8192));
+    const int layers = db_.GetSettingInt("llm.gpu_layers", 99);
+    std::string response;
+    if (llama_.Start(L"bin\\llama\\llama-server.exe", L"-m models\\llm\\Qwen3-4B-Q4_K_M.gguf -ngl " +
+            std::to_wstring(layers) + L" -c " + std::to_wstring(context) + L" -np 1 --jinja --no-webui",
+            L".cache\\llama-server.log")) {
+        for (int i = 0; i < 480 && !quit_.load() && llama_.Running() && !ready_.load(); ++i) {
+            ready_.store(llama_.Request(L"GET", L"/health", "", "", response) == 200);
+            if (!ready_.load()) Sleep(250);
+        }
+    }
+    SetState(ready_.load() ? "ready" : "Qwen3 failed (see .cache/llama-server.log)");
+
+    last_activity_ = std::chrono::steady_clock::now();
+    last_prune_ = last_activity_;
+    db_.Prune(db_.GetSettingInt("memory.retention_days", 0));
+    seen_purge_ = db_.PurgeGeneration();
+    // Quiet by default: only an explicit setting makes the assistant speak first.
+    if (ready_.load() && db_.GetSettingInt("audio.greet_on_startup", 0) != 0) {
+        const bool ask = !KnowsUserName();
+        Say("Hello, I'm " + db_.GetActiveAssistantName() + " on OS1E." +
+            (ask ? " What should I call you?" : ""), generation_.load());
+        asked_name_ = awaiting_name_ = ask;
+    }
+    if (ready_.load()) SummarizePending();
+
+    while (!quit_.load()) {
+        std::string utterance;
+        std::wstring image;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            if (inbox_.empty()) busy_.store(false);
+            cv_.wait_for(lock, std::chrono::seconds(20), [this] { return quit_.load() || !inbox_.empty(); });
+            if (quit_.load()) break;
+            if (!inbox_.empty()) {
+                utterance = std::move(inbox_.front().first);
+                image = std::move(inbox_.front().second);
+                inbox_.pop_front();
+            }
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (!utterance.empty() || !image.empty()) {
+            Respond(utterance, image);
+            last_activity_ = std::chrono::steady_clock::now();
+            continue;
+        }
+        const int idle = db_.GetSettingInt("llm.idle_summary_minutes", 30);
+        if (session_used_ && idle > 0 && now - last_activity_ >= std::chrono::minutes(idle)) {
+            FinishSession(now + std::chrono::seconds(60));
+        }
+        if (now - last_prune_ >= std::chrono::hours(1)) {
+            db_.Prune(db_.GetSettingInt("memory.retention_days", 0));
+            last_prune_ = now;
+        }
+    }
+    if (session_used_) FinishSession(exit_deadline_);
+    busy_.store(false);
+    std::lock_guard<std::mutex> lock(mutex_);
+    finished_ = true;
+    cv_.notify_all();
+}
+
+void Brain::FinishSession(Deadline deadline) {
+    const std::string id = db_.SessionId();
+    if (ready_.load() && !id.empty()) Summarize(id, deadline);
+    db_.EndSession();
+    history_.clear();
+    session_used_ = false;
+}
+
+long long Brain::SaveEpisode(const std::string& role, const std::string& text) {
+    db_.StartSession(); // no-op while a session is open
+    const std::string session = db_.SessionId();
+    // The explorer may have wiped the row for the running session.
+    db_.Query("INSERT OR IGNORE INTO sessions (session_id) VALUES (?);", { session });
+    session_used_ = true;
+    const auto rows = db_.Query("INSERT INTO episodes (session_id, role, transcript) VALUES (?, ?, ?) RETURNING id;",
+        { session, role, text });
+    return rows.empty() ? 0 : std::stoll(rows[0][0]);
+}
+
+std::string Brain::SystemPrompt(const std::string& utterance) {
+    const std::string name = db_.GetActiveAssistantName();
+    char date[64]{};
+    const std::time_t t = std::time(nullptr);
+    std::tm local{};
+    localtime_s(&local, &t);
+    std::strftime(date, sizeof(date), "%A, %d %B %Y, %H:%M", &local);
+
+    std::ostringstream p;
+    p << "You are " << name << ", a voice assistant running locally on the OS1E platform. "
+      << "Everything you write is read aloud. Reply in natural, concise spoken English, usually one to three sentences. "
+      << "Never use Markdown, asterisks, bullet points, numbered lists, tables, code or emojis. "
+      << "Do not number your points. You have no internet access or tools yet. Mention that only when the user "
+      << "asks for live information such as weather or news, never otherwise. "
+      << "It is " << date << ".\n";
+
+    const auto summaries = db_.Query("SELECT summary FROM sessions WHERE COALESCE(summary,'') <> '' AND session_id <> ? "
+        "ORDER BY started_at DESC LIMIT 3;", { db_.SessionId() });
+    if (!summaries.empty()) {
+        p << "\nEarlier conversations, newest first:\n";
+        for (const auto& r : summaries) p << "- " << r[0] << "\n";
+    }
+
+    const std::string match = FtsQuery(utterance);
+    std::vector<std::vector<std::string>> facts;
+    if (!match.empty()) {
+        facts = db_.Query("SELECT f.fact_key, f.fact_value FROM facts_fts JOIN facts f ON f.id = facts_fts.rowid "
+            "WHERE facts_fts MATCH ? ORDER BY rank LIMIT 8;", { match });
+    }
+    // Also carry the newest facts: "what is my name" may share no words with the stored fact.
+    for (auto& r : db_.Query("SELECT fact_key, fact_value FROM facts ORDER BY updated_at DESC LIMIT 6;")) {
+        if (std::find(facts.begin(), facts.end(), r) == facts.end()) facts.push_back(r);
+    }
+    if (!facts.empty()) {
+        p << "\nWhat you know about the user:\n";
+        for (const auto& r : facts) p << "- " << r[0] << ": " << r[1] << "\n";
+    }
+
+    const auto tasks = db_.Query("SELECT content, COALESCE(due_at,'') FROM tasks_reminders WHERE status = 'open' "
+        "ORDER BY id DESC LIMIT 5;");
+    if (!tasks.empty()) {
+        p << "\nThe user's open tasks:\n";
+        for (const auto& r : tasks) p << "- " << r[0] << (r[1].empty() ? "" : " (due " + r[1] + ")") << "\n";
+    }
+
+    if (!match.empty()) {
+        const auto old = db_.Query("SELECT e.transcript FROM episodes_fts JOIN episodes e ON e.id = episodes_fts.rowid "
+            "WHERE episodes_fts MATCH ? AND e.role = 'user' AND e.session_id <> ? ORDER BY rank LIMIT 3;",
+            { match, db_.SessionId() });
+        if (!old.empty()) {
+            p << "\nThings the user said before that may be relevant:\n";
+            for (const auto& r : old) p << "- " << r[0] << "\n";
+        }
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    status_.memory_facts = static_cast<int>(facts.size());
+    return p.str();
+}
+
+// Forget commands only ask; HandleConfirmation() performs the deletion.
+bool Brain::HandleForget(const std::string& utterance) {
+    std::string u = Lower(Trim(utterance));
+    while (!u.empty() && std::strchr(".!?,", u.back())) u.pop_back();
+    const unsigned generation = generation_.load();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+
+    // Only a command at the start counts, so "don't forget ..." is left alone.
+    for (const char* lead : { "please ", "can you ", "could you " }) {
+        if (u.rfind(lead, 0) == 0) u.erase(0, std::strlen(lead));
+    }
+    if (u == "forget what i just said" || u == "forget that" || u == "forget what i said" || u == "forget that please") {
+        if (history_.empty()) {
+            Say("There is nothing recent to forget.", generation);
+            return true;
+        }
+        pending_ = Pending::Last;
+        pending_until_ = until;
+        Say("Are you sure you want me to forget our last exchange? Say yes or no.", generation);
+        return true;
+    }
+
+    const std::string prefix = "forget everything about ";
+    if (u.rfind(prefix, 0) != 0) return false;
+    std::string topic = Trim(u.substr(prefix.size()));
+    for (const char* lead : { "my ", "the " }) {
+        if (topic.rfind(lead, 0) == 0) topic.erase(0, std::strlen(lead));
+    }
+    topic.erase(std::remove(topic.begin(), topic.end(), '"'), topic.end());
+    if (topic.size() < 3) {
+        Say("Please name the topic you want me to forget.", generation);
+        return true;
+    }
+    pending_ = Pending::Topic;
+    pending_topic_ = topic;
+    pending_until_ = until;
+    Say("Are you sure you want me to forget everything about " + topic + "? Say yes or no.", generation);
+    return true;
+}
+
+// Returns true when the utterance was the answer to "are you sure?".
+bool Brain::HandleConfirmation(const std::string& utterance) {
+    if (pending_ == Pending::None) return false;
+    const Pending what = pending_;
+    pending_ = Pending::None; // one chance only
+    if (std::chrono::steady_clock::now() > pending_until_) return false;
+
+    std::string u;
+    for (char c : Lower(utterance)) {
+        if (std::isalpha(static_cast<unsigned char>(c))) u += c;
+        else if (c == ' ' && !u.empty() && u.back() != ' ') u += ' ';
+    }
+    u = Trim(u);
+    // Exact phrases only, so that "yes, but wait" does not delete anything.
+    for (const char* yes : { "yes", "yes please", "yeah", "yep", "yes i am", "yes i am sure", "i am sure",
+                             "yes do it", "confirm", "yes forget it" }) {
+        if (u != yes) continue;
+        if (what == Pending::Last) ForgetLast();
+        else ForgetTopic(pending_topic_);
+        return true;
+    }
+    if (u == "no" || u.rfind("no ", 0) == 0 || u == "nope" || u == "cancel") {
+        Say("Okay, nothing was deleted.", generation_.load());
+        return true;
+    }
+    return false; // not an answer: keep the data and treat it as a normal request
+}
+
+void Brain::ForgetLast() {
+    size_t drop = history_.size();
+    while (drop > 0 && history_[drop - 1].role != "user") --drop;
+    if (drop == 0) return;
+    --drop;
+    while (history_.size() > drop) {
+        db_.Query("DELETE FROM episodes WHERE id = ?;", { std::to_string(history_.back().episode) });
+        history_.pop_back();
+    }
+    db_.Compact();
+    Say("Okay, I have forgotten that.", generation_.load());
+}
+
+void Brain::ForgetTopic(const std::string& topic) {
+    const std::string phrase = "\"" + topic + "\"", like = "%" + topic + "%";
+    db_.Query("DELETE FROM facts WHERE id IN (SELECT rowid FROM facts_fts WHERE facts_fts MATCH ?);", { phrase });
+    db_.Query("DELETE FROM episodes WHERE id IN (SELECT rowid FROM episodes_fts WHERE episodes_fts MATCH ?);", { phrase });
+    db_.Query("DELETE FROM tasks_reminders WHERE content LIKE ?;", { like });
+    db_.Query("DELETE FROM tool_logs WHERE input_json LIKE ?;", { like });
+    db_.Query("UPDATE sessions SET summary = '' WHERE summary LIKE ?;", { like });
+    history_.clear(); // replies may mention the topic in other words
+    db_.Compact();
+    Say("Okay, I have forgotten what I knew about " + topic + ".", generation_.load());
+}
+
+void Brain::Respond(std::string utterance, const std::wstring& image) {
+    if (db_.PurgeGeneration() != seen_purge_) { // memory was deleted in the explorer
+        history_.clear();
+        seen_purge_ = db_.PurgeGeneration();
+    }
+    // Forget commands work without the model and are never stored themselves.
+    if (image.empty() && (HandleConfirmation(utterance) || HandleForget(utterance))) return;
+    pending_ = Pending::None;
+    const unsigned generation = generation_.load();
+    if (!ready_.load()) {
+        Say("My language model is not available yet.", generation);
+        return;
+    }
+    SetState("thinking");
+    std::string seen;
+    if (!image.empty()) {
+        if (!db_.GetSettingInt("vision.enabled", 1)) {
+            Say("Vision is turned off in Settings.", generation);
+            SetState("ready");
+            return;
+        }
+        SetState("looking at the image");
+        seen = CleanForSpeech(DescribeImage(image, utterance));
+        if (seen.empty()) {
+            Say("Sorry, I could not read that image.", generation);
+            SetState("ready");
+            return;
+        }
+        if (generation != generation_.load()) return;
+        if (utterance.empty()) utterance = "What is in this image?";
+    }
+    if (awaiting_name_) {
+        awaiting_name_ = false;
+        LearnName(utterance);
+    }
+    const std::string system = SystemPrompt(utterance);
+    const long long episode = SaveEpisode("user", utterance);
+    if (!seen.empty()) db_.Query("UPDATE episodes SET vision_summary = ? WHERE id = ?;", { seen, std::to_string(episode) });
+    history_.push_back({ "user", seen.empty() ? utterance
+        : utterance + "\n(The user attached an image. A vision model describes it as: " + seen + ")", episode });
+    const size_t limit = static_cast<size_t>((std::max)(2, db_.GetSettingInt("llm.history_turns", 14))) * 2;
+    while (history_.size() > limit) history_.pop_front();
+
+    std::string messages = "[" + db_.Json("SELECT json_object('role','system','content',?);", { system });
+    for (const Turn& turn : history_) {
+        messages += "," + db_.Json("SELECT json_object('role',?,'content',?);", { turn.role, turn.text });
+    }
+    messages += "]";
+    const bool think = db_.GetSettingInt("llm.think_mode", 0) != 0;
+    const std::string body = "{\"messages\":" + messages + ",\"stream\":true,\"temperature\":0.7,\"top_p\":0.8,"
+        "\"max_tokens\":" + (think ? "2048" : "400") + ",\"reasoning_format\":\"deepseek\","
+        "\"chat_template_kwargs\":{\"enable_thinking\":" + (think ? "true" : "false") + "}}";
+
+    const auto start = std::chrono::steady_clock::now();
+    std::string reply, pending;
+    bool spoke = false;
+    auto flush = [&](size_t length) {
+        const std::string sentence = CleanForSpeech(pending.substr(0, length));
+        pending.erase(0, length);
+        if (sentence.empty() || generation != generation_.load()) return;
+        if (!spoke) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            status_.first_sentence_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start).count();
+            status_.state = "speaking";
+        }
+        spoke = true;
+        reply += (reply.empty() ? "" : " ") + sentence;
+        Say(sentence, generation);
+    };
+    const int status = llama_.Stream(L"/v1/chat/completions", body, [&](const std::string& line) {
+        if (generation != generation_.load()) return false;
+        if (line.rfind("data: {", 0) != 0) return true;
+        pending += db_.Json("SELECT json_extract(?, '$.choices[0].delta.content');", { line.substr(6) });
+        for (size_t i = 0; i + 1 < pending.size();) {
+            const char c = pending[i], next = pending[i + 1];
+            const bool end = c == '\n' || ((std::strchr(".!?", c) || (i > 120 && std::strchr(",;:", c))) &&
+                (next == ' ' || next == '\n'));
+            if (end) { flush(i + 1); i = 0; }
+            else ++i;
+        }
+        return true;
+    });
+    flush(pending.size());
+    if (status != 200 && reply.empty()) Say("Sorry, I could not generate a reply.", generation);
+
+    if (!reply.empty()) {
+        // The introduction is fixed text rather than model output, and stays out of the model's
+        // context so that it is never imitated.
+        std::string intro;
+        if (!asked_name_ && generation == generation_.load() && !KnowsUserName()) {
+            asked_name_ = awaiting_name_ = true;
+            intro = "By the way, I'm " + db_.GetActiveAssistantName() + " on OS1E. What should I call you?";
+            Say(intro, generation);
+        }
+        const std::string full = intro.empty() ? reply : reply + " " + intro;
+        history_.push_back({ "assistant", reply, SaveEpisode("assistant", full) });
+        std::lock_guard<std::mutex> lock(mutex_);
+        status_.replies.push_back(full);
+        if (status_.replies.size() > 3) status_.replies.pop_front();
+        ++status_.turns;
+    }
+    SetState("ready");
+}
+
+bool Brain::Complete(const std::string& system, const std::string& user, Deadline deadline, std::string& out) {
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+        deadline - std::chrono::steady_clock::now()).count();
+    if (left < 100) return false;
+    const std::string body = db_.Json("SELECT json_object('messages', json_array("
+        "json_object('role','system','content',?), json_object('role','user','content',?)), "
+        "'temperature', 0.2, 'max_tokens', 220, 'chat_template_kwargs', json_object('enable_thinking', json('false')));",
+        { system, user });
+    std::string response;
+    if (llama_.Request(L"POST", L"/v1/chat/completions", "application/json", body, response,
+            static_cast<int>(left)) != 200) {
+        return false;
+    }
+    out = db_.Json("SELECT json_extract(?, '$.choices[0].message.content');", { response });
+    return true;
+}
+
+// The summary is written last: if time runs out it stays NULL and the session is redone next start.
+void Brain::Summarize(const std::string& session_id, Deadline deadline) {
+    // Newest turns win if the transcript is too long for the context window.
+    const auto rows = db_.Query("SELECT role, transcript FROM episodes WHERE session_id = ? "
+        "AND role IN ('user','assistant') ORDER BY id DESC LIMIT 60;", { session_id });
+    std::string transcript, said;
+    for (const auto& r : rows) {
+        if (transcript.size() > 9000) break;
+        transcript = (r[0] == "user" ? "User: " : "Assistant: ") + r[1] + "\n" + transcript;
+        if (r[0] == "user") said = r[1] + "\n" + said;
+    }
+    if (transcript.empty()) return;
+
+    std::string summary, facts;
+    if (!Complete("Summarize this conversation in two or three plain sentences for your own future reference. "
+            "Mention only what was actually said. Output only the summary.", transcript, deadline, summary)) {
+        return;
+    }
+    if (db_.GetSettingInt("memory.auto_facts", 1)) {
+        if (!Complete("List durable personal facts or preferences that the user states about themselves in the text, "
+                "one per line as key = value, with short snake_case keys such as user_name or favorite_color. "
+                "Ignore questions, requests and passing remarks. If there are none, output NONE.",
+                said, deadline, facts)) {
+            return;
+        }
+        std::istringstream lines(facts);
+        for (std::string line; std::getline(lines, line);) {
+            const size_t eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            std::string key;
+            for (char c : Lower(Trim(line.substr(0, eq)))) {
+                if (std::isalnum(static_cast<unsigned char>(c))) key += c;
+                else if ((c == ' ' || c == '_') && !key.empty()) key += '_';
+            }
+            const std::string value = Trim(line.substr(eq + 1));
+            if (key.empty() || key.size() > 60 || value.empty() || value.size() > 200 || Lower(value) == "none") continue;
+            // A name the user gave when asked outranks one guessed from the transcript.
+            if (key == "user_name" && KnowsUserName()) continue;
+            UpsertFact(key, value, 0.7);
+        }
+    }
+    summary = CleanForSpeech(summary);
+    if (!summary.empty()) db_.Query("UPDATE sessions SET summary = ? WHERE session_id = ?;", { summary, session_id });
+}
+
+// Sessions that ended without a recap (crash, kill, timeout, model not ready).
+void Brain::SummarizePending() {
+    const auto rows = db_.Query("SELECT session_id FROM sessions WHERE summary IS NULL AND session_id <> ? AND EXISTS "
+        "(SELECT 1 FROM episodes e WHERE e.session_id = sessions.session_id) ORDER BY started_at DESC LIMIT 3;",
+        { db_.SessionId() });
+    for (const auto& r : rows) {
+        if (quit_.load() || busy_.load()) break;
+        Summarize(r[0], std::chrono::steady_clock::now() + std::chrono::seconds(30));
+    }
+}
+
+} // namespace os1e

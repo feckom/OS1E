@@ -79,6 +79,13 @@ Listener::~Listener() { Stop(); }
 void Listener::Start(Hooks hooks, float threshold, int trailing_silence_ms) {
     hooks_ = std::move(hooks);
     Configure(threshold, trailing_silence_ms);
+    // Restartable: a microphone can come and go.
+    frame_.clear();
+    segment_.clear();
+    preroll_.clear();
+    in_speech_ = false;
+    voiced_run_ = playback_tail_ = 0;
+    queue_.clear();
     try {
         auto vad = std::make_unique<Vad>();
         Ort::SessionOptions options;
@@ -255,6 +262,7 @@ void Listener::WorkerProc() {
             status_.stt_ms = ms;
             status_.state = code == 200 ? "listening" : "transcription failed";
         }
+        if (!text.empty() && hooks_.heard && running_.load()) hooks_.heard(text);
         Log("transcript (" + std::to_string(ms) + " ms, HTTP " + std::to_string(code) + "): " + text);
     }
 }

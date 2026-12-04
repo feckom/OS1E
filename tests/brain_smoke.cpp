@@ -1,0 +1,181 @@
+// End to end on a throwaway database: spoken question (Kokoro -> VAD -> Whisper) -> Qwen3 ->
+// sentences, then restart persistence, facts, forget commands, pruning and shutdown timing.
+#include "brain.h"
+#include "listener.h"
+#include "speech.h"
+#include <windows.h>
+#include <cstdio>
+#include <cstdlib>
+
+using namespace os1e;
+
+static int failures = 0;
+static void Check(bool ok, const char* what) {
+    printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++failures;
+}
+static std::vector<std::string> said;
+static std::string Ask(Brain& brain, const std::string& text) {
+    said.clear();
+    brain.Submit(text);
+    for (int i = 0; i < 600 && brain.IsBusy(); ++i) Sleep(100);
+    std::string all;
+    for (const auto& s : said) all += s + " ";
+    printf("  Q: %s\n  A: %s\n", text.c_str(), all.c_str());
+    return all;
+}
+static bool Has(std::string s, const char* word) {
+    for (char& c : s) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    return s.find(word) != std::string::npos;
+}
+static void Wait(Brain& brain) { for (int i = 0; i < 900 && !brain.IsReady(); ++i) Sleep(100); }
+static long Count(Database& db, const char* sql) { return atol(db.Json(sql, {}).c_str()); }
+static ULONGLONG TimedShutdown(Brain& brain) {
+    const ULONGLONG t = GetTickCount64();
+    brain.Shutdown();
+    const ULONGLONG ms = GetTickCount64() - t;
+    printf("  shutdown took %llu ms\n", ms);
+    return ms;
+}
+
+int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    CreateDirectoryA(".cache\\brain_test", nullptr);
+    for (const char* f : { "t.db", "t.db-wal", "t.db-shm" }) DeleteFileA((std::string(".cache\\brain_test\\") + f).c_str());
+    CopyFileA("memory\\schema.sql", ".cache\\brain_test\\schema.sql", FALSE);
+    auto speak = [](const std::string& s) { said.push_back(s); };
+
+    std::string heard, error;
+    {
+        KokoroTts tts;
+        if (!tts.Load(error)) { printf("FAIL tts\n"); return 1; }
+        const auto pcm = tts.Synthesize("What is the capital of France?", "am_michael", 1.0f);
+        std::vector<float> mic(8000, 0.0f);
+        for (double p = 0; p < pcm.size() - 1; p += 1.5) mic.push_back(pcm[static_cast<size_t>(p)]);
+        mic.resize(mic.size() + 32000, 0.0f);
+        Listener listener;
+        listener.Start({ nullptr, nullptr, nullptr, [&](const std::string& t) { heard = t; } }, 0.5f, 500);
+        for (int i = 0; i < 600 && listener.GetStatus().state != "listening"; ++i) Sleep(100);
+        for (size_t i = 0; i < mic.size(); i += 160) listener.Feed(&mic[i], mic.size() - i < 160 ? mic.size() - i : 160);
+        for (int i = 0; i < 200 && heard.empty(); ++i) Sleep(100);
+    }
+    Check(Has(heard, "france"), "speech to text");
+
+    {
+        Database db;
+        db.Open(".cache/brain_test/t.db");
+        db.StartSession();
+        Brain brain(db);
+        brain.Start(speak);
+        Wait(brain);
+        Check(brain.IsReady(), "llama-server ready");
+        Sleep(1500);
+        Check(said.empty(), "silent on startup");
+        const std::string first = Ask(brain, heard);
+        Check(Has(first, "paris"), "spoken question answered");
+        Check(Has(first, "call you"), "first reply asks for a name");
+        printf("  first sentence after %lld ms\n", brain.GetStatus().first_sentence_ms);
+        const std::string second = Ask(brain, "And what river runs through that city?");
+        Check(Has(second, "seine"), "follow-up uses working memory");
+        Check(!Has(second, "call you"), "name asked only once");
+        Check(Has(Ask(brain, "What is your name?"), "sky"), "persona name");
+        const std::string reply = Ask(brain, "My name is Marek and my favorite color is green. Please give me three tips for sleep.");
+        Check(reply.find('*') == std::string::npos && reply.find('#') == std::string::npos, "no markdown");
+        Check(Count(db, "SELECT count(*) FROM episodes;") == 8, "episodes saved immediately");
+        Check(TimedShutdown(brain) < 5500, "exit within budget");
+        Check(Count(db, "SELECT count(*) FROM sessions WHERE length(summary) > 20;") == 1, "session summarized on exit");
+        for (const auto& r : db.Query("SELECT fact_key, fact_value FROM facts;")) printf("  fact %s = %s\n", r[0].c_str(), r[1].c_str());
+        printf("  summary: %s\n", db.Json("SELECT summary FROM sessions;", {}).c_str());
+        Check(Count(db, "SELECT count(*) FROM facts WHERE fact_value LIKE '%green%';") >= 1, "fact extracted");
+    }
+    {
+        // A direct answer to the name question is stored at once.
+        Database db;
+        db.Open(".cache/brain_test/t.db");
+        db.Query("DELETE FROM facts WHERE fact_key = 'user_name';");
+        db.SetSetting("audio.greet_on_startup", "1");
+        db.StartSession();
+        Brain brain(db);
+        said.clear();
+        brain.Start(speak);
+        Wait(brain);
+        Sleep(500);
+        Check(!said.empty() && Has(said[0], "hello"), "optional greeting");
+        Ask(brain, "Call me Marek.");
+        Check(db.Json("SELECT fact_value FROM facts WHERE fact_key = 'user_name';", {}) == "Marek", "name saved");
+        db.SetSetting("audio.greet_on_startup", "0");
+    }
+    {
+        Database db; // restart
+        db.Open(".cache/brain_test/t.db");
+        db.StartSession();
+        Brain brain(db);
+        brain.Start(speak);
+        Wait(brain);
+        const std::string recall = Ask(brain, "What is my name and my favorite color?");
+        Check(Has(recall, "marek") && Has(recall, "green"), "memory survives restart");
+        const long before = Count(db, "SELECT count(*) FROM episodes;");
+        Ask(brain, "The secret word is pineapple.");
+        const long with_secret = Count(db, "SELECT count(*) FROM episodes;");
+        Check(Has(Ask(brain, "Forget what I just said."), "are you sure"), "forget asks first");
+        Ask(brain, "No.");
+        Check(Count(db, "SELECT count(*) FROM episodes;") == with_secret, "no means no deletion");
+        Ask(brain, "Forget what I just said.");
+        Ask(brain, "Yes.");
+        Check(Count(db, "SELECT count(*) FROM episodes;") == before, "forget last exchange");
+        Ask(brain, "Forget everything about green.");
+        Ask(brain, "What time is it?"); // not an answer
+        Ask(brain, "Yes.");             // too late to confirm
+        Check(Count(db, "SELECT count(*) FROM facts WHERE fact_value LIKE '%green%';") > 0, "unanswered keeps data");
+        Ask(brain, "Forget everything about green.");
+        Ask(brain, "Yes.");
+        Check(Count(db, "SELECT count(*) FROM facts WHERE fact_value LIKE '%green%';") == 0 &&
+              Count(db, "SELECT count(*) FROM episodes WHERE transcript LIKE '%green%';") == 0 &&
+              Count(db, "SELECT count(*) FROM sessions WHERE summary LIKE '%green%';") == 0, "forget topic");
+        db.Query("UPDATE episodes SET created_at = '2000-01-01T00:00:00Z';");
+        db.Prune(30);
+        Check(Count(db, "SELECT count(*) FROM episodes;") == 0 && Count(db, "SELECT count(*) FROM facts;") >= 1,
+            "pruning keeps facts");
+        // A solid red 64x64 bitmap stands in for a pasted picture.
+        {
+            BITMAPFILEHEADER fh{};
+            BITMAPINFOHEADER ih{};
+            std::vector<unsigned char> px(64 * 64 * 3);
+            for (size_t i = 0; i < px.size(); i += 3) px[i + 2] = 220;
+            fh.bfType = 0x4D42;
+            fh.bfOffBits = sizeof(fh) + sizeof(ih);
+            fh.bfSize = fh.bfOffBits + static_cast<DWORD>(px.size());
+            ih.biSize = sizeof(ih);
+            ih.biWidth = ih.biHeight = 64;
+            ih.biPlanes = 1;
+            ih.biBitCount = 24;
+            FILE* f = nullptr;
+            fopen_s(&f, ".cache/brain_test/red.bmp", "wb");
+            fwrite(&fh, sizeof(fh), 1, f);
+            fwrite(&ih, sizeof(ih), 1, f);
+            fwrite(px.data(), 1, px.size(), f);
+            fclose(f);
+            said.clear();
+            brain.Submit("What color is this?", L".cache\\brain_test\\red.bmp");
+            for (int i = 0; i < 900 && brain.IsBusy(); ++i) Sleep(100);
+            std::string all;
+            for (const auto& s : said) all += s + " ";
+            printf("  image answer: %s\n", all.c_str());
+            Check(Has(all, "red"), "attached image is understood");
+        }
+        said.clear();
+        brain.Submit("Tell me a very long story about a lighthouse.");
+        for (int i = 0; i < 300 && said.empty(); ++i) Sleep(20);
+        const ULONGLONG t = GetTickCount64();
+        brain.Interrupt();
+        for (int i = 0; i < 200 && brain.IsBusy(); ++i) Sleep(10);
+        Check(!brain.IsBusy() && GetTickCount64() - t < 2000, "barge-in aborts generation");
+        brain.Submit("Tell me another very long story.");
+        Sleep(500);
+        Check(TimedShutdown(brain) < 5500, "exit while generating stays within budget");
+        db.ClearMemory(true, true, true, true);
+        Check(db.Compact(), "wipe and vacuum");
+    }
+    printf(failures ? "FAILED\n" : "PASS\n");
+    return failures ? 1 : 0;
+}

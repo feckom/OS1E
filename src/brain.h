@@ -1,0 +1,96 @@
+#pragma once
+
+#include "db.h"
+#include "server_process.h"
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace os1e {
+
+// Qwen3 on a managed llama-server, with working, session and long-term memory.
+class Brain {
+public:
+    struct Status {
+        std::string state = "starting";
+        std::deque<std::string> replies; // last 3, newest last
+        long long first_sentence_ms = 0;
+        int turns = 0, memory_facts = 0;
+    };
+
+    // Hard budget for the recap on exit, so closing never hangs.
+    static constexpr int kExitBudgetMs = 4000;
+
+    explicit Brain(Database& db) : db_(db) {}
+    ~Brain() { Shutdown(); }
+
+    void Start(std::function<void(const std::string&)> speak);
+    // Summarizes the current session (within kExitBudgetMs), then kills the server.
+    void Shutdown();
+    void Submit(const std::string& utterance, const std::wstring& image = L"");
+    void Interrupt(); // barge-in: abandon the reply being generated
+    bool IsBusy() const { return busy_.load(); }
+    bool IsReady() const { return ready_.load(); }
+    Status GetStatus();
+
+    // Insert or update a durable fact (the memory_upsert_fact tool will use this too).
+    void UpsertFact(const std::string& key, const std::string& value, double confidence);
+
+    static std::string CleanForSpeech(const std::string& text);
+
+private:
+    struct Turn {
+        std::string role, text;
+        long long episode = 0;
+    };
+    using Deadline = std::chrono::steady_clock::time_point;
+
+    void WorkerProc();
+    void Respond(std::string utterance, const std::wstring& image);
+    bool HandleForget(const std::string& utterance);
+    bool HandleConfirmation(const std::string& utterance);
+    void ForgetLast();
+    void ForgetTopic(const std::string& topic);
+    std::string SystemPrompt(const std::string& utterance);
+    long long SaveEpisode(const std::string& role, const std::string& text);
+    void Say(const std::string& sentence, unsigned generation);
+    bool Complete(const std::string& system, const std::string& user, Deadline deadline, std::string& out);
+    void Summarize(const std::string& session_id, Deadline deadline);
+    void SummarizePending();
+    void FinishSession(Deadline deadline);
+    void SetState(const char* state);
+    bool KnowsUserName();
+    void LearnName(const std::string& utterance);
+
+    Database& db_;
+    ServerProcess llama_;
+    std::function<void(const std::string&)> speak_;
+    std::deque<Turn> history_;
+    unsigned seen_purge_ = 0;
+    bool session_used_ = false;
+    bool asked_name_ = false, awaiting_name_ = false; // once per run
+    // A deletion waiting for "yes". Anything else, or no answer in time, keeps the data.
+    enum class Pending { None, Last, Topic };
+    Pending pending_ = Pending::None;
+    std::string pending_topic_;
+    std::chrono::steady_clock::time_point pending_until_;
+    std::chrono::steady_clock::time_point last_activity_, last_prune_;
+
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::deque<std::pair<std::string, std::wstring>> inbox_;
+    Status status_;
+    Deadline exit_deadline_{};
+    bool finished_ = false;
+    std::atomic<unsigned> generation_{ 0 };
+    std::atomic<bool> quit_{ false }, busy_{ false }, ready_{ false };
+    std::thread worker_;
+};
+
+} // namespace os1e
