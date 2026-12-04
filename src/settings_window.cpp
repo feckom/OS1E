@@ -11,6 +11,7 @@
 #include <mfapi.h>
 #include <mfidl.h>
 #include <algorithm>
+#pragma comment(lib, "advapi32.lib")
 #include <cstdio>
 #include <thread>
 
@@ -177,6 +178,8 @@ void SettingsWindow::Hide() {
     SaveEdits();
     drop_.id = 0;
     KillTimer(hwnd_, kTimer);
+    preview_.Stop();
+    preview_pixels_.clear();
     ShowWindow(hwnd_, SW_HIDE);
 }
 
@@ -535,8 +538,11 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         if (++ticks_ % 20 == 0) {
             LoadLabels();
             if (active_tab_ == 3) ProbeModels(); // once a second
-            if (active_tab_ == 4) Redraw(); // RAM use changes
+            SampleCpu();
+            if (active_tab_ == 4 || active_tab_ == 1) Redraw(); // load, RAM use, camera state
         }
+        UpdatePreview();
+        if (active_tab_ == 1 && preview_.Latest(preview_pixels_, preview_width_, preview_height_, preview_seen_)) Redraw();
         if (selecting_) DragSelection(); // keeps scrolling while held past an edge
         if (active_tab_ == 2 && ShowingLog() && log_version_ != SessionLog::Instance().Version()) RefreshLog();
         // The audio page repaints every tick for the meter and the Test Voice/Stop label.
@@ -857,6 +863,16 @@ void SettingsWindow::DrawAudioPage() {
     });
 }
 
+void SettingsWindow::UpdatePreview() {
+    if (active_tab_ == 1 && !IsIconic(hwnd_) && vision_ && !camera_off_ && cam_sel_ > 0 &&
+        cam_sel_ <= static_cast<int>(cameras_.size())) {
+        preview_.Start(cameras_[cam_sel_ - 1]); // a failed camera is retried on the next visit
+    } else {
+        preview_.Stop();
+        preview_pixels_.clear();
+    }
+}
+
 void SettingsWindow::DrawVisionPage() {
     Card(72, 170, L"Camera");
     Label(112, L"Enable vision", L"Optional. OS1E runs fine without it");
@@ -892,6 +908,26 @@ void SettingsWindow::DrawVisionPage() {
         note = camera_note_;
     }
     Text(note, D2D1::RectF(kLeft + 18, 368, width_ - 46.0f, 436), f_small_.Get(), kMuted);
+
+    Card(456, 272, L"Live preview");
+    const D2D1_RECT_F area = D2D1::RectF(kLeft + 18, 492, width_ - 46.0f, 716);
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
+    if (!preview_pixels_.empty()) {
+        rt_->CreateBitmap(D2D1::SizeU(preview_width_, preview_height_), preview_pixels_.data(), preview_width_ * 4,
+            D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE)), &bitmap);
+    }
+    if (bitmap) {
+        const float scale = (std::min)((area.right - area.left) / preview_width_,
+            (area.bottom - area.top) / preview_height_);
+        const float w = preview_width_ * scale, h = preview_height_ * scale;
+        const float x = (area.left + area.right - w) / 2.0f, y = (area.top + area.bottom - h) / 2.0f;
+        rt_->DrawBitmap(bitmap.Get(), D2D1::RectF(x, y, x + w, y + h));
+    } else {
+        const wchar_t* why = cameras_.empty() ? L"No camera detected" : !vision_ ? L"Vision is disabled"
+            : camera_off_ ? L"The camera is switched off (C)" : cam_sel_ <= 0 ? L"No camera selected"
+            : preview_.Failed() ? L"The camera could not be read" : L"Starting the camera...";
+        Text(why, area, f_body_.Get(), kMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
 }
 
 // One frame, described by VisionPsy2, then deleted.
@@ -1128,48 +1164,75 @@ static std::wstring CpuName() {
     name = from == std::wstring::npos ? L"Unknown processor" : name.substr(from, to - from + 1);
     SYSTEM_INFO info{};
     GetNativeSystemInfo(&info);
-    return name + L"   B7  " + std::to_wstring(GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)) + L" threads";
+    return name + L"  \x00B7  " + std::to_wstring(GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)) + L" threads";
+}
+
+// Base clock as Windows records it, in MHz; 0 when unknown.
+static DWORD CpuMhz() {
+    DWORD mhz = 0, size = sizeof(mhz);
+    RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", L"~MHz", RRF_RT_REG_DWORD,
+        nullptr, &mhz, &size);
+    return mhz;
+}
+
+// Share of all processors busy since the previous call.
+void SettingsWindow::SampleCpu() {
+    FILETIME idle{}, kernel{}, user{};
+    if (!GetSystemTimes(&idle, &kernel, &user)) return;
+    auto ticks = [](const FILETIME& t) {
+        return (static_cast<unsigned long long>(t.dwHighDateTime) << 32) | t.dwLowDateTime;
+    };
+    const unsigned long long rest = ticks(idle), total = ticks(kernel) + ticks(user); // kernel includes idle
+    if (cpu_total_ && total > cpu_total_) {
+        cpu_load_ = (std::max)(0.0f, 1.0f - static_cast<float>(rest - cpu_idle_) / (total - cpu_total_));
+    }
+    cpu_idle_ = rest;
+    cpu_total_ = total;
 }
 
 void SettingsWindow::DrawAdvancedPage() {
-    Card(72, 218, L"Hardware");
-    Text(gpu_.adapter_name, D2D1::RectF(kLeft + 18, 108, width_ - 46.0f, 130), f_body_.Get(), kText);
-    Text(gpu_.status_message, D2D1::RectF(kLeft + 18, 132, width_ - 46.0f, 154), f_small_.Get(),
+    Card(72, 274, L"Hardware");
+    auto bar = [this](float y, float share, const std::wstring& readout) {
+        const D2D1_RECT_F track = D2D1::RectF(kLeft + 18, y, width_ - 230.0f, y + 8);
+        Fill(track, kHover, 4.0f);
+        Fill(D2D1::RectF(track.left, track.top, track.left + (track.right - track.left) * share, track.bottom),
+            kAccent, 4.0f);
+        Text(readout, D2D1::RectF(width_ - 220.0f, y - 8, width_ - 46.0f, y + 16), f_small_.Get(), kMuted,
+            DWRITE_TEXT_ALIGNMENT_TRAILING);
+    };
+    static const std::wstring cpu = CpuName();
+    static const DWORD mhz = CpuMhz();
+    Text(cpu, D2D1::RectF(kLeft + 18, 108, width_ - 46.0f, 130), f_body_.Get(), kText);
+    Text(mhz ? Format(L"Base frequency %.2f GHz", mhz / 1000.0) : std::wstring(L"Frequency unknown"),
+        D2D1::RectF(kLeft + 18, 132, width_ - 46.0f, 154), f_small_.Get(), kMuted);
+    bar(162, cpu_load_, Format(L"%.0f%% load", cpu_load_ * 100.0));
+
+    Text(gpu_.adapter_name, D2D1::RectF(kLeft + 18, 184, width_ - 46.0f, 206), f_body_.Get(), kText);
+    Text(gpu_.status_message, D2D1::RectF(kLeft + 18, 208, width_ - 46.0f, 230), f_small_.Get(),
         gpu_.meets_min_vram ? kGood : kBad);
     const float used = gpu_.total_vram_mb
         ? 1.0f - (std::min)(1.0f, static_cast<float>(gpu_.free_vram_mb) / gpu_.total_vram_mb) : 0.0f;
-    const D2D1_RECT_F bar = D2D1::RectF(kLeft + 18, 166, width_ - 230.0f, 174);
-    Fill(bar, kHover, 4.0f);
-    Fill(D2D1::RectF(bar.left, bar.top, bar.left + (bar.right - bar.left) * used, bar.bottom), kAccent, 4.0f);
-    Text(std::to_wstring(gpu_.free_vram_mb) + L" / " + std::to_wstring(gpu_.total_vram_mb) + L" MB free",
-        D2D1::RectF(width_ - 220.0f, 158, width_ - 46.0f, 182), f_small_.Get(), kMuted,
-        DWRITE_TEXT_ALIGNMENT_TRAILING);
+    bar(238, used, std::to_wstring(gpu_.free_vram_mb) + L" / " + std::to_wstring(gpu_.total_vram_mb) + L" MB free");
 
-    static const std::wstring cpu = CpuName();
-    Text(cpu, D2D1::RectF(kLeft + 18, 196, width_ - 46.0f, 218), f_body_.Get(), kText);
     MEMORYSTATUSEX memory{ sizeof(memory) };
     GlobalMemoryStatusEx(&memory);
     const double total = memory.ullTotalPhys / 1073741824.0;
     const double taken = (memory.ullTotalPhys - memory.ullAvailPhys) / 1073741824.0;
-    Text(Format(L"RAM %.1f GB usable by Windows", total), D2D1::RectF(kLeft + 18, 220, width_ - 46.0f, 242),
-        f_small_.Get(), kMuted);
-    const D2D1_RECT_F ram = D2D1::RectF(kLeft + 18, 254, width_ - 230.0f, 262);
-    Fill(ram, kHover, 4.0f);
-    Fill(D2D1::RectF(ram.left, ram.top, ram.left + (ram.right - ram.left) * static_cast<float>(total > 0 ? taken / total : 0),
-        ram.bottom), kAccent, 4.0f);
-    Text(Format(L"%.1f", taken) + Format(L" / %.1f GB used", total),
-        D2D1::RectF(width_ - 220.0f, 246, width_ - 46.0f, 270), f_small_.Get(), kMuted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    Text(Format(L"RAM %.1f GB usable by Windows", total), D2D1::RectF(kLeft + 18, 266, width_ - 46.0f, 288),
+        f_body_.Get(), kText);
+    bar(304, static_cast<float>(total > 0 ? taken / total : 0),
+        Format(L"%.1f", taken) + Format(L" / %.1f GB used", total));
 
-    Card(302, 174, L"Behaviour");
-    Label(342, L"Qwen3 thinking mode", L"Off gives faster spoken replies");
-    Toggle(342, think_, [this]() {
+    Card(358, 174, L"Behaviour");
+    Label(398, L"Qwen3 thinking mode", L"Off gives faster spoken replies");
+    Toggle(398, think_, [this]() {
         think_ = !think_;
         db_.SetSetting("llm.think_mode", think_ ? "1" : "0");
     });
-    Label(388, L"Weather location");
-    Field(edt_weather_, D2D1::RectF(kLeft + 18 + kLabelW, 388, width_ - 46.0f, 420));
-    Label(430, L"Automatic milestone commits");
-    Toggle(430, autocommit_, [this]() {
+    Label(444, L"Weather location");
+    Field(edt_weather_, D2D1::RectF(kLeft + 18 + kLabelW, 444, width_ - 46.0f, 476));
+    Label(486, L"Automatic milestone commits");
+    Toggle(486, autocommit_, [this]() {
         autocommit_ = !autocommit_;
         db_.SetSetting("git.auto_commit", autocommit_ ? "1" : "0");
     });

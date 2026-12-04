@@ -443,3 +443,6 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 - [2026-12-04 22:59] v0.2.65 (Added) ui: show CPU type and RAM use under Advanced > Hardware
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+- [2026-12-04 23:10] v0.2.66 (Added) ui: live camera preview; CPU frequency and load under Advanced > Hardware; fix stray NUL in the CPU line
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>

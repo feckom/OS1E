@@ -1,6 +1,8 @@
 #pragma once
 
+#include <atomic>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace os1e {
@@ -15,5 +17,23 @@ bool CaptureCamera(const std::wstring& device, const std::wstring& bmp_path, std
 bool CaptureScreen(const std::wstring& bmp_path, std::string& error);
 
 bool CameraBusy(); // true while a camera is open
+
+// Continuous frames for the Settings preview, held in memory only. While it runs,
+// CaptureCamera() of the same device takes the latest frame instead of opening it again.
+class CameraPreview {
+public:
+    ~CameraPreview();
+    void Start(const std::wstring& device); // no-op while already running for this device
+    void Stop();                            // does not wait; the camera closes within a frame
+    // BGRA, top row first. False until there is a frame newer than `seen`.
+    bool Latest(std::vector<unsigned char>& pixels, int& width, int& height, unsigned& seen) const;
+    bool Failed() const { return failed_.load(); }
+
+private:
+    void Run(std::wstring device);
+    std::thread thread_;
+    std::wstring device_;
+    std::atomic<bool> stop_{ false }, failed_{ false };
+};
 
 } // namespace os1e

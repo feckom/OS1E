@@ -6,6 +6,7 @@
 #include "gpu_info.h"
 #include "audio_wasapi.h"
 #include "speech.h"
+#include "capture.h"
 #include <windows.h>
 #include <d2d1.h>
 #include <dwrite.h>
@@ -168,6 +169,14 @@ private:
     std::wstring assistant_name_, author_;
     unsigned ticks_ = 0;
     std::thread camera_thread_;
+    void UpdatePreview();  // starts or stops the live feed to match what is shown
+    CameraPreview preview_;
+    std::vector<unsigned char> preview_pixels_;
+    int preview_width_ = 0, preview_height_ = 0;
+    unsigned preview_seen_ = 0;
+    unsigned long long cpu_idle_ = 0, cpu_total_ = 0;
+    float cpu_load_ = 0.0f;
+    void SampleCpu();
     std::mutex camera_mutex_;
     std::wstring camera_note_;
     std::wstring download_note_;
