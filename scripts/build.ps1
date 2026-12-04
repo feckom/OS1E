@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
@@ -27,7 +27,9 @@ $SrcFiles = @(
 ) -join '" "'
 
 $OutExe = Join-Path $BinDir "os1e.exe"
-$Cmd = "`"$VcVars`" && cl.exe /nologo /utf-8 /std:c++17 /O2 /EHsc /DUNICODE /D_UNICODE /I`"$SqliteInc`" /Fo`"$CacheBuild\\`" /Fe`"$OutExe`" `"$SrcFiles`" /link `"$SqliteLib`" /SUBSYSTEM:WINDOWS"
+$ResFile = Join-Path $CacheBuild "os1e.res"
+$ResSrc = Join-Path $Root "res\os1e.rc"
+$Cmd = "`"$VcVars`" && rc.exe /nologo /fo`"$ResFile`" `"$ResSrc`" && cl.exe /nologo /utf-8 /std:c++17 /O2 /EHsc /DUNICODE /D_UNICODE /I`"$SqliteInc`" /Fo`"$CacheBuild\\`" /Fe`"$OutExe`" `"$SrcFiles`" /link `"$SqliteLib`" `"$ResFile`" /SUBSYSTEM:WINDOWS"
 
 cmd.exe /c $Cmd
 if ($LASTEXITCODE -ne 0) {
