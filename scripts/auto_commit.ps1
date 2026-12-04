@@ -30,7 +30,7 @@ try {
     [IO.File]::WriteAllText($Changelog, $text)
     $Timestamp = (Get-Date).ToString("yyyy-MM-dd HH:mm")
     if (Test-Path $Changelog) {
-        $Entry = "- [$Timestamp] v$Version ($Section) $Message"
+        $Entry = "- [$Timestamp] v$Version ($Section) $(($Message -split "`n")[0].Trim())"
         Add-Content -Path $Changelog -Value $Entry -Encoding UTF8
     }
 

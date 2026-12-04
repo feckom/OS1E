@@ -3,6 +3,59 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.71] - 2026-12-04
+### Added
+- "What do you see?" and other camera looks show a live preview in the top-right corner with a 3-second countdown. Any key, speaking, typing or minimising cancels it; a camera that is off is never opened; a minimised window is asked to be restored first.
+
+## [0.2.70] - 2026-12-04
+### Changed
+- The on-screen time and date sit lower.
+
+## [0.2.69] - 2026-12-04
+### Changed
+- Smaller on-screen date, weather icon and temperature; time and date a little lower.
+
+## [0.2.68] - 2026-12-04
+### Changed
+- The on-screen clock is 20 percent smaller.
+
+## [0.2.67] - 2026-12-04
+### Fixed
+- The Appearance & ambience card on the Screen tab holds its last hint.
+
+## [0.2.66] - 2026-12-04
+### Added
+- Live camera preview under Camera & Vision.
+- CPU frequency and load under Advanced > Hardware.
+
+## [0.2.65] - 2026-12-04
+### Added
+- CPU type and RAM use under Advanced > Hardware.
+
+## [0.2.64] - 2026-12-04
+### Changed
+- Appearance & ambience moved from Advanced to the Screen tab.
+
+## [0.2.63] - 2026-12-04
+### Changed
+- The "Captions (T)" switch is now labelled "Captions".
+
+## [0.2.62] - 2026-12-04
+### Changed
+- Captions and idle quotes moved to the Screen tab; quotes never start from 20:00 to 06:00.
+
+## [0.2.61] - 2026-12-04
+### Changed
+- Memory settings moved from Advanced to the top of the Memory tab.
+
+## [0.2.60] - 2026-12-04
+### Added
+- Persistent time, date and weather above the wave, with "show/hide time, date, weather" commands and a Screen settings tab.
+
+## [0.2.59] - 2026-12-04
+### Fixed
+- Speech follows a change of output device during playback (committed together with 0.2.60).
+
 ## [0.2.58] - 2026-12-04
 ### Fixed
 - An echoed `<tools>` block in a model reply is no longer read aloud; if nothing else is left for an
@@ -426,38 +479,15 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 21:18] v0.2.58 (Fixed) fix: never speak echoed tool blocks or bare tool names
 - [2026-12-04 22:14] v0.2.59 (Changed) Fix TTS output device switching in SpeechEngine::Play
 - [2026-12-04 22:43] v0.2.60 (Added) feat: persistent time, date and weather on screen (show/hide commands, Screen settings tab); reopen the output device when it changes during playback
-
-Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 - [2026-12-04 22:47] v0.2.61 (Changed) ui: move Memory settings from Advanced to the top of the Memory tab
-
-Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 - [2026-12-04 22:52] v0.2.62 (Changed) ui: move captions and idle quotes to the Screen tab; no quotes at night
-
-Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 - [2026-12-04 22:54] v0.2.63 (Changed) ui: rename the Captions (T) switch to Captions
-
-Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 - [2026-12-04 22:56] v0.2.64 (Changed) ui: move Appearance & ambience from Advanced to the Screen tab
-
-Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 - [2026-12-04 22:59] v0.2.65 (Added) ui: show CPU type and RAM use under Advanced > Hardware
-
-Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 - [2026-12-04 23:10] v0.2.66 (Added) ui: live camera preview; CPU frequency and load under Advanced > Hardware; fix stray NUL in the CPU line
-
-Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 - [2026-12-04 23:26] v0.2.67 (Fixed) fix: Appearance card on the Screen tab holds its last hint
-
-Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 - [2026-12-04 23:34] v0.2.68 (Changed) ui: on-screen clock 20 percent smaller
-
-Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 - [2026-12-04 23:35] v0.2.69 (Changed) ui: smaller on-screen date and weather; time and date a little lower
-
-Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 - [2026-12-04 23:36] v0.2.70 (Changed) ui: on-screen time and date lower
-
-Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 - [2026-12-04 23:48] v0.2.71 (Added) feat: 3-second top-right camera preview before look_camera, cancellable
-
-Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+- [2026-12-04 23:53] v0.2.72 (Changed) docs: bring the changelog up to date; log only the first line of commit messages
