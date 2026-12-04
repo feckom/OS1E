@@ -3,6 +3,11 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.11] - 2026-12-04
+### Changed
+- While music plays undisturbed, the mic line and version label fade out; they return as soon as you speak or
+  type, or the assistant speaks.
+
 ## [0.2.10] - 2026-12-04
 ### Fixed
 - Audit of v0.2.7: thread safety of audio buffers and device ids, no database access on audio threads, database
@@ -152,3 +157,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 06:18] v0.2.8 (Changed) fix: caption text uses the visualizer colour
 - [2026-12-04 06:24] v0.2.9 (Added) feat: visualizer follows music, switches to the assistant on input
 - [2026-12-04 06:43] v0.2.10 (Fixed) fix: v0.2.7 audit findings, full-window debug overlay, portable archive script
+- [2026-12-04 06:58] v0.2.11 (Changed) feat: hide mic line and version label during undisturbed music

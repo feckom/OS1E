@@ -621,7 +621,7 @@ private:
             std::to_wstring(heard.stt_ms) + L" ms   Qwen3 " + widen(thought.state) + L", first sentence " +
             std::to_wstring(thought.first_sentence_ms) + L" ms, facts " + std::to_wstring(thought.memory_facts) +
             L"\nCamera " + (CameraBusy() ? L"capturing" : L"idle") + L"   AEC " + (echo_.Active() ? L"on" : L"off") +
-            L"   Visualizer " + visual_source_ + L"   Last vision " +
+            L"   Visualizer " + visual_source_ + (chrome_ < 0.5f ? L" (quiet screen)" : L"") + L"   Last vision " +
             (thought.vision_source.empty() ? std::wstring(L"none") : widen(thought.vision_source)) +
             L"\nMusic " + widen(music_.StatusText());
 
@@ -748,6 +748,13 @@ private:
             visual_source_ = L"idle";
         }
         out_amp_ += (target_out - out_amp_) * (std::min)(1.0f, dt * 14.0f);
+
+        // Undisturbed music: the mic line and version label fade away. Any exchange brings them
+        // back at once, and they stay for a few seconds so short pauses do not flicker.
+        if (!music_.IsPlaying() || input || speech_.IsSpeaking()) quiet_for_ = 0.0f;
+        else quiet_for_ += dt;
+        const float shown = !music_.IsPlaying() || quiet_for_ < 3.0f ? 1.0f : 0.0f;
+        chrome_ += (shown - chrome_) * (std::min)(1.0f, dt * (shown > chrome_ ? 14.0f : 4.0f));
     }
 
     // Visualizer-coloured text on the app background between the two bands, one sentence at a time.
@@ -855,7 +862,7 @@ private:
         const float mic_left = w * 0.18f;
         const float mic_width = w * 0.64f;
 
-        float mic_alpha = audio_.IsMicMuted() ? 0.22f : (0.55f + 0.40f * mic_amp_);
+        float mic_alpha = chrome_ * (audio_.IsMicMuted() ? 0.22f : (0.55f + 0.40f * mic_amp_));
         brush_->SetColor(D2D1::ColorF(0.953f, 0.875f, 0.824f, mic_alpha));
 
         ComPtr<ID2D1PathGeometry> mic_path;
@@ -893,7 +900,7 @@ private:
         if (captioned) DrawCaption(w, caption_top, caption_bottom, h);
 
         // 5. App name and version, bottom-left corner
-        brush_->SetColor(D2D1::ColorF(0.953f, 0.875f, 0.824f, 0.65f));
+        brush_->SetColor(D2D1::ColorF(0.953f, 0.875f, 0.824f, 0.65f * chrome_));
         if (version_font_) {
             const wchar_t* label = OS1E_NAME L" v" OS1E_VERSION;
             rt_->DrawText(label, static_cast<UINT32>(wcslen(label)), version_font_.Get(),
@@ -949,6 +956,7 @@ private:
     float time_sec_ = 0.0f;
     float mic_amp_ = 0.0f;
     float out_amp_ = 0.0f;
+    float chrome_ = 1.0f, quiet_for_ = 0.0f; // mic line and version label opacity
     const wchar_t* visual_source_ = L"idle";
     std::atomic<bool> typing_{ false }; // read by the music thread
 };
