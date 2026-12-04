@@ -23,12 +23,26 @@ struct Palette {
 constexpr int kPaletteCount = 4;
 inline const Palette* Palettes() {
     static const Palette all[kPaletteCount] = {
-        { "default", L"Terracotta (default)", 0xC94E30, 0xA8391E, 0xF3DFD2 },
+        { "default", L"Terracotta", 0xC94E30, 0xA8391E, 0xF3DFD2 },
         { "night", L"Night / Late", 0x1B2238, 0x0D1120, 0xC3CDEB },
         { "focus", L"Focus", 0x1F3D38, 0x122522, 0xD3EADD },
         { "calm", L"Calm", 0x6B5A7E, 0x463A56, 0xEFE4F2 },
     };
     return all;
+}
+// The theme to show: a fixed choice, or for "auto" (and anything unknown) the one for this hour:
+// terracotta 06-16, calm 17-20, night 21-05.
+inline const char* ResolveTheme(const std::string& setting, int hour) {
+    for (int i = 0; i < kPaletteCount; ++i) {
+        if (setting == Palettes()[i].id) return Palettes()[i].id;
+    }
+    return hour >= 6 && hour < 17 ? "default" : hour >= 17 && hour < 21 ? "calm" : "night";
+}
+inline bool IsFixedTheme(const std::string& setting) {
+    for (int i = 0; i < kPaletteCount; ++i) {
+        if (setting == Palettes()[i].id) return true;
+    }
+    return false;
 }
 inline int PaletteIndex(const std::string& id) {
     for (int i = 0; i < kPaletteCount; ++i) {
@@ -75,7 +89,7 @@ inline bool Lookup(const std::string& said, Command::Kind kind, Command& command
 
 } // namespace command_detail
 
-// Only whole requests count: "I could not sleep in night mode" stays ordinary conversation.
+// Only whole requests count: "I had to skip lunch" stays ordinary conversation.
 inline Command ParseCommand(const std::string& utterance) {
     using namespace command_detail;
     Command command;
@@ -172,23 +186,6 @@ inline Command ParseCommand(const std::string& utterance) {
         if (minutes > 0) {
             command.kind = Command::Quiet;
             command.minutes = (std::min)(minutes, 480);
-        }
-        return command;
-    }
-
-    rest = s;
-    for (const char* lead : { "switch to ", "change to ", "go to ", "set ", "use " }) {
-        if (Strip(rest, lead)) break;
-    }
-    Strip(rest, "the ");
-    for (const char* noun : { " mode", " mood", " theme", " colors", " colours" }) {
-        const size_t n = std::strlen(noun);
-        if (rest.size() <= n || rest.compare(rest.size() - n, n, noun) != 0) continue;
-        const std::string name = rest.substr(0, rest.size() - n);
-        const std::string id = name == "late" ? "night" : name == "normal" ? "default" : name;
-        if (id == Palettes()[PaletteIndex(id)].id) {
-            command.kind = Command::Theme;
-            command.text = id;
         }
         return command;
     }

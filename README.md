@@ -9,11 +9,13 @@ Local English voice assistant for Windows 11 (NVIDIA GPU with 8 GB VRAM or more)
     run.bat -f                     (start directly in fullscreen, idle pointer hides; also --fullscreen)
 
 Commands (voice or typed): "Note: ...", "Remind me to ..." (stored as tasks; no alarm is raised),
-"Quiet for 20 minutes", "Switch to night mode" / "Focus mode" / "Calm mood" / "Default theme",
+"Quiet for 20 minutes",
 "Shuffle on|off", "Repeat one on|off", "Show captions" / "Hide captions" (same as `T`, lyrics included). The right-click menu has shuffle, repeat one and **Back Up Memory**,
 which copies the database and quotes to `memory/snapshots/`. Forgetting something does not remove it from
 older snapshots.
 Press `H` (Ctrl+H while typing) for the full list of shortcuts and commands; it comes from `src/commands.h`.
+The theme is **Auto** by default: terracotta 06:00-16:59, calm 17:00-20:59, night 21:00-05:59. A fixed
+theme can be chosen in Settings > Advanced.
 "Who are you?" is answered from `memory/about.md` (plain sentences; separate
 alternatives with a `---` line and one is picked each time).
 More phrases: "Turn on|off audio cues", "What's playing", "Next track" / "Skip", "Previous track",
@@ -22,7 +24,7 @@ More phrases: "Turn on|off audio cues", "What's playing", "Next track" / "Skip",
 (OS1E's output, not the Windows volume), "Louder cues" / "Softer cues" / "Cue volume 60%". They must be said
 on their own. With captions on, what you said shows briefly before the reply. A cough or sneeze that Whisper
 tags may get "You okay?" or "Bless you." (at most every 12 minutes); laughter ripples the wave and a sigh
-slows it. Idle dimming, idle quotes (off by default), themes and audio cues (off by default) are in
+slows it. Idle dimming, idle quotes (off by default), the colour theme and audio cues (off by default) are in
 Settings; cues play on the speaker chosen in Settings.
 While music plays and you are not typing, Left/Right seek 5 seconds and Up/Down change the music volume.
 Timed lyrics come from `<track>.lrc` next to the audio file and show when captions are on. At startup, and when

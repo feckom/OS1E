@@ -84,12 +84,14 @@ int main() {
               remind.text == "call the bank", "note and reminder phrases");
         Check(ParseCommand("Be quiet for 20 minutes.").minutes == 20 && ParseCommand("quiet for an hour").minutes == 60 &&
               ParseCommand("It was quiet for 20 minutes").kind == Command::None, "quiet phrases");
-        Check(ParseCommand("Switch to night mode.").text == "night" && ParseCommand("Calm mood").text == "calm" &&
-              ParseCommand("I hate airplane mode").kind == Command::None, "theme phrases");
+        Check(std::string(ResolveTheme("auto", 6)) == "default" && std::string(ResolveTheme("auto", 16)) == "default" &&
+              std::string(ResolveTheme("auto", 17)) == "calm" && std::string(ResolveTheme("auto", 20)) == "calm" &&
+              std::string(ResolveTheme("auto", 21)) == "night" && std::string(ResolveTheme("auto", 5)) == "night" &&
+              std::string(ResolveTheme("focus", 23)) == "focus" && ParseCommand("night mode").kind == Command::None,
+            "theme schedule, fixed choice, no voice command");
         Check(ParseCommand("Turn shuffle off").text == "shuffle_off" && ParseCommand("repeat one on").text == "repeat_on",
             "shuffle and repeat phrases");
-        Check(tools.Execute("set_theme", "{\"theme\":\"focus\"}").ok && db.GetSetting("ui.theme", "") == "focus" &&
-              !tools.Execute("set_theme", "{\"theme\":\"neon\"}").ok, "set_theme saves known themes only");
+        db.SetSetting("ui.theme", "focus");
         const std::string folder = db.Snapshot(".cache/snapshot_test", ".cache/no_quotes.md");
         Database copy;
         Check(!folder.empty() && copy.Open(folder + "/assistant.db") && copy.GetSetting("ui.theme", "") == "focus",

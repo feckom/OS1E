@@ -3,6 +3,13 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.25] - 2026-12-04
+### Changed
+- The colour theme follows the time of day by default; a fixed theme can be chosen in Settings.
+
+### Removed
+- Theme voice and text commands.
+
 ## [0.2.24] - 2026-12-04
 ### Changed
 - The mic line and version label hide whenever nothing is being said or typed, not only during music.
@@ -239,3 +246,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-04 08:19] v0.2.22 (Added) feat: answer who-are-you from memory/about.md
 - [2026-12-04 08:23] v0.2.23 (Fixed) fix: split about.md entries correctly and never repeat the last one
 - [2026-12-04 08:36] v0.2.24 (Changed) feat: hide mic line and version label while the mic is idle
+- [2026-12-04 08:43] v0.2.25 (Changed) feat: automatic time-of-day colour theme; remove theme voice commands

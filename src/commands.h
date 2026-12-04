@@ -10,10 +10,10 @@
 namespace os1e {
 
 struct Command {
-    enum Kind { None, Note, Reminder, Quiet, Theme, Music, Clock, Captions, Cues, Volume, Tasks, Done, LastNote,
+    enum Kind { None, Note, Reminder, Quiet, Music, Clock, Captions, Cues, Volume, Tasks, Done, LastNote,
                 Backup, Dim, Mute, CueVolume, Overlay, About, KindCount };
     Kind kind = None;
-    // note or reminder text, theme id, music action, time | date | both, on | off (captions, cues, mute),
+    // note or reminder text, music action, time | date | both, on | off (captions, cues, mute),
     // volume up | down | percent, task text, or help_on | help_off | debug_on | debug_off
     std::string text;
     int minutes = 0; // quiet
@@ -100,7 +100,6 @@ inline const std::vector<Phrase>& Phrases() {
         { "Tasks, Notes & Backup", C::Backup, "", "back up memory|backup memory|back up your memory", 1, "snapshot to memory/snapshots" },
         { "Tasks, Notes & Backup", C::None, "", "forget that|forget everything about …", 2, "delete memories (asks first)" },
 
-        { "Screen & Audio", C::Theme, "", "night mode|focus mode|calm mood|default theme|switch to night mode", 4, "colours" },
         { "Screen & Audio", C::Dim, "", "dim screen|go dark|dim the screen", 2, "dim until you return" },
         { "Screen & Audio", C::Quiet, "", "quiet for # minutes|be quiet for # minutes", 1, "no unprompted speech" },
         { "Screen & Audio", C::Mute, "on", "mute", 1, "OS1E sound" },

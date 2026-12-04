@@ -267,7 +267,12 @@ public:
 
     // Settings the window follows; also changed by voice commands and the Settings window.
     void LoadAmbience() {
-        theme_ = PaletteIndex(db_.GetSetting("ui.theme", "default"));
+        // Rechecked every second, so Auto follows the clock; the same palette redraws identically.
+        const std::string theme = db_.GetSetting("ui.theme", "auto");
+        SYSTEMTIME clock{};
+        GetLocalTime(&clock);
+        theme_auto_ = !IsFixedTheme(theme);
+        theme_ = PaletteIndex(ResolveTheme(theme, clock.wHour));
         pill_.SetInk(Palettes()[theme_].ink);
         cues_ = db_.GetSettingInt("audio.cues", 0) != 0;
         cue_volume_ = db_.GetSettingFloat("audio.cue_volume", 0.7f);
@@ -899,7 +904,7 @@ private:
             L"\nCamera " + (CameraBusy() ? L"capturing" : L"idle") + L"   AEC " + (echo_.Active() ? L"on" : L"off") +
             L"   Visualizer " + visual_source_ + (chrome_ < 0.5f ? L" (quiet screen)" : L"") + L"   Last vision " +
             (thought.vision_source.empty() ? std::wstring(L"none") : widen(thought.vision_source)) +
-            L"\nMusic " + widen(music_.StatusText()) + L"\nLyrics " + widen(lyrics_.Status()) + L"   Theme " + Palettes()[theme_].label + L"   Idle " +
+            L"\nMusic " + widen(music_.StatusText()) + L"\nLyrics " + widen(lyrics_.Status()) + L"   Theme " + Palettes()[theme_].label + (theme_auto_ ? L" (auto)" : L"") + L"   Idle " +
             std::to_wstring(static_cast<int>(idle_for_)) + L" s" + (idle_for_ >= idle_after_ ? L" (ambient)" : L"") +
             (brain_.QuietSeconds() ? L"   Quiet " + std::to_wstring(brain_.QuietSeconds() / 60) + L" min " +
                 std::to_wstring(brain_.QuietSeconds() % 60) + L" s left" : std::wstring());
@@ -1340,6 +1345,7 @@ private:
     float time_sec_ = 0.0f;
     float wave_time_ = 0.0f, breath_phase_ = 0.0f;
     int theme_ = 0;
+    bool theme_auto_ = true;
     bool cues_ = false, ambient_dim_ = true, ambient_quotes_ = false;
     bool ambient_speaking_ = false;
     int segments_cued_ = 0;

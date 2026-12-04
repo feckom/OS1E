@@ -88,7 +88,8 @@ int main() {
         Check(Has(Ask(brain, "What is your name?"), "sky"), "persona name");
         const std::string reply = Ask(brain, "My name is Marek and my favorite color is green. Please give me three tips for sleep.");
         Check(reply.find('*') == std::string::npos && reply.find('#') == std::string::npos, "no markdown");
-        Check(Count(db, "SELECT count(*) FROM episodes;") == 8, "episodes saved immediately");
+        // Tool calls add their own rows, so only the spoken turns are counted.
+        Check(Count(db, "SELECT count(*) FROM episodes WHERE role <> 'tool';") == 8, "episodes saved immediately");
         Check(TimedShutdown(brain) < 5500, "exit within budget");
         Check(Count(db, "SELECT count(*) FROM sessions WHERE length(summary) > 20;") == 1, "session summarized on exit");
         for (const auto& r : db.Query("SELECT fact_key, fact_value FROM facts;")) printf("  fact %s = %s\n", r[0].c_str(), r[1].c_str());

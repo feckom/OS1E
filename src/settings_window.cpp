@@ -244,7 +244,10 @@ void SettingsWindow::LoadLabels() {
     assistant_name_ = Utf8ToWide(db_.GetActiveAssistantName());
     author_ = Utf8ToWide(db_.GetSetting("app.author", ""));
     captions_ = db_.GetSettingInt("ui.captions", 0) != 0; // T changes it from the main window
-    theme_sel_ = PaletteIndex(db_.GetSetting("ui.theme", "default")); // voice commands change it
+    {
+        const std::string theme = db_.GetSetting("ui.theme", "auto"); // entry 0 is Auto
+        theme_sel_ = IsFixedTheme(theme) ? PaletteIndex(theme) + 1 : 0;
+    }
 }
 
 void SettingsWindow::SaveEdits() {
@@ -861,11 +864,11 @@ void SettingsWindow::DrawAdvancedPage() {
 
     Card(590, 146, L"Appearance & ambience");
     Label(624, L"Colour theme");
-    std::vector<std::wstring> themes;
+    std::vector<std::wstring> themes{ L"Auto (by time of day)" };
     for (int i = 0; i < kPaletteCount; ++i) themes.push_back(Palettes()[i].label);
     Select(21, 624, themes, theme_sel_, [this](int i) {
         theme_sel_ = i;
-        db_.SetSetting("ui.theme", Palettes()[i].id);
+        db_.SetSetting("ui.theme", i > 0 ? Palettes()[i - 1].id : "auto");
     });
     Label(662, L"Dim and breathe when idle");
     Toggle(662, ambient_dim_, [this]() {

@@ -254,7 +254,6 @@ const char* BuiltinTools::Schema() {
 {"type":"function","function":{"name":"web_search","description":"Search the web for current or unknown information.","parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}},
 {"type":"function","function":{"name":"memory_upsert_fact","description":"Remember a lasting fact about the user.","parameters":{"type":"object","properties":{"key":{"type":"string","description":"short snake_case key"},"value":{"type":"string"}},"required":["key","value"]}}},
 {"type":"function","function":{"name":"music_control","description":"Play or control music. Only when the user asks for it, never when music is merely mentioned or discussed.","parameters":{"type":"object","properties":{"action":{"type":"string","enum":["play","next","pause","resume","stop","status","shuffle_on","shuffle_off","repeat_on","repeat_off"]},"query":{"type":"string","description":"optional folder, file name or mood words"}},"required":["action"]}}},
-{"type":"function","function":{"name":"set_theme","description":"Change the screen colours when the user asks for a mode or mood.","parameters":{"type":"object","properties":{"theme":{"type":"string","enum":["default","night","focus","calm"]}},"required":["theme"]}}},
 {"type":"function","function":{"name":"quiet_mode","description":"Stay quiet for some minutes when the user asks for quiet.","parameters":{"type":"object","properties":{"minutes":{"type":"integer"}},"required":["minutes"]}}},
 {"type":"function","function":{"name":"get_quote","description":"Read a random quote from the user's library. Call it immediately, never ask for a topic first. Omit filter unless the user named a topic, author or tag.","parameters":{"type":"object","properties":{"filter":{"type":"string","description":"optional keyword, author or tag"}}}}},
 {"type":"function","function":{"name":"add_quote","description":"Save a quote to the user's quote library.","parameters":{"type":"object","properties":{"quote":{"type":"string"},"author":{"type":"string"},"tag":{"type":"string"}},"required":["quote"]}}},
@@ -370,11 +369,6 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
     } else if (name == "dim_screen") {
         if (dim) dim();
         result = { static_cast<bool>(dim), "Okay." };
-    } else if (name == "set_theme") {
-        const std::string theme = Arg(args, "theme");
-        if (theme != Palettes()[PaletteIndex(theme)].id) result = { false, "Themes are default, night, focus and calm." };
-        else if (!db_.SetSetting("ui.theme", theme)) result = { false, "The theme could not be saved." };
-        else result = { true, "Switched to the " + theme + " theme." };
     } else if (name == "quiet_mode") {
         const int minutes = (std::min)(480, std::atoi(Arg(args, "minutes").c_str()));
         if (minutes <= 0 || !quiet) result = { false, "Say for how many minutes." };
