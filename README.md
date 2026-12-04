@@ -6,7 +6,7 @@ Local English voice assistant for Windows 11 (NVIDIA GPU with 8 GB VRAM or more)
 
     scripts\download_models.ps1    (once)
     run.bat                        (builds on first use, then starts)
-    run.bat -f                     (start directly in fullscreen; also --fullscreen)
+    run.bat -f                     (start directly in fullscreen, pointer hidden; also --fullscreen)
     clean_build_archive.bat        (clean build, tests, portable .7z in this folder; needs 7z on PATH)
 
 ## Start in fullscreen with Windows

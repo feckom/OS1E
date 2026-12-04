@@ -385,6 +385,13 @@ private:
 
     LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         switch (msg) {
+        case WM_SETCURSOR:
+            // No pointer over the fullscreen view; the context menu needs one.
+            if (fullscreen_ && !menu_open_ && LOWORD(lParam) == HTCLIENT) {
+                SetCursor(nullptr);
+                return TRUE;
+            }
+            break;
         case WM_NCHITTEST: {
             LRESULT hit = DefWindowProcW(hwnd, msg, wParam, lParam);
             if (TextMode() && hit == HTCLIENT) {
@@ -556,6 +563,13 @@ private:
             SetWindowPos(hwnd_, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
                 SWP_NOZORDER | SWP_FRAMECHANGED);
         }
+        RefreshCursor(); // apply without waiting for the mouse to move
+    }
+
+    // Windows asks for the cursor shape again only after mouse input.
+    void RefreshCursor() {
+        POINT at;
+        if (GetCursorPos(&at) && WindowFromPoint(at) == hwnd_) SetCursorPos(at.x, at.y);
     }
 
     // Where the overlay's content may end: above the input pill, version label and caption strip.
@@ -706,7 +720,11 @@ private:
         AppendMenuW(menu, MF_STRING, IDM_EXIT, L"Exit OS1E");
 
         SetForegroundWindow(hwnd_);
+        menu_open_ = true;
+        SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512))); // IDC_ARROW
         TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
+        menu_open_ = false;
+        RefreshCursor();
         DestroyMenu(menu);
     }
 
@@ -942,7 +960,7 @@ private:
     std::unique_ptr<SettingsWindow> settings_win_;
 
     bool always_on_top_ = true;
-    bool fullscreen_ = false;
+    bool fullscreen_ = false, menu_open_ = false;
     RECT windowed_rect_{};
     bool show_debug_ = false;
     float fps_ = 0.0f;
