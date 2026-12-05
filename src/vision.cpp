@@ -2,6 +2,8 @@
 #include "model_text.h"
 #include "vision.h"
 #include "db.h"
+#include "gpu_info.h"
+#include <mutex>
 #include "server_process.h"
 #include <atomic>
 #include <thread>
@@ -33,9 +35,26 @@ std::string Base64(const std::string& in) {
 
 std::atomic<bool> aborting{ false };
 
+constexpr ULONGLONG kKeepMs = 120000;  // how long an unused server stays loaded
+constexpr uint64_t kSpareVramMb = 1024; // it is only kept when this much stays free
+
+std::mutex vision_mutex; // one description at a time
+ULONGLONG used_at = 0;
+
+// Never destroyed: its job object ends the child with the process.
+ServerProcess& VisionServer() {
+    static ServerProcess* server = new ServerProcess;
+    return *server;
+}
+
 } // namespace
 
 void AbortVision() { aborting.store(true); }
+
+void TrimVision(bool now) {
+    std::unique_lock<std::mutex> lock(vision_mutex, std::try_to_lock);
+    if (lock && VisionServer().Running() && (now || GetTickCount64() - used_at >= kKeepMs)) VisionServer().Stop();
+}
 
 std::string DescribeImage(const std::wstring& image_path, const std::string& question,
                           const std::function<bool()>& stop) {
@@ -55,7 +74,8 @@ std::string DescribeImage(const std::wstring& image_path, const std::string& que
             ", prompt: " + VisionPrompt(question));
     }
     const ULONGLONG began = GetTickCount64();
-    ServerProcess server;
+    std::lock_guard<std::mutex> lock(vision_mutex);
+    ServerProcess& server = VisionServer();
     auto stopped = [&stop] { return aborting.load() || (stop && stop()); };
     // Ends the child if the app closes or the answer is no longer wanted, which unblocks the request below.
     std::atomic<bool> done{ false };
@@ -63,17 +83,25 @@ std::string DescribeImage(const std::wstring& image_path, const std::string& que
         while (!done.load() && !stopped()) Sleep(50);
         if (!done.load()) server.Kill();
     });
+    // Declared before the lock is released: stops the server unless there is VRAM to spare.
     struct Join {
         std::atomic<bool>& done;
         std::thread& thread;
-        ~Join() { done.store(true); thread.join(); }
-    } join{ done, watchdog };
+        ServerProcess& server;
+        bool keep = false;
+        ~Join() {
+            done.store(true);
+            thread.join();
+            used_at = GetTickCount64();
+            if (!keep || !server.Ready() || QueryGpuTelemetry().free_vram_mb < kSpareVramMb) server.Stop();
+        }
+    } join{ done, watchdog, server };
 
     std::string response;
     const std::wstring vision_args =
         L"-m models\\visual\\VisionPsy2-850M-q8_0.gguf --mmproj models\\visual\\mmproj-VisionPsy2-850M-q8.gguf "
         L"-ngl 99 -c 2048 -np 1 --jinja --reasoning off --no-webui";
-    if (!server.StartAndWait(L"bin\\llama\\llama-server.exe", vision_args, L".cache\\vision-server.log", L"/health",
+    if (!(server.Running() && server.Ready()) && !server.StartAndWait(L"bin\\llama\\llama-server.exe", vision_args, L".cache\\vision-server.log", L"/health",
             60000, stopped)) {
         Debug("ERR", "vision server did not start");
         return "";
@@ -91,9 +119,10 @@ std::string DescribeImage(const std::wstring& image_path, const std::string& que
         Debug("ERR", "vision request failed");
         return "";
     }
+    join.keep = true;
     Debug("VISION", "image described");
     const std::string seen = json.Json("SELECT json_extract(?, '$.choices[0].message.content');", { response });
-    Trace("VISION", "inference " + std::to_string(GetTickCount64() - began) + " ms including server start, raw: " + seen);
+    Trace("VISION", "inference " + std::to_string(GetTickCount64() - began) + " ms, raw: " + seen);
     return seen;
 }
 

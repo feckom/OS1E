@@ -190,6 +190,7 @@ void Brain::Shutdown() {
     }
     if (!done) llama_.Kill(); // unblocks the worker; state is torn down only after it has joined
     worker_.join();
+    TrimVision(true);
     llama_.Stop();
 }
 
@@ -358,6 +359,7 @@ void Brain::WorkerProc() {
             last_activity_ = std::chrono::steady_clock::now();
             continue;
         }
+        TrimVision(db_.GetSettingInt("vision.enabled", 1) == 0);
         const int idle = db_.GetSettingInt("llm.idle_summary_minutes", 30);
         if (session_used_ && idle > 0 && now - last_activity_ >= std::chrono::minutes(idle)) {
             FinishSession(now + std::chrono::seconds(60));

@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.3] - 2026-12-05
+### Changed
+- The vision server stays loaded for 2 minutes when enough VRAM is free, so a second look is faster.
+
 ## [0.3.2] - 2026-12-05
 ### Changed
 - The first sentence of a reply may start speaking at a comma.
@@ -644,3 +648,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 18:15] v0.3.0 (Changed) perf: 8-turn history
 - [2026-12-05 18:16] v0.3.1 (Changed) perf: keep the LLM prompt cache valid across turns
 - [2026-12-05 18:17] v0.3.2 (Changed) perf: start speaking at the first comma
+- [2026-12-05 18:18] v0.3.3 (Changed) perf: keep the vision server loaded briefly when VRAM allows
