@@ -317,10 +317,8 @@ void Brain::WorkerProc() {
         if (low_vram && context > 4096) context = 4096;
         else if (high_vram && context == 8192) context = 12288;
         const int layers = db_.GetSettingInt("llm.gpu_layers", 99);
-        const std::wstring kv_args = high_vram
-            ? L" -fa on -b 1024 -ub 512"
-            : (low_vram ? L" -fa on --cache-type-k q8_0 --cache-type-v q8_0 -b 512 -ub 256"
-                        : L" -fa on --cache-type-k q8_0 --cache-type-v q8_0 -b 1024 -ub 512");
+        // Extra flags only on large cards: a quantized KV cache and small batches slow older GPUs down.
+        const std::wstring kv_args = high_vram ? L" -fa on -b 1024 -ub 512" : L"";
         Trace("LLM", std::string("VRAM profile: ") + (low_vram ? "low (<=6GB)" : (high_vram ? "high (>=10GB)" : "standard (8GB)")) +
             ", total=" + std::to_string(gpu.total_vram_mb) + " MB, ctx=" + std::to_string(context));
         ready_.store(llama_.StartAndWait(L"bin\\llama\\llama-server.exe", L"-m models\\llm\\Qwen3-4B-Q4_K_M.gguf -ngl " +

@@ -149,6 +149,11 @@ CREATE TRIGGER IF NOT EXISTS sessions_fts_au AFTER UPDATE OF summary ON sessions
     INSERT INTO sessions_fts(session_id, summary) SELECT new.session_id, new.summary WHERE new.summary <> '';
 END;
 
+-- Existing databases move from the old 400 ms cooldown default once.
+UPDATE settings SET setting_value = '150' WHERE setting_key = 'audio.post_tts_cooldown_ms' AND setting_value = '400'
+    AND NOT EXISTS (SELECT 1 FROM settings WHERE setting_key = 'migration.cooldown_150');
+INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES ('migration.cooldown_150', '1');
+
 -- Default OS1E Settings
 INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('window.width', '760'),
@@ -163,7 +168,7 @@ INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('audio.output_volume', '0.85'),
     ('audio.aec_enabled', '1'),
     ('audio.barge_in', '1'),
-    ('audio.post_tts_cooldown_ms', '400'),
+    ('audio.post_tts_cooldown_ms', '150'),
     ('ui.captions', '0'),
     ('vad.threshold', '0.50'),
     ('vad.trailing_silence_ms', '900'),

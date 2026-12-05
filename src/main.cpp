@@ -176,7 +176,7 @@ public:
         lyrics_.Start([this] {
             return !typing_.load() && !listener_.UserActive() && !brain_.IsBusy() &&
                 (!speech_.IsSpeaking() || speech_.IsSilentPacing());
-        }, L"music", listener_.WhisperServer());
+        }, L"music");
         brain_.Tools().mute = [this](bool on) { SetMuted(on); };
         brain_.Tools().mic_off = [this] { mic_off_request_.store(true); };
         brain_.Tools().dim = [this] { dim_request_.store(true); };
@@ -611,7 +611,7 @@ public:
     }
 
     void StartListener() {
-        listener_.SetBargeIn(VoiceBargeIn(), db_.GetSettingInt("audio.post_tts_cooldown_ms", 400));
+        listener_.SetBargeIn(VoiceBargeIn(), db_.GetSettingInt("audio.post_tts_cooldown_ms", 150));
         listener_.Start({
             // Only audible speech: while OS1E is still thinking, the user can simply go on.
             [this] { return speech_.IsSpeaking() && !speech_.IsSilentPacing(); },
@@ -661,8 +661,8 @@ public:
         if (watcher_) watcher_->Stop();
         AbortVision(); // do not wait for a description that nobody will hear
         audio_.Stop();
-        lyrics_.RequestStop(); // or it would start a whisper-server of its own
-        listener_.Stop(); // ends shared whisper-server so any in-flight Lyrics request returns immediately
+        lyrics_.RequestStop(); // no new transcription while shutting down
+        listener_.Stop();
         StopReply();
         // The session recap takes a moment (bounded); get the windows out of the way first.
         if (settings_win_) settings_win_->Hide();
@@ -825,7 +825,7 @@ public:
                 LoadVoice();
                 ApplyOutputDevice();
                 echo_.SetEnabled(db_.GetSettingInt("audio.aec_enabled", 1) != 0);
-                listener_.SetBargeIn(VoiceBargeIn(), db_.GetSettingInt("audio.post_tts_cooldown_ms", 400));
+                listener_.SetBargeIn(VoiceBargeIn(), db_.GetSettingInt("audio.post_tts_cooldown_ms", 150));
                 listener_.Configure(db_.GetSettingFloat("vad.threshold", 0.5f),
                     db_.GetSettingInt("vad.trailing_silence_ms", 900));
             }

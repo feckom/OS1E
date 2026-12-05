@@ -52,12 +52,11 @@ public:
     void Stop();
     void Configure(float threshold, int trailing_silence_ms);
     // Off: the microphone is ignored while the assistant is audibly speaking and cooldown_ms after.
-    void SetBargeIn(bool on, int cooldown_ms = 400);
+    void SetBargeIn(bool on, int cooldown_ms = 150);
     // 16 kHz mono; called on the capture thread.
     void Feed(const float* samples, size_t count);
     Status GetStatus();
     bool UserActive(); // speaking, or the utterance is still being transcribed
-    ServerProcess* WhisperServer() { return &whisper_; }
 
 private:
     struct Vad;
@@ -72,7 +71,7 @@ private:
     std::atomic<float> threshold_{ 0.5f };
     std::atomic<int> silence_ms_{ 900 };
     std::atomic<bool> barge_in_{ true };
-    std::atomic<int> cooldown_ms_{ 400 };
+    std::atomic<int> cooldown_ms_{ 150 };
     bool deaf_ = false;      // capture thread: dropping frames
     int cooldown_left_ = 0;  // frames
 

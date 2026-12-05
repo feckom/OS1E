@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.96] - 2026-12-05
+### Fixed
+- Slower replies on older hardware: no extra llama-server flags below 10 GB VRAM, the unquantized Whisper model is preferred when present, vision runs on the GPU again, lyrics use their own Whisper server, and the post-speech cooldown is 150 ms.
+
 ## [0.2.95] - 2026-12-05
 ### Changed
 - The microphone line is another 40 percent shorter.
@@ -609,3 +613,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 09:56] v0.2.93 (Fixed) fix: settings cache retry, no second Whisper for lyrics, output device watched off the UI thread, no STT temperature retries
 - [2026-12-05 11:40] v0.2.94 (Changed) ui: microphone line 40 percent shorter
 - [2026-12-05 11:45] v0.2.95 (Changed) ui: microphone line another 40 percent shorter
+- [2026-12-05 17:43] v0.2.96 (Fixed) fix: slower replies on older hardware (LLM, Whisper and vision flags, own lyrics Whisper, 150 ms cooldown)
