@@ -171,7 +171,7 @@ public:
         };
         music_.Start(
             [this] { return typing_.load() || listener_.UserActive() || brain_.IsBusy() || (speech_.IsSpeaking() && !speech_.IsSilentPacing()); },
-            [this] { return audio_.GetOutputVolume() * music_volume_.load(); });
+            [this] { return audio_.GetOutputVolume() > 0.001f ? music_volume_.load() : 0.0f; }); // silent while muted
         music_volume_.store((std::max)(0.0f, (std::min)(1.0f, db_.GetSettingFloat("music.volume", 1.0f))));
         lyrics_.Start([this] {
             return !typing_.load() && !listener_.UserActive() && !brain_.IsBusy() &&
@@ -1686,7 +1686,7 @@ private:
     float since_quote_ = 0.0f, quote_every_ = 1800.0f, ambient_left_ = 0.0f;
     std::string ambient_text_, status_text_;
     float status_left_ = 0.0f;
-    std::atomic<float> music_volume_{ 1.0f }; // on top of the output volume
+    std::atomic<float> music_volume_{ 1.0f }; // independent of the assistant's volume
     CuePlayer cue_player_;
     float cue_volume_ = 0.7f;
     std::mutex note_mutex_;

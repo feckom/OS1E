@@ -164,6 +164,15 @@ UPDATE settings SET setting_value = '8' WHERE setting_key = 'llm.history_turns' 
     AND NOT EXISTS (SELECT 1 FROM settings WHERE setting_key = 'migration.history_8');
 INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES ('migration.history_8', '1');
 
+-- Music no longer follows the assistant volume: keep an existing setup equally loud, once.
+UPDATE settings SET setting_value = printf('%.2f', CAST(setting_value AS REAL) *
+        COALESCE((SELECT CASE WHEN CAST(setting_value AS REAL) > 0.001 THEN CAST(setting_value AS REAL) END
+                  FROM settings WHERE setting_key = 'audio.output_volume'),
+                 (SELECT CAST(setting_value AS REAL) FROM settings WHERE setting_key = 'audio.volume_before_mute'), 1.0))
+    WHERE setting_key = 'music.volume'
+    AND NOT EXISTS (SELECT 1 FROM settings WHERE setting_key = 'migration.music_volume');
+INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES ('migration.music_volume', '1');
+
 -- Default OS1E Settings
 INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('window.width', '760'),

@@ -165,9 +165,9 @@ void SettingsWindow::CreateWindowOnce(HWND parent) {
     wc.lpszClassName = L"OS1ESettingsWindow";
     RegisterClassExW(&wc);
 
-    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
     const UINT dpi = parent ? GetDpiForWindow(parent) : GetDpiForSystem();
-    RECT rc{ 0, 0, static_cast<LONG>(920 * UiScale(dpi)), static_cast<LONG>(740 * UiScale(dpi)) };
+    RECT rc{ 0, 0, static_cast<LONG>(920 * UiScale(dpi)), static_cast<LONG>(778 * UiScale(dpi)) };
     AdjustWindowRectExForDpi(&rc, style, FALSE, 0, dpi);
     const int w = rc.right - rc.left, h = rc.bottom - rc.top;
 
@@ -266,6 +266,7 @@ void SettingsWindow::LoadLabels() {
     volume_ = audio_.GetOutputVolume(); // "mute" changes it from outside
     camera_off_ = db_.GetSettingInt("vision.camera_off", 0) != 0;
     if (!dragging_) {
+        music_volume_ = db_.GetSettingFloat("music.volume", 1.0f);
         cue_volume_ = db_.GetSettingFloat("audio.cue_volume", 0.7f);
         cues_ = db_.GetSettingInt("audio.cues", 0) != 0;
     }
@@ -844,54 +845,59 @@ void SettingsWindow::DrawAudioPage() {
     Fill(D2D1::RectF(meter.left, meter.top, meter.left + (meter.right - meter.left) * mic_level_, meter.bottom),
         kGood, 4.0f);
 
-    Card(270, 226, L"Listening & playback");
+    Card(270, 264, L"Listening & playback");
     Label(306, L"Voice detection threshold", L"Higher ignores more background noise");
     Slider(306, vad_, 0.1f, 0.9f, Format(L"%.2f", vad_), [this](float v) { vad_ = v; });
     Label(344, L"Pause before reply", L"How long you may stop mid-sentence");
     Slider(344, pause_, 500.0f, 2000.0f, Format(L"%.1f s", pause_ / 1000.0), [this](float v) {
         pause_ = 100.0f * static_cast<int>(v / 100.0f + 0.5f);
     });
-    Label(382, L"Output volume");
-    Slider(382, volume_, 0.0f, 1.0f, Format(L"%.0f%%", volume_ * 100.0), [this](float v) {
+    Label(382, L"Assistant volume");
+    Slider(382, volume_, 0.05f, 1.0f, Format(L"%.0f%%", volume_ * 100.0), [this](float v) {
         volume_ = v;
         audio_.SetOutputVolume(v);
     });
-    Label(420, L"Echo cancellation", L"Removes OS1E's own sound from the mic");
-    Toggle(420, aec_, [this]() {
+    Label(420, L"Music volume");
+    Slider(420, music_volume_, 0.0f, 1.0f, Format(L"%.0f%%", music_volume_ * 100.0), [this](float v) {
+        music_volume_ = v;
+        db_.SetSetting("music.volume", WideToUtf8(Format(L"%.2f", v))); // the player follows the setting
+    });
+    Label(458, L"Echo cancellation", L"Removes OS1E's own sound from the mic");
+    Toggle(458, aec_, [this]() {
         aec_ = !aec_;
         db_.SetSetting("audio.aec_enabled", aec_ ? "1" : "0");
     });
-    Label(458, L"Voice interruption (barge-in)", aec_ ? L"Talk over OS1E to stop it" : L"Off while echo cancellation is off");
-    Toggle(458, barge_in_ && aec_, [this]() {
+    Label(496, L"Voice interruption (barge-in)", aec_ ? L"Talk over OS1E to stop it" : L"Off while echo cancellation is off");
+    Toggle(496, barge_in_ && aec_, [this]() {
         if (!aec_) return;
         barge_in_ = !barge_in_;
         db_.SetSetting("audio.barge_in", barge_in_ ? "1" : "0");
     });
 
-    Card(502, 224, L"Voice & identity");
-    Label(538, L"Kokoro voice");
-    Select(3, 538, std::vector<std::wstring>(std::begin(kVoiceNames), std::end(kVoiceNames)), voice_sel_,
+    Card(540, 224, L"Voice & identity");
+    Label(576, L"Kokoro voice");
+    Select(3, 576, std::vector<std::wstring>(std::begin(kVoiceNames), std::end(kVoiceNames)), voice_sel_,
         [this](int i) {
             voice_sel_ = i;
             db_.SetSetting("tts.voice_id", kVoiceIds[i]);
         }, 130.0f);
-    Button(Rect(width_ - 166, 538, 120, 32), speech_.IsSpeaking() ? L"Stop" : L"Test Voice", true, true, [this]() {
+    Button(Rect(width_ - 166, 576, 120, 32), speech_.IsSpeaking() ? L"Stop" : L"Test Voice", true, true, [this]() {
         if (speech_.IsSpeaking()) speech_.Stop();
         else PlaySample();
     });
-    Label(575, L"Assistant name", L"Leave blank to follow the voice");
-    Field(edt_name_, D2D1::RectF(field_x, 575, width_ - 46.0f, 607));
-    Label(612, L"Speech speed");
-    Slider(612, speed_, 0.5f, 1.5f, Format(L"%.2fx", speed_), [this](float v) { speed_ = v; });
-    Label(648, L"Soft audio cues & volume");
-    Slider(648, cue_volume_, 0.0f, 1.0f, Format(L"%.0f%%", cue_volume_ * 100.0),
+    Label(613, L"Assistant name", L"Leave blank to follow the voice");
+    Field(edt_name_, D2D1::RectF(field_x, 613, width_ - 46.0f, 645));
+    Label(650, L"Speech speed");
+    Slider(650, speed_, 0.5f, 1.5f, Format(L"%.2fx", speed_), [this](float v) { speed_ = v; });
+    Label(686, L"Soft audio cues & volume");
+    Slider(686, cue_volume_, 0.0f, 1.0f, Format(L"%.0f%%", cue_volume_ * 100.0),
         [this](float v) { cue_volume_ = v; }, 62.0f);
-    Toggle(648, cues_, [this]() {
+    Toggle(686, cues_, [this]() {
         cues_ = !cues_;
         db_.SetSetting("audio.cues", cues_ ? "1" : "0");
     });
-    Label(686, L"Expressive speech", L"Gentle pauses, now and then a \"Well,\"");
-    Toggle(686, expressive_, [this]() {
+    Label(724, L"Expressive speech", L"Gentle pauses, now and then a \"Well,\"");
+    Toggle(724, expressive_, [this]() {
         expressive_ = !expressive_;
         db_.SetSetting("tts.expressive", expressive_ ? "1" : "0");
     });

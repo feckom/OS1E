@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.19] - 2026-12-05
+### Changed
+- Settings > Audio has separate volumes for the assistant and the music; the Settings window has no minimise button.
+
 ## [0.3.18] - 2026-12-05
 ### Changed
 - README: current music commands and the right place of the night dimming switch.
@@ -724,3 +728,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 18:45] v0.3.16 (Changed) ui: Settings side panel text larger still
 - [2026-12-05 18:48] v0.3.17 (Changed) ui: larger text on the Settings pages
 - [2026-12-05 18:58] v0.3.18 (Changed) docs: README music commands and dimming setting
+- [2026-12-05 19:02] v0.3.19 (Changed) feat: separate assistant and music volume, no minimise button in Settings
