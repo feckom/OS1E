@@ -92,6 +92,7 @@ private:
     void DrawModelsPage();
     void DrawAdvancedPage();
     void DrawAboutPage();
+    void LoadChangelog();
     void DrawScreenPage();
     void DrawDropdownOverlay();
 
@@ -153,6 +154,8 @@ private:
 
     std::vector<LogEntry> log_rows_; // the filtered view of this run's debug log
     unsigned long long log_version_ = 0;
+    std::wstring changes_version_;       // CHANGELOG.md section shown on the About page
+    std::vector<std::wstring> changes_;  // its entries
     std::wstring log_query_;
     int log_scroll_ = 0, log_visible_ = 0;
 

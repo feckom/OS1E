@@ -3,6 +3,7 @@
 #include "capture.h"
 #include "vision.h"
 #include "version.h"
+#include <fstream>
 #include <windowsx.h>
 #include <intrin.h>
 #include <dwmapi.h>
@@ -266,6 +267,7 @@ void SettingsWindow::LoadLabels() {
     }
     assistant_name_ = Utf8ToWide(db_.GetActiveAssistantName());
     author_ = Utf8ToWide(db_.GetSetting("app.author", ""));
+    LoadChangelog();
     captions_ = db_.GetSettingInt("ui.captions", 0) != 0; // T changes it from the main window
     for (int i = 0; i < 3; ++i) screen_[i] = db_.GetSettingInt(kScreenKeys[i], 0) != 0; // voice changes them
 }
@@ -1330,6 +1332,48 @@ void SettingsWindow::DrawScreenPage() {
     });
 }
 
+// The section of the running version, or else the newest one (the first in the file).
+void SettingsWindow::LoadChangelog() {
+    changes_.clear();
+    changes_version_.clear();
+    std::ifstream in("CHANGELOG.md");
+    const std::string wanted = "## [" + WideToUtf8(OS1E_VERSION) + "]";
+    std::string version;
+    std::vector<std::wstring> entries;
+    bool inside = false, first = true;
+    auto take = [&](bool current) {
+        if (inside && (current || first)) {
+            changes_version_ = Utf8ToWide(version);
+            changes_ = entries;
+            first = false;
+        }
+        return current;
+    };
+    bool current = false;
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        // The one-line commit log at the end of the file is not part of any section.
+        const bool log_line = line.rfind("- [", 0) == 0;
+        if (line.rfind("## ", 0) == 0 || log_line) {
+            if (take(current)) return;
+            inside = false;
+            const size_t close = line.find(']');
+            if (!log_line && line.rfind("## [", 0) == 0 && close != std::string::npos) {
+                inside = true;
+                current = line.rfind(wanted, 0) == 0;
+                version = line.substr(4, close - 4);
+                entries.clear();
+            }
+        } else if (inside && line.rfind("- ", 0) == 0) {
+            entries.push_back(Utf8ToWide(line.substr(2)));
+        } else if (inside && line.rfind("  ", 0) == 0 && !entries.empty()) {
+            entries.back() += L" " + Utf8ToWide(line.substr(line.find_first_not_of(' ') == std::string::npos
+                ? line.size() : line.find_first_not_of(' ')));
+        }
+    }
+    take(current);
+}
+
 void SettingsWindow::DrawAboutPage() {
     Card(72, 200, L"About");
     Label(112, L"Name");
@@ -1347,6 +1391,29 @@ void SettingsWindow::DrawAboutPage() {
     Card(284, 124, L"Privacy");
     Label(324, L"Local processing", L"Speech and language models run on this computer");
     Label(362, L"Online lookups", L"Weather and web search use the internet");
+
+    const float bottom = height_ - 16.0f;
+    Card(420, bottom - 420, changes_.empty() ? L"What's new" : (L"What's new in " + changes_version_).c_str());
+    const float left = kLeft + 18, right = width_ - 46.0f;
+    float y = 458;
+    if (changes_.empty()) Text(L"CHANGELOG.md was not found", D2D1::RectF(left, y, right, y + 20), f_small_.Get(), kMuted);
+    for (const std::wstring& entry : changes_) {
+        const std::wstring text = L"\x2022  " + entry;
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+        if (FAILED(dwrite_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), f_small_.Get(),
+                right - left, 1000.0f, layout.GetAddressOf()))) break;
+        layout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        DWRITE_TEXT_METRICS size{};
+        layout->GetMetrics(&size);
+        if (y + size.height > bottom - 28) { // the rest would run past the window
+            Text(L"\x2026 more in CHANGELOG.md", D2D1::RectF(left, bottom - 28, right, bottom - 8), f_small_.Get(), kMuted);
+            break;
+        }
+        brush_->SetColor(D2D1::ColorF(kText));
+        rt_->DrawTextLayout(D2D1::Point2F(left, y), layout.Get(), brush_.Get());
+        y += size.height + 6;
+    }
 }
 
 void SettingsWindow::DrawDropdownOverlay() {
