@@ -312,6 +312,7 @@ void Brain::WorkerProc() {
         const int default_ctx = low_vram ? 4096 : (high_vram ? 12288 : 8192);
         int context = (std::max)(2048, db_.GetSettingInt("llm.context_size", default_ctx));
         if (low_vram && context > 4096) context = 4096;
+        else if (high_vram && context == 8192) context = 12288;
         const int layers = db_.GetSettingInt("llm.gpu_layers", 99);
         const std::wstring kv_args = high_vram
             ? L" -fa on -b 1024 -ub 512"
