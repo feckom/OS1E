@@ -84,7 +84,7 @@ GpuTelemetry QueryGpuTelemetry(uint64_t min_vram_mb) {
     info.vendor_id = best_desc.VendorId;
     info.total_vram_mb = best_vram;
     info.is_nvidia = (best_desc.VendorId == 0x10DE);
-    info.meets_min_vram = info.is_nvidia && (info.total_vram_mb >= min_vram_mb);
+    info.meets_min_vram = info.is_nvidia && (info.total_vram_mb + 512 >= min_vram_mb); // cards report a little under their nominal size
 
     info.free_vram_mb = info.total_vram_mb; // unless the driver can say better
     Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter3;
