@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.10] - 2026-12-05
+### Changed
+- The VRAM bar under Advanced shows the memory used by all processes, the model servers included.
+
 ## [0.3.9] - 2026-12-05
 ### Changed
 - The About page has the changelog built in and shows the release date; release archives include CHANGELOG.md.
@@ -679,3 +683,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 18:21] v0.3.7 (Changed) feat: changelog on the About page
 - [2026-12-05 18:30] v0.3.8 (Changed) ui: compact Settings side tabs
 - [2026-12-05 18:31] v0.3.9 (Changed) fix: About page changelog works without CHANGELOG.md and shows the date
+- [2026-12-05 18:32] v0.3.10 (Changed) fix: VRAM bar shows memory used by all processes

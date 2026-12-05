@@ -1,10 +1,46 @@
 #include "gpu_info.h"
 #include <dxgi1_4.h>
 #include <wrl/client.h>
+#include <pdh.h>
+#include <cwchar>
+#include <vector>
 
 #pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "pdh.lib")
 
 namespace os1e {
+
+namespace {
+
+// Dedicated memory in use on the adapter by all processes. DXGI only reports the caller's own,
+// which leaves out the model servers. False when Windows offers no GPU counters.
+bool AdapterUsage(const LUID& luid, uint64_t& bytes) {
+    PDH_HQUERY query = nullptr;
+    PDH_HCOUNTER counter = nullptr;
+    if (PdhOpenQueryW(nullptr, 0, &query) != ERROR_SUCCESS) return false;
+    bool found = false;
+    DWORD size = 0, count = 0;
+    wchar_t wanted[64]{};
+    swprintf_s(wanted, L"luid_0x%08X_0x%08X", static_cast<unsigned>(luid.HighPart), static_cast<unsigned>(luid.LowPart));
+    if (PdhAddEnglishCounterW(query, L"\\GPU Adapter Memory(*)\\Dedicated Usage", 0, &counter) == ERROR_SUCCESS &&
+        PdhCollectQueryData(query) == ERROR_SUCCESS &&
+        PdhGetFormattedCounterArrayW(counter, PDH_FMT_LARGE, &size, &count, nullptr) == static_cast<PDH_STATUS>(PDH_MORE_DATA)) {
+        std::vector<BYTE> buffer(size);
+        auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer.data());
+        if (PdhGetFormattedCounterArrayW(counter, PDH_FMT_LARGE, &size, &count, items) == ERROR_SUCCESS) {
+            bytes = 0;
+            for (DWORD i = 0; i < count; ++i) {
+                if (_wcsnicmp(items[i].szName, wanted, wcslen(wanted)) != 0) continue;
+                bytes += static_cast<uint64_t>(items[i].FmtValue.largeValue);
+                found = true;
+            }
+        }
+    }
+    PdhCloseQuery(query);
+    return found;
+}
+
+} // namespace
 
 GpuTelemetry QueryGpuTelemetry(uint64_t min_vram_mb) {
     GpuTelemetry info;
@@ -58,6 +94,12 @@ GpuTelemetry QueryGpuTelemetry(uint64_t min_vram_mb) {
             uint64_t usage_mb = mem_info.CurrentUsage / (1024ULL * 1024ULL);
             info.free_vram_mb = (budget_mb > usage_mb) ? (budget_mb - usage_mb) : 0;
         }
+    }
+
+    uint64_t in_use = 0;
+    if (AdapterUsage(best_desc.AdapterLuid, in_use)) {
+        const uint64_t used_mb = in_use / (1024ULL * 1024ULL);
+        info.free_vram_mb = info.total_vram_mb > used_mb ? info.total_vram_mb - used_mb : 0;
     }
 
     if (!info.is_nvidia) {

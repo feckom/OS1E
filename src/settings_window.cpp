@@ -1273,7 +1273,8 @@ void SettingsWindow::DrawAdvancedPage() {
         gpu_.meets_min_vram ? kGood : kBad);
     const float used = gpu_.total_vram_mb
         ? 1.0f - (std::min)(1.0f, static_cast<float>(gpu_.free_vram_mb) / gpu_.total_vram_mb) : 0.0f;
-    bar(238, used, std::to_wstring(gpu_.free_vram_mb) + L" / " + std::to_wstring(gpu_.total_vram_mb) + L" MB free");
+    bar(238, used, std::to_wstring(gpu_.total_vram_mb - (std::min)(gpu_.free_vram_mb, gpu_.total_vram_mb)) + L" / " +
+        std::to_wstring(gpu_.total_vram_mb) + L" MB used");
 
     MEMORYSTATUSEX memory{ sizeof(memory) };
     GlobalMemoryStatusEx(&memory);
