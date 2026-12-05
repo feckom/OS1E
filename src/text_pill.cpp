@@ -73,7 +73,9 @@ void TextPill::Attach(const std::wstring& path) {
     if (dot == std::wstring::npos) return;
     const wchar_t* ext = path.c_str() + dot;
     for (const wchar_t* ok : { L".png", L".jpg", L".jpeg", L".bmp" }) {
-        if (_wcsicmp(ext, ok) == 0) image_ = path;
+        if (_wcsicmp(ext, ok) != 0) continue;
+        if (image_ == kPasteFile && path != kPasteFile) DeleteFileW(kPasteFile); // replaced before it was sent
+        image_ = path;
     }
 }
 

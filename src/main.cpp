@@ -747,7 +747,9 @@ public:
             return;
         }
         look_preview_.Latest(look_pixels_, look_width_, look_height_, look_seen_);
-        const D2D1_RECT_F card = D2D1::RectF(w - 212.0f, 12.0f, w - 12.0f, 132.0f);
+        // Under the island and its label while that is showing.
+        const float top = island_.Visible() ? DynamicIsland::kTop + DynamicIsland::kHeight + 33.0f : 12.0f;
+        const D2D1_RECT_F card = D2D1::RectF(w - 212.0f, top, w - 12.0f, top + 120.0f);
         brush_->SetColor(D2D1::ColorF(0.07f, 0.075f, 0.086f, 0.92f));
         rt_->FillRoundedRectangle(D2D1::RoundedRect(card, 8.0f, 8.0f), brush_.Get());
         ComPtr<ID2D1Bitmap> picture;
@@ -938,7 +940,9 @@ private:
             } else if (manual_text_ && c == L'i' && pill_.Empty()) {
                 SetManualText(false); // Shift+I types a capital I instead
             } else {
-                if (brain_.IsBusy() || speech_.IsSpeaking()) CancelActiveTurn();
+                // Only a key that edits the text stops the reply: Esc, Tab and the like arrive here too.
+                const bool edits = (c >= 32 && c != 127) || (c == L'\b' && !pill_.Empty());
+                if (edits && (brain_.IsBusy() || speech_.IsSpeaking())) CancelActiveTurn();
                 if (pill_.Char(hwnd, c)) SendTyped();
             }
             return 0;

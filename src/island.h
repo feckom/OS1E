@@ -63,7 +63,7 @@ public:
 
         const int hover = open_ && over ? ItemAt(width, x, y) : -1;
         if (hover >= 0) {
-            const float target = CellLeft(width, hover);
+            const float target = CellLeft(width, hover) - Left(width); // from the capsule: survives a resize
             if (highlight_ <= 0.01f) highlight_x_ = target; // appear in place, then glide
             else highlight_x_ += (target - highlight_x_) * (std::min)(1.0f, dt * 18.0f);
             hovered_ = hover;
@@ -83,6 +83,7 @@ public:
         const D2D1_RECT_F r = Bounds(width);
         return Visible() && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     }
+    static float Left(float width) { return (width - kWidth) / 2.0f; } // of the fully open capsule
     static float CellLeft(float width, int item) {
         return (width - kWidth) / 2.0f + kPad + kCell * item + (item >= Exit ? kDivider : 0.0f);
     }
@@ -122,8 +123,9 @@ public:
         const float cy = r.top + kHeight / 2.0f, icons = (std::max)(0.0f, (e - 0.5f) * 2.0f);
         target->PushAxisAlignedClip(r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         if (highlight_ > 0.01f) {
+            const float at = Left(width) + highlight_x_;
             brush->SetColor(D2D1::ColorF(back, 0.18f * highlight_ * icons));
-            target->FillRoundedRectangle(pill(D2D1::RectF(highlight_x_ + 3, cy - 15, highlight_x_ + kCell - 3, cy + 15)), brush);
+            target->FillRoundedRectangle(pill(D2D1::RectF(at + 3, cy - 15, at + kCell - 3, cy + 15)), brush);
         }
         const float divider = CellLeft(width, Exit) - kDivider / 2.0f;
         brush->SetColor(D2D1::ColorF(back, 0.3f * icons));
@@ -275,7 +277,7 @@ private:
         }
         DWRITE_TEXT_METRICS size{};
         label_->GetMetrics(&size);
-        const float cx = highlight_x_ + kCell / 2.0f, half = size.width / 2.0f + 9.0f;
+        const float cx = Left(width) + highlight_x_ + kCell / 2.0f, half = size.width / 2.0f + 9.0f;
         const float x = (std::max)(half + 4.0f, (std::min)(cx, width - half - 4.0f));
         brush->SetColor(D2D1::ColorF(ink, 0.97f * highlight_ * e));
         t->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x - half, top, x + half, top + 20), 10, 10), brush);

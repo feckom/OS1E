@@ -3,6 +3,14 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.87] - 2026-12-05
+### Fixed
+- "Download missing models" fetches the vision models also without a camera.
+- Esc, Tab and Enter on the text pill no longer stop the reply by themselves.
+- The island highlight stays on the island after a resize, the camera preview moves below the open island, and a replaced pasted image is deleted.
+- Settings shows current free VRAM, reloads after a memory restore, and lays out the audio rows without overlap; echo cancellation sits next to barge-in.
+- The Models tab requires the Kokoro config.json, asks for a restart after a download and no longer reads the disk while painting.
+
 ## [0.2.81] - 2026-12-05
 ### Changed
 - When nothing is happening the window redraws about 30 times a second instead of continuously.
@@ -554,3 +562,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 03:20] v0.2.84 (Changed) chore: stop tracking manual.* and ignore them
 - [2026-12-05 03:28] v0.2.85 (Changed) perf: switch Whisper to small.en-q5_1 and add automatic VRAM profiles for LLM and Vision
 - [2026-12-05 03:31] v0.2.86 (Changed) fix: apply 12288 context size on high-VRAM GPUs when llm.context_size is at schema default 8192
+- [2026-12-05 03:47] v0.2.87 (Fixed) fix: settings and main window bugs, vision models downloaded without a camera

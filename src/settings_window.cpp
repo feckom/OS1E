@@ -48,12 +48,13 @@ const wchar_t* const kVoiceNames[] = { L"Sky  (af_sky)", L"Heart  (af_heart)", L
 const char* const kTriggers[] = { "on_demand", "gesture_wake" };
 const char* const kTables[] = { "all", "sessions", "episodes", "facts", "tasks_reminders", "tool_logs" };
 
-struct ModelInfo { const wchar_t* name; const wchar_t* path; bool required; };
+// `also`: a second file the model cannot work without.
+struct ModelInfo { const wchar_t* name; const wchar_t* path; bool required; const wchar_t* also = nullptr; };
 const ModelInfo kModels[] = {
     { L"Qwen3-4B Instruct (language)", L"models\\llm\\*.gguf", true },
     { L"Whisper small.en (speech to text)", L"models\\whisper\\*.bin", true },
     { L"Silero VAD (voice activity)", L"models\\vad\\*.onnx", true },
-    { L"Kokoro (text to speech)", L"models\\tts\\*.onnx", true },
+    { L"Kokoro (text to speech)", L"models\\tts\\*.onnx", true, L"models\\tts\\config.json" },
     { L"Kokoro voice embeddings", L"models\\tts\\voices*.bin", true },
     { L"VisionPsy2-850M (vision)", L"models\\visual\\VisionPsy2*.gguf", false },
     { L"VisionPsy2 projector (mmproj)", L"models\\visual\\mmproj*.gguf", false },
@@ -96,6 +97,11 @@ std::wstring Format(const wchar_t* fmt, double v) {
     return buf;
 }
 
+// As FileSizeMatching, but absent while the companion file is missing.
+long long ModelSize(const ModelInfo& m) {
+    return m.also && FileSizeMatching(m.also) < 0 ? -1 : FileSizeMatching(m.path);
+}
+
 D2D1_RECT_F Rect(float x, float y, float w, float h) { return D2D1::RectF(x, y, x + w, y + h); }
 
 } // namespace
@@ -113,7 +119,7 @@ SettingsWindow::~SettingsWindow() {
 
 bool SettingsWindow::AreRequiredModelsPresent() {
     for (const auto& m : kModels) {
-        if (m.required && FileSizeMatching(m.path) < 0) return false;
+        if (m.required && ModelSize(m) < 0) return false;
     }
     return true;
 }
@@ -269,11 +275,12 @@ void SettingsWindow::SaveEdits() {
 
 void SettingsWindow::ProbeModels() {
     model_sizes_.clear();
-    for (const auto& m : kModels) model_sizes_.push_back(FileSizeMatching(m.path));
+    for (const auto& m : kModels) model_sizes_.push_back(ModelSize(m));
 }
 
 void SettingsWindow::SwitchTab(int tab) {
     if (tab == 3) usage_ = SampleModelUsage();
+    if (tab == 4) gpu_ = QueryGpuTelemetry();
     active_tab_ = tab;
     drop_.id = 0;
     selecting_ = false;
@@ -441,11 +448,10 @@ void SettingsWindow::DrawLogList(const D2D1_RECT_F& list) {
 void SettingsWindow::StartDownload() {
     downloading_ = true;
     download_note_ = L"Downloading missing models. This can take several minutes.";
-    const bool skip_vision = cameras_.empty();
     HWND hwnd = hwnd_;
-    std::thread([hwnd, skip_vision]() {
+    // The vision models too, camera or not: ready for when one is plugged in, and for the screen.
+    std::thread([hwnd]() {
         std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\\download_models.ps1";
-        if (skip_vision) cmd += L" -SkipVision";
         STARTUPINFOW si{};
         si.cb = sizeof(si);
         PROCESS_INFORMATION pi{};
@@ -545,6 +551,7 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 Redraw();
             }
             SampleCpu();
+            if (active_tab_ == 4) gpu_ = QueryGpuTelemetry();
             if (active_tab_ == 4 || active_tab_ == 1) Redraw(); // load, RAM use, camera state
         }
         UpdatePreview();
@@ -562,7 +569,7 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     case kMsgDownloadDone:
         downloading_ = false;
         ProbeModels();
-        download_note_ = wParam == 0 ? L"Download finished."
+        download_note_ = wParam == 0 ? L"Download finished. Restart OS1E to load new models."
                                      : L"Download failed. Run scripts\\download_models.ps1 to see the error.";
         Redraw();
         return 0;
@@ -800,83 +807,83 @@ void SettingsWindow::DrawAudioPage() {
         return v;
     };
 
-    Card(72, 206, L"Devices");
-    Label(112, L"Microphone");
+    Card(72, 192, L"Devices");
+    Label(106, L"Microphone");
     std::vector<std::wstring> inputs = names(in_devices_);
     inputs.push_back(L"None (type instead)");
-    Select(1, 112, inputs, in_sel_, [this](int i) {
+    Select(1, 106, inputs, in_sel_, [this](int i) {
         in_sel_ = i;
         const std::wstring id = i > static_cast<int>(in_devices_.size()) ? L"none"
             : i > 0 ? in_devices_[i - 1].id : L"default";
         db_.SetSetting("audio.input_device_id", WideToUtf8(id));
         audio_.SetInputDevice(id);
     });
-    Label(152, L"Speaker");
-    Select(2, 152, names(out_devices_), out_sel_, [this](int i) {
+    Label(140, L"Speaker");
+    Select(2, 140, names(out_devices_), out_sel_, [this](int i) {
         out_sel_ = i;
         const std::wstring id = i > 0 ? out_devices_[i - 1].id : L"default";
         db_.SetSetting("audio.output_device_id", WideToUtf8(id));
         audio_.SetOutputDevice(id);
     });
-    Label(192, L"Microphone gain");
-    Slider(192, gain_, 0.0f, 2.0f, Format(L"%.0f%%", gain_ * 100.0), [this](float v) {
+    Label(174, L"Microphone gain");
+    Slider(174, gain_, 0.0f, 2.0f, Format(L"%.0f%%", gain_ * 100.0), [this](float v) {
         gain_ = v;
         audio_.SetInputGain(v);
     });
-    Label(232, L"Input level");
-    const D2D1_RECT_F meter = D2D1::RectF(field_x, 244, width_ - 46.0f, 252);
+    Label(208, L"Input level");
+    const D2D1_RECT_F meter = D2D1::RectF(field_x, 220, width_ - 46.0f, 228);
     Fill(meter, kHover, 4.0f);
     Fill(D2D1::RectF(meter.left, meter.top, meter.left + (meter.right - meter.left) * mic_level_, meter.bottom),
         kGood, 4.0f);
 
-    Card(286, 154, L"Listening & playback");
-    Label(314, L"Voice detection threshold", L"Higher ignores more background noise");
-    Slider(314, vad_, 0.1f, 0.9f, Format(L"%.2f", vad_), [this](float v) { vad_ = v; });
-    Label(345, L"Pause before reply", L"How long you may stop mid-sentence");
-    Slider(345, pause_, 500.0f, 2000.0f, Format(L"%.1f s", pause_ / 1000.0), [this](float v) {
+    Card(270, 226, L"Listening & playback");
+    Label(306, L"Voice detection threshold", L"Higher ignores more background noise");
+    Slider(306, vad_, 0.1f, 0.9f, Format(L"%.2f", vad_), [this](float v) { vad_ = v; });
+    Label(344, L"Pause before reply", L"How long you may stop mid-sentence");
+    Slider(344, pause_, 500.0f, 2000.0f, Format(L"%.1f s", pause_ / 1000.0), [this](float v) {
         pause_ = 100.0f * static_cast<int>(v / 100.0f + 0.5f);
     });
-    Label(376, L"Output volume");
-    Slider(376, volume_, 0.0f, 1.0f, Format(L"%.0f%%", volume_ * 100.0), [this](float v) {
+    Label(382, L"Output volume");
+    Slider(382, volume_, 0.0f, 1.0f, Format(L"%.0f%%", volume_ * 100.0), [this](float v) {
         volume_ = v;
         audio_.SetOutputVolume(v);
     });
-    Label(407, L"Voice interruption (barge-in)", aec_ ? L"Talk over OS1E to stop it" : L"Off while echo cancellation is off");
-    Toggle(407, barge_in_ && aec_, [this]() {
+    Label(420, L"Echo cancellation", L"Removes OS1E's own sound from the mic");
+    Toggle(420, aec_, [this]() {
+        aec_ = !aec_;
+        db_.SetSetting("audio.aec_enabled", aec_ ? "1" : "0");
+    });
+    Label(458, L"Voice interruption (barge-in)", aec_ ? L"Talk over OS1E to stop it" : L"Off while echo cancellation is off");
+    Toggle(458, barge_in_ && aec_, [this]() {
         if (!aec_) return;
         barge_in_ = !barge_in_;
         db_.SetSetting("audio.barge_in", barge_in_ ? "1" : "0");
     });
 
-    Card(448, 276, L"Voice & identity");
-    Label(486, L"Kokoro voice");
-    Select(3, 486, std::vector<std::wstring>(std::begin(kVoiceNames), std::end(kVoiceNames)), voice_sel_,
+    Card(502, 224, L"Voice & identity");
+    Label(538, L"Kokoro voice");
+    Select(3, 538, std::vector<std::wstring>(std::begin(kVoiceNames), std::end(kVoiceNames)), voice_sel_,
         [this](int i) {
             voice_sel_ = i;
             db_.SetSetting("tts.voice_id", kVoiceIds[i]);
         }, 130.0f);
-    Button(Rect(width_ - 166, 486, 120, 32), speech_.IsSpeaking() ? L"Stop" : L"Test Voice", true, true, [this]() {
+    Button(Rect(width_ - 166, 538, 120, 32), speech_.IsSpeaking() ? L"Stop" : L"Test Voice", true, true, [this]() {
         if (speech_.IsSpeaking()) speech_.Stop();
         else PlaySample();
     });
-    Label(520, L"Assistant name", L"Leave blank to follow the voice");
-    Field(edt_name_, D2D1::RectF(field_x, 520, width_ - 46.0f, 552));
-    Label(554, L"Echo cancellation & barge-in");
-    Toggle(554, aec_, [this]() {
-        aec_ = !aec_;
-        db_.SetSetting("audio.aec_enabled", aec_ ? "1" : "0");
-    });
-    Label(588, L"Speech speed");
-    Slider(588, speed_, 0.5f, 1.5f, Format(L"%.2fx", speed_), [this](float v) { speed_ = v; });
-    Label(622, L"Soft audio cues & volume");
-    Slider(622, cue_volume_, 0.0f, 1.0f, Format(L"%.0f%%", cue_volume_ * 100.0),
+    Label(575, L"Assistant name", L"Leave blank to follow the voice");
+    Field(edt_name_, D2D1::RectF(field_x, 575, width_ - 46.0f, 607));
+    Label(612, L"Speech speed");
+    Slider(612, speed_, 0.5f, 1.5f, Format(L"%.2fx", speed_), [this](float v) { speed_ = v; });
+    Label(648, L"Soft audio cues & volume");
+    Slider(648, cue_volume_, 0.0f, 1.0f, Format(L"%.0f%%", cue_volume_ * 100.0),
         [this](float v) { cue_volume_ = v; }, 62.0f);
-    Toggle(622, cues_, [this]() {
+    Toggle(648, cues_, [this]() {
         cues_ = !cues_;
         db_.SetSetting("audio.cues", cues_ ? "1" : "0");
     });
-    Label(656, L"Expressive speech", L"Gentle pauses, now and then a \"Well,\"");
-    Toggle(656, expressive_, [this]() {
+    Label(686, L"Expressive speech", L"Gentle pauses, now and then a \"Well,\"");
+    Toggle(686, expressive_, [this]() {
         expressive_ = !expressive_;
         db_.SetSetting("tts.expressive", expressive_ ? "1" : "0");
     });
@@ -994,6 +1001,11 @@ void SettingsWindow::RestoreSnapshot() {
     }
     std::string error;
     const bool ok = db_.Restore(file, error);
+    // Show, and apply, what the database holds now: the old values must not be written back over it.
+    // (Also when only the quotes file failed: the database has been replaced then.)
+    audio_.SetInputGain(db_.GetSettingFloat("audio.input_gain", 1.0f));
+    audio_.SetOutputVolume(db_.GetSettingFloat("audio.output_volume", 0.85f));
+    LoadState();
     MessageBoxW(hwnd_, ok ? L"Memory restored." : Utf8ToWide(error).c_str(), L"Memory",
         ok ? MB_ICONINFORMATION : MB_ICONERROR);
     RefreshMemoryList();
@@ -1142,9 +1154,11 @@ void SettingsWindow::DrawMemoryPage() {
 void SettingsWindow::DrawModelsPage() {
     Card(72, 224, L"Local models");
     float y = 104;
+    bool complete = true; // from the sizes ProbeModels() read: no disk access while painting
     for (const auto& m : kModels) {
         const size_t index = static_cast<size_t>(&m - &*std::begin(kModels));
         const long long size = index < model_sizes_.size() ? model_sizes_[index] : -1;
+        complete = complete && (!m.required || size >= 0);
         brush_->SetColor(D2D1::ColorF(size >= 0 ? kGood : (m.required ? kBad : kMuted)));
         rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(kLeft + 24, y + 12), 4, 4), brush_.Get());
         Text(m.name, Rect(kLeft + 40, y, 240, 24), f_body_.Get(), kText);
@@ -1162,7 +1176,7 @@ void SettingsWindow::DrawModelsPage() {
     Button(Rect(kLeft, 308, 220, 32), downloading_ ? L"Downloading…" : L"Download missing models", true,
         !downloading_, [this]() { StartDownload(); });
     const std::wstring note = !download_note_.empty() ? download_note_
-        : (AreRequiredModelsPresent() ? L"All required models are installed." : L"Some required models are missing.");
+        : (complete ? L"All required models are installed." : L"Some required models are missing.");
     Text(note, D2D1::RectF(kLeft + 234, 312, width_ - 28.0f, 336), f_small_.Get(), kMuted);
 
     // Windows counts memory per process, so models sharing one share a row.
