@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.25] - 2026-12-05
+### Changed
+- The lyrics switch on Settings > Screen is labelled Show lyrics.
+
 ## [0.3.24] - 2026-12-05
 ### Changed
 - Captions and song lyrics are switched independently (L key, "show lyrics" / "hide lyrics", Settings > Screen), and generating missing lyrics has its own switch.
@@ -754,3 +758,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 19:06] v0.3.22 (Changed) perf: load the voice model at startup
 - [2026-12-05 19:06] v0.3.23 (Changed) fix: AEC underrun counter ignores silence
 - [2026-12-05 19:16] v0.3.24 (Changed) feat: independent captions and lyrics switches
+- [2026-12-05 19:20] v0.3.25 (Changed) ui: label the lyrics switch Show lyrics

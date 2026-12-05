@@ -1326,7 +1326,7 @@ void SettingsWindow::DrawScreenPage() {
         db_.SetSetting("ui.captions", captions_ ? "1" : "0");
         speech_.SetCaptions(captions_);
     });
-    Label(340, L"Song lyrics", L"\"show lyrics\" / \"hide lyrics\"");
+    Label(340, L"Show lyrics", L"\"show lyrics\" / \"hide lyrics\"");
     Toggle(340, lyrics_shown_, [this]() {
         lyrics_shown_ = !lyrics_shown_;
         db_.SetSetting("ui.lyrics", lyrics_shown_ ? "1" : "0");
