@@ -25,6 +25,36 @@ inline bool HasWords(const std::string& text) {
     return false;
 }
 
+// "Hey Sky, what time is it?" -> true, rest "what time is it?". A bare "Hey Sky" gives an empty rest.
+// The name alone at the start ("Sky, ...") counts too.
+inline bool StripWakeWord(const std::string& heard, const std::string& name, std::string& rest) {
+    size_t at = 0;
+    auto word = [&](const std::string& text, size_t& from) { // next word, lower case
+        auto letter = [](unsigned char c) {
+            return c >= 128 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '\'';
+        };
+        while (from < text.size() && !letter(text[from])) ++from;
+        std::string out;
+        for (; from < text.size() && letter(text[from]); ++from) {
+            const char c = text[from];
+            out += c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
+        }
+        return out;
+    };
+    size_t next = at;
+    const std::string first = word(heard, next);
+    if (first == "hey" || first == "hi" || first == "ok" || first == "okay" || first == "hello") at = next;
+    size_t in_name = 0;
+    int words = 0;
+    for (std::string part = word(name, in_name); !part.empty(); part = word(name, in_name), ++words) {
+        if (word(heard, at) != part) return false;
+    }
+    if (!words) return false;
+    while (at < heard.size() && std::string(" ,.!?;:-").find(heard[at]) != std::string::npos) ++at;
+    rest = heard.substr(at);
+    return true;
+}
+
 // Microphone -> Silero VAD segmentation -> whisper-server (CUDA) transcript.
 // The one speech-to-text model, for listening and for lyrics.
 constexpr const wchar_t* kWhisperModel = L"models\\whisper\\ggml-large-v3-turbo-q5_0.bin";

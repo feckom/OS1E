@@ -244,6 +244,7 @@ void SettingsWindow::LoadState() {
     LoadLabels();
     aec_ = db_.GetSettingInt("audio.aec_enabled", 1) != 0;
     barge_in_ = db_.GetSettingInt("audio.barge_in", 1) != 0;
+    wake_word_ = db_.GetSettingInt("voice.wake_word", 0) != 0;
     vision_ = db_.GetSettingInt("vision.enabled", 1) != 0;
     think_ = db_.GetSettingInt("llm.think_mode", 0) != 0;
 
@@ -888,7 +889,12 @@ void SettingsWindow::DrawAudioPage() {
         else PlaySample();
     });
     Label(613, L"Assistant name", L"Leave blank to follow the voice");
-    Field(edt_name_, D2D1::RectF(field_x, 613, width_ - 46.0f, 645));
+    Field(edt_name_, D2D1::RectF(field_x, 613, width_ - 236.0f, 645));
+    Text(L"Say \"Hey ...\"", D2D1::RectF(width_ - 222.0f, 613, width_ - 96.0f, 645), f_body_.Get(), kText);
+    Toggle(613, wake_word_, [this]() {
+        wake_word_ = !wake_word_;
+        db_.SetSetting("voice.wake_word", wake_word_ ? "1" : "0");
+    });
     Label(650, L"Speech speed");
     Slider(650, speed_, 0.5f, 1.5f, Format(L"%.2fx", speed_), [this](float v) { speed_ = v; });
     Label(686, L"Soft audio cues & volume");

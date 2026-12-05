@@ -521,6 +521,12 @@ public:
         if (capture.state.rfind("downloading", 0) == 0) ShowStatus(capture.state, 1.0f);
         if (voice_mode_ && capture.segments > segments_cued_ && capture.state != "hearing speech") Cue(false, true);
         segments_cued_ = capture.segments;
+        // The follow-up window runs from the end of the reply, and not out in mid-sentence.
+        const ULONGLONG now = GetTickCount64();
+        if (brain_.IsBusy() || (speech_.IsSpeaking() && !ambient_speaking_) ||
+            (listener_.UserActive() && now < awake_until_.load())) awake_until_.store(now + 8000);
+        if (listener_.UserActive() && now < named_until_.load()) named_until_.store(now + 8000);
+        if (wake_cue_.exchange(false)) ShowStatus("Listening", 3.0f);
 
         POINT at{};
         GetCursorPos(&at);
@@ -628,6 +634,7 @@ public:
     }
 
     void StartListener() {
+        LoadWakeWord();
         listener_.SetBargeIn(VoiceBargeIn(), db_.GetSettingInt("audio.post_tts_cooldown_ms", 150));
         listener_.Start({
             // Only audible speech: while OS1E is still thinking, the user can simply go on.
@@ -640,7 +647,9 @@ public:
                 return std::sqrt(sum / 128.0f);
             },
             [this] { StopReply(); },
-            [this](const std::string& text) {
+            [this](const std::string& said) {
+                std::string text = said;
+                if (!PassWakeWord(text)) return;
                 // Under the lock, so the input is registered before any frame can show its reply.
                 std::lock_guard<std::mutex> lock(note_mutex_);
                 heard_text_ = text;
@@ -655,8 +664,43 @@ public:
             },
             [this] { return music_.OutputRms(); },
             [this] { return echo_.Active(); },
-            [this](const std::string& sound) { PostNote(heard_sound_, sound); } },
+            [this](const std::string& sound) {
+                if (!wake_on_.load() || !music_.IsPlaying()) PostNote(heard_sound_, sound);
+            } },
             db_.GetSettingFloat("vad.threshold", 0.5f), db_.GetSettingInt("vad.trailing_silence_ms", 600));
+    }
+
+    // Listener thread. With the wake word on, speech needs "Hey <name>"; for a few seconds after an
+    // exchange the name may be left out, but never while music plays. False: not meant for OS1E.
+    bool PassWakeWord(std::string& text) {
+        if (!wake_on_.load()) return true;
+        std::string name, rest;
+        {
+            std::lock_guard<std::mutex> lock(voice_mutex_);
+            name = wake_name_;
+        }
+        const ULONGLONG now = GetTickCount64();
+        if (StripWakeWord(text, name, rest)) {
+            if (rest.empty()) { // just the name: the request follows
+                named_until_.store(now + 8000);
+                wake_cue_.store(true);
+                return false;
+            }
+            text = rest;
+        } else if (now >= named_until_.load() && (music_.IsPlaying() || now >= awake_until_.load())) {
+            Trace("STT", "ignored, no wake word: " + text);
+            return false;
+        }
+        named_until_.store(0);
+        awake_until_.store(now + 8000);
+        return true;
+    }
+
+    void LoadWakeWord() {
+        wake_on_.store(db_.GetSettingInt("voice.wake_word", 0) != 0);
+        const std::string name = db_.GetActiveAssistantName();
+        std::lock_guard<std::mutex> lock(voice_mutex_);
+        wake_name_ = name;
     }
 
     void SendTyped() {
@@ -840,6 +884,7 @@ public:
                 LoadCaptions();
                 LoadAmbience();
                 LoadVoice();
+                LoadWakeWord();
                 ApplyOutputDevice();
                 echo_.SetEnabled(db_.GetSettingInt("audio.aec_enabled", 1) != 0);
                 listener_.SetBargeIn(VoiceBargeIn(), db_.GetSettingInt("audio.post_tts_cooldown_ms", 150));
@@ -1708,6 +1753,9 @@ private:
     CuePlayer cue_player_;
     float cue_volume_ = 0.7f;
     std::mutex note_mutex_;
+    std::atomic<bool> wake_on_{ false }, wake_cue_{ false };
+    std::atomic<ULONGLONG> awake_until_{ 0 }, named_until_{ 0 };
+    std::string wake_name_; // under voice_mutex_
     std::string heard_text_, heard_sound_, shown_title_, caption_, overlay_request_;
     unsigned long long heard_turn_ = 0; // under note_mutex_
     std::atomic<unsigned long long> reply_turn_{ 0 };

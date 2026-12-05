@@ -15,6 +15,8 @@ Commands (voice or typed): "Note: ...", "Remind me to ..." (stored as tasks; no 
 "Shuffle on|off", "Repeat on|off" (the whole music folder), "Show captions" / "Hide captions" (same as `T`), "Show lyrics" / "Hide lyrics" (same as `L`). "Back up memory" saves the database and quotes as a .zip in `memory/snapshots/`; Settings > Memory >
 Restore snapshot brings one back (the present memory is saved first). Forgetting something does not remove it from
 older snapshots.
+Wake word (Settings > Audio, off by default): say "Hey <assistant name>", e.g. "Hey Sky, next". After a
+reply you can go on for 8 seconds without it, except while music plays.
 Press `H` (Ctrl+H while typing) for the full list of shortcuts and commands; it comes from `src/commands.h`.
 The screen is terracotta. From 20:00 to 05:59 it dims after 90 seconds without activity
 (Settings > Screen > Dim sooner at night).

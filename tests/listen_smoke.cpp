@@ -20,6 +20,15 @@ int main() {
         return 1;
     }
 
+    std::string rest;
+    if (!os1e::StripWakeWord("Hey, Sky. What time is it?", "Sky", rest) || rest != "What time is it?" ||
+        !os1e::StripWakeWord("Sky, next", "Sky", rest) || rest != "next" ||
+        !os1e::StripWakeWord("Hey Sky.", "Sky", rest) || !rest.empty() ||
+        os1e::StripWakeWord("The sky is blue", "Sky", rest) || os1e::StripWakeWord("Skyfall", "Sky", rest)) {
+        puts("FAIL wake word");
+        return 1;
+    }
+
     auto run = [&](bool speaking, float output_rms, float mic_scale, bool transcribe) {
         os1e::Listener listener;
         int interrupts = 0;

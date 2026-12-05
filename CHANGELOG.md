@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.31] - 2026-12-05
+### Changed
+- Optional wake word "Hey <assistant name>" (Settings > Audio).
+
 ## [0.3.30] - 2026-12-05
 ### Changed
 - Speech to text and lyrics use Whisper large-v3-turbo; the app downloads it when it is missing.
@@ -784,3 +788,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 19:33] v0.3.28 (Changed) feat: remember shuffle and repeat
 - [2026-12-05 19:41] v0.3.29 (Changed) fix: repeat and shuffle cover the whole music folder
 - [2026-12-05 21:12] v0.3.30 (Changed) feat: Whisper large-v3-turbo, downloaded automatically
+- [2026-12-05 21:15] v0.3.31 (Changed) feat: optional wake word Hey <assistant name>

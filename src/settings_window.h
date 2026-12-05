@@ -146,6 +146,7 @@ private:
     float cue_volume_ = 0.7f;
     float music_volume_ = 1.0f;
     float pause_ = 900.0f, vad_ = 0.5f, gain_ = 1.0f, volume_ = 0.85f, speed_ = 1.0f, turns_ = 14.0f, retention_ = 0.0f, mic_level_ = 0.0f;
+    bool wake_word_ = false;
     bool barge_in_ = true, aec_ = true, vision_ = true, think_ = false, auto_facts_ = true, expressive_ = false;
     bool screen_[3] = {};
     bool cues_ = false, ambient_dim_ = true, night_dim_ = true, ambient_quotes_ = false;
