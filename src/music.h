@@ -40,12 +40,12 @@ public:
         position = position_;
         return true;
     }
-    void SetModes(bool shuffle, bool repeat_one) { // the stored choice, set before anything plays
+    void SetModes(bool shuffle, bool repeat) { // the stored choice, set before anything plays
         shuffle_.store(shuffle);
-        repeat_one_.store(repeat_one);
+        repeat_.store(repeat);
     }
     bool ShuffleOn() const { return shuffle_.load(); }
-    bool RepeatOne() const { return repeat_one_.load(); }
+    bool RepeatOn() const { return repeat_.load(); }
     float OutputRms() const { return rms_.load(); } // level being played, after gain
     std::string StatusText();
     bool IsPlaying() {
@@ -71,7 +71,7 @@ private:
     size_t index_ = 0;
     double position_ = 0.0, duration_ = 0.0, seek_to_ = -1.0; // seconds in the current track
     bool playing_ = false, paused_ = false;
-    std::atomic<bool> shuffle_{ true }, repeat_one_{ false };
+    std::atomic<bool> shuffle_{ true }, repeat_{ true }; // both cover the whole folder
     std::atomic<unsigned> change_{ 0 }; // bumped when the current track must be reopened
     std::atomic<bool> quit_{ false }, reopen_{ false };
     std::atomic<float> rms_{ 0.0f }, gain_{ 1.0f };

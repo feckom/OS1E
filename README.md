@@ -12,7 +12,7 @@ Local English voice assistant for Windows 11 (NVIDIA GPU with 8 GB VRAM or more)
 
 Commands (voice or typed): "Note: ...", "Remind me to ..." (stored as tasks; no alarm is raised),
 "Quiet for 20 minutes",
-"Shuffle on|off", "Repeat one on|off", "Show captions" / "Hide captions" (same as `T`), "Show lyrics" / "Hide lyrics" (same as `L`). "Back up memory" saves the database and quotes as a .zip in `memory/snapshots/`; Settings > Memory >
+"Shuffle on|off", "Repeat on|off" (the whole music folder), "Show captions" / "Hide captions" (same as `T`), "Show lyrics" / "Hide lyrics" (same as `L`). "Back up memory" saves the database and quotes as a .zip in `memory/snapshots/`; Settings > Memory >
 Restore snapshot brings one back (the present memory is saved first). Forgetting something does not remove it from
 older snapshots.
 Press `H` (Ctrl+H while typing) for the full list of shortcuts and commands; it comes from `src/commands.h`.

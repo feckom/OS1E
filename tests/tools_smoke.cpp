@@ -106,7 +106,7 @@ int main() {
               ParseCommand("It was quiet for 20 minutes").kind == Command::None, "quiet phrases");
         Check(IsNight(20) && IsNight(23) && IsNight(0) && IsNight(5) && !IsNight(6) && !IsNight(19) &&
               ParseCommand("night mode").kind == Command::None, "night hours, no voice command");
-        Check(ParseCommand("Turn shuffle off").text == "shuffle_off" && ParseCommand("repeat one on").text == "repeat_on",
+        Check(ParseCommand("Turn shuffle off").text == "shuffle_off" && ParseCommand("repeat on").text == "repeat_on",
             "shuffle and repeat phrases");
         db.SetSetting("ui.theme", "focus");
         {

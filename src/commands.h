@@ -97,8 +97,8 @@ inline const std::vector<Phrase>& Phrases() {
         { "Music", C::Volume, "", "music volume #%|set music volume to #", 1, "music volume" },
         { "Music", C::Music, "shuffle_on", "shuffle on|on shuffle", 1, "shuffle" },
         { "Music", C::Music, "shuffle_off", "shuffle off|off shuffle", 1, "shuffle" },
-        { "Music", C::Music, "repeat_on", "repeat on|repeat one|repeat one on|on repeat one", 2, "repeat one track" },
-        { "Music", C::Music, "repeat_off", "repeat off|repeat one off|off repeat one", 1, "repeat one track" },
+        { "Music", C::Music, "repeat_on", "repeat on|on repeat", 1, "repeat the folder" },
+        { "Music", C::Music, "repeat_off", "repeat off|off repeat", 1, "repeat the folder" },
 
         { "Tasks, Notes & Backup", C::Note, "", "note: …|note, …|note - …|take a note: …|take a note, …|take a note that …", 1, "save a note" },
         { "Tasks, Notes & Backup", C::Reminder, "", "remind me to …", 1, "save a reminder (no alarm)" },

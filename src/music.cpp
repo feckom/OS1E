@@ -167,6 +167,9 @@ void MusicPlayer::Reorder() {
     const std::wstring current = playlist_[index_].path;
     if (shuffle_.load()) {
         std::shuffle(playlist_.begin(), playlist_.end(), Random());
+        for (size_t i = 0; i < playlist_.size(); ++i) {
+            if (playlist_[i].path == current) std::swap(playlist_[0], playlist_[i]);
+        }
     } else {
         std::sort(playlist_.begin(), playlist_.end(), [](const Track& a, const Track& b) { return a.path < b.path; });
     }
@@ -203,17 +206,15 @@ bool MusicPlayer::Control(const std::string& action, const std::string& query, s
             return false;
         }
         std::sort(tracks.begin(), tracks.end(), [](const Track& a, const Track& b) { return a.path < b.path; });
-        if (shuffle_.load()) std::shuffle(tracks.begin(), tracks.end(), Random());
-        // The rest of the folder follows the requested tracks, so that "next" moves on.
-        std::vector<Track> rest;
-        for (const Track& t : all) {
-            if (std::none_of(tracks.begin(), tracks.end(), [&](const Track& m) { return m.path == t.path; })) rest.push_back(t);
-        }
-        std::sort(rest.begin(), rest.end(), [](const Track& a, const Track& b) { return a.path < b.path; });
-        if (shuffle_.load()) std::shuffle(rest.begin(), rest.end(), Random());
-        tracks.insert(tracks.end(), rest.begin(), rest.end());
-        playlist_ = std::move(tracks);
+        const size_t pick = shuffle_.load() ? std::uniform_int_distribution<size_t>(0, tracks.size() - 1)(Random()) : 0;
+        const std::wstring first = tracks[pick].path; // one of the requested tracks
+        playlist_ = all;
+        std::sort(playlist_.begin(), playlist_.end(), [](const Track& a, const Track& b) { return a.path < b.path; });
         index_ = 0;
+        for (size_t i = 0; i < playlist_.size(); ++i) {
+            if (playlist_[i].path == first) index_ = i;
+        }
+        if (shuffle_.load()) Reorder();
         playing_ = true;
         paused_ = false;
         ++change_;
@@ -223,8 +224,8 @@ bool MusicPlayer::Control(const std::string& action, const std::string& query, s
         Reorder();
         out = shuffle_.load() ? "Shuffle is on." : "Shuffle is off.";
     } else if (action == "repeat_on" || action == "repeat_off") {
-        repeat_one_.store(action == "repeat_on");
-        out = repeat_one_.load() ? "Repeat one is on." : "Repeat one is off.";
+        repeat_.store(action == "repeat_on");
+        out = repeat_.load() ? "Repeat is on." : "Repeat is off.";
     } else if (action == "status") {
         const size_t count = found.size();
         if (!count) out = "empty: there are no audio files in the music folder.";
@@ -259,8 +260,8 @@ bool MusicPlayer::Control(const std::string& action, const std::string& query, s
 
 std::string MusicPlayer::StatusText() {
     std::lock_guard<std::mutex> lock(mutex_);
-    const std::string modes = std::string(", shuffle ") + (shuffle_.load() ? "on" : "off") + ", repeat one " +
-        (repeat_one_.load() ? "on" : "off");
+    const std::string modes = std::string(", shuffle ") + (shuffle_.load() ? "on" : "off") + ", repeat " +
+        (repeat_.load() ? "on" : "off");
     if (!playing_) return "stopped" + modes;
     const std::wstring& path = playlist_[index_].path;
     return (paused_ ? "paused " : "playing ") + Utf8(path.substr(path.find_last_of(L'\\') + 1)) + "  (gain " +
@@ -390,7 +391,8 @@ void MusicPlayer::ThreadProc() {
                 std::lock_guard<std::mutex> lock(mutex_);
                 if (change == change_.load() && playing_) {
                     if (!decoded && ++failures >= static_cast<int>(playlist_.size())) playing_ = false; // nothing decodes
-                    else if (!decoded || !repeat_one_.load()) index_ = (index_ + 1) % playlist_.size();
+                    else if (decoded && !repeat_.load() && index_ + 1 >= playlist_.size()) playing_ = false; // folder done
+                    else index_ = (index_ + 1) % playlist_.size();
                     ++change_;
                 }
             }

@@ -72,8 +72,8 @@ int main() {
     }
     Check(player.Control("stop", "", out) && player.StatusText().rfind("stopped", 0) == 0, "stop");
     Check(player.Control("shuffle_off", "", out) && !player.ShuffleOn() && player.Control("repeat_on", "", out) &&
-          player.RepeatOne(), "shuffle and repeat toggles");
-    Check(player.Control("play", "calm", out), "play with repeat one");
+          player.RepeatOn(), "shuffle and repeat toggles");
+    Check(player.Control("play", "calm", out), "play with repeat on");
     Sleep(4500); // longer than the test tone
     Check(player.StatusText().find("calm_test_tone.wav") != std::string::npos, "status names the file");
     player.Shutdown();
