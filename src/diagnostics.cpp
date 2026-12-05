@@ -150,7 +150,7 @@ void LogStartupSnapshot(Database& db) {
     const int aec = db.GetSettingInt("audio.aec_enabled", 1);
     Trace("AUDIO", "echo_cancellation=" + std::to_string(aec) + " barge_in=" + std::to_string(aec && db.GetSettingInt("audio.barge_in", 1)) +
         " vad_threshold=" + db.GetSetting("vad.threshold", "0.5") + " pause_before_reply_ms=" +
-        db.GetSetting("vad.trailing_silence_ms", "900") + " mic_gain=" + db.GetSetting("audio.input_gain", "1.0") +
+        db.GetSetting("vad.trailing_silence_ms", "600") + " mic_gain=" + db.GetSetting("audio.input_gain", "1.0") +
         " output_volume=" + db.GetSetting("audio.output_volume", "0.85") + " audio_cues=" +
         db.GetSetting("audio.cues", "0"));
     AudioDevices(eCapture, db.GetSetting("audio.input_device_id", "default"));

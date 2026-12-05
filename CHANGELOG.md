@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.98] - 2026-12-05
+### Changed
+- The pause that ends an utterance is 600 ms instead of 900 ms.
+
 ## [0.2.97] - 2026-12-05
 ### Changed
 - Versioning: after x.y.99 comes x.(y+1).0.
@@ -619,3 +623,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 11:45] v0.2.95 (Changed) ui: microphone line another 40 percent shorter
 - [2026-12-05 17:43] v0.2.96 (Fixed) fix: slower replies on older hardware (LLM, Whisper and vision flags, own lyrics Whisper, 150 ms cooldown)
 - [2026-12-05 18:12] v0.2.97 (Changed) chore: version rolls over to the next minor after .99
+- [2026-12-05 18:13] v0.2.98 (Changed) perf: 600 ms end-of-speech pause

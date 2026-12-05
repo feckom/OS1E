@@ -154,6 +154,11 @@ UPDATE settings SET setting_value = '150' WHERE setting_key = 'audio.post_tts_co
     AND NOT EXISTS (SELECT 1 FROM settings WHERE setting_key = 'migration.cooldown_150');
 INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES ('migration.cooldown_150', '1');
 
+-- Existing databases move from the old 900 ms pause default once.
+UPDATE settings SET setting_value = '600' WHERE setting_key = 'vad.trailing_silence_ms' AND setting_value = '900'
+    AND NOT EXISTS (SELECT 1 FROM settings WHERE setting_key = 'migration.silence_600');
+INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES ('migration.silence_600', '1');
+
 -- Default OS1E Settings
 INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('window.width', '760'),
@@ -171,7 +176,7 @@ INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('audio.post_tts_cooldown_ms', '150'),
     ('ui.captions', '0'),
     ('vad.threshold', '0.50'),
-    ('vad.trailing_silence_ms', '900'),
+    ('vad.trailing_silence_ms', '600'),
     ('tts.voice_id', 'af_sky'),
     ('tts.speed', '1.0'),
     ('tts.expressive', '0'),

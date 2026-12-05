@@ -219,7 +219,7 @@ void SettingsWindow::LoadState() {
     }
 
     vad_ = db_.GetSettingFloat("vad.threshold", 0.5f);
-    pause_ = static_cast<float>(db_.GetSettingInt("vad.trailing_silence_ms", 900));
+    pause_ = static_cast<float>(db_.GetSettingInt("vad.trailing_silence_ms", 600));
     gain_ = db_.GetSettingFloat("audio.input_gain", 1.0f);
     volume_ = db_.GetSettingFloat("audio.output_volume", 0.85f);
     speed_ = db_.GetSettingFloat("tts.speed", 1.0f);

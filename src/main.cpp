@@ -187,7 +187,7 @@ public:
             return ok;
         };
         if (!db_.GetSettingInt("vad.pause_migrated", 0)) {
-            if (db_.GetSettingInt("vad.trailing_silence_ms", 500) == 500) db_.SetSetting("vad.trailing_silence_ms", "900");
+            if (db_.GetSettingInt("vad.trailing_silence_ms", 500) == 500) db_.SetSetting("vad.trailing_silence_ms", "600");
             db_.SetSetting("vad.pause_migrated", "1");
         }
         LoadVoice();
@@ -639,7 +639,7 @@ public:
             [this] { return music_.OutputRms(); },
             [this] { return echo_.Active(); },
             [this](const std::string& sound) { PostNote(heard_sound_, sound); } },
-            db_.GetSettingFloat("vad.threshold", 0.5f), db_.GetSettingInt("vad.trailing_silence_ms", 900));
+            db_.GetSettingFloat("vad.threshold", 0.5f), db_.GetSettingInt("vad.trailing_silence_ms", 600));
     }
 
     void SendTyped() {
@@ -827,7 +827,7 @@ public:
                 echo_.SetEnabled(db_.GetSettingInt("audio.aec_enabled", 1) != 0);
                 listener_.SetBargeIn(VoiceBargeIn(), db_.GetSettingInt("audio.post_tts_cooldown_ms", 150));
                 listener_.Configure(db_.GetSettingFloat("vad.threshold", 0.5f),
-                    db_.GetSettingInt("vad.trailing_silence_ms", 900));
+                    db_.GetSettingInt("vad.trailing_silence_ms", 600));
             }
             UpdateScreenWeather(dt); // real time, before the animation clamp
             if (dt > 0.05f) dt = 0.05f;
