@@ -128,6 +128,7 @@ private:
     Microsoft::WRL::ComPtr<IDWriteFactory> dwrite_;
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> rt_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> f_side_, f_side_on_; // side tabs
     Microsoft::WRL::ComPtr<IDWriteTextFormat> f_title_, f_head_, f_body_, f_small_;
 
     std::vector<Hit> hits_;

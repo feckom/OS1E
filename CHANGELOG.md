@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.15] - 2026-12-05
+### Changed
+- Larger text in the Settings side panel.
+
 ## [0.3.14] - 2026-12-05
 ### Changed
 - "Play music" and more ways of asking for the next track work directly; a tool call written as plain text is run instead of read aloud.
@@ -704,3 +708,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 18:38] v0.3.12 (Changed) fix: back to Whisper small.en for speech recognition
 - [2026-12-05 18:42] v0.3.13 (Changed) build: compile in parallel with /MP
 - [2026-12-05 18:43] v0.3.14 (Changed) fix: run tool calls written as text, direct play and next commands
+- [2026-12-05 18:44] v0.3.15 (Changed) ui: larger text in the Settings side panel
