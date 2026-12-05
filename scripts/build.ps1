@@ -56,7 +56,7 @@ if (-not (Test-Path $SqliteObj)) {
 $WebRtc = Join-Path $BinDir "webrtc-apm"
 $WebRtcInc = "/I`"$WebRtc\src`" /I`"$WebRtc\src\third_party\abseil-cpp`" /DWEBRTC_WIN"
 $WebRtcLib = Join-Path $WebRtc "lib\audio_processing.lib"
-$Common = "$WebRtcInc /nologo /utf-8 /std:c++17 /O2 /MD /EHsc /DUNICODE /D_UNICODE /DNOMINMAX /I`"$Sqlite`" /I`"$OrtInc`" /I`"$Build`" /I`"$Root\src`" /Fo`"$Build\\`""
+$Common = "$WebRtcInc /nologo /MP /utf-8 /std:c++17 /O2 /MD /EHsc /DUNICODE /D_UNICODE /DNOMINMAX /I`"$Sqlite`" /I`"$OrtInc`" /I`"$Build`" /I`"$Root\src`" /Fo`"$Build\\`""
 $Libs = "`"$WebRtcLib`" `"$SqliteObj`" `"$OrtLib\onnxruntime.lib`" ole32.lib user32.lib gdi32.lib winmm.lib"
 $Res = Join-Path $Build "os1e.res"
 # A running instance locks the exe; Windows still allows renaming it out of the way.
