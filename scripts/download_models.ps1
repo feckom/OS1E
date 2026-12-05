@@ -52,6 +52,12 @@ Download-Resumable `
     -DestPath (Join-Path $Root "models\whisper\ggml-small.en-q5_1.bin") `
     -Label "Whisper Small EN Q5_1 (ggml-small.en-q5_1.bin)"
 
+# Smaller Whisper, used for speech on cards below 10 GB
+Download-Resumable `
+    -Url "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin" `
+    -DestPath (Join-Path $Root "models\whisper\ggml-base.en.bin") `
+    -Label "Whisper Base EN (ggml-base.en.bin)"
+
 # 3. Kokoro TTS ONNX + Voices
 Download-Resumable `
     -Url "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx" `
