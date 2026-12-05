@@ -1,5 +1,6 @@
 #pragma once
 
+#include "beat.h"
 #include <atomic>
 #include <functional>
 #include <mutex>
@@ -47,6 +48,10 @@ public:
     bool ShuffleOn() const { return shuffle_.load(); }
     bool RepeatOn() const { return repeat_.load(); }
     float OutputRms() const { return rms_.load(); } // level being played, after gain
+    BeatLevels Beats() { // of the music itself, whatever the volume
+        std::lock_guard<std::mutex> lock(mutex_);
+        return playing_ && !paused_ ? beats_ : BeatLevels{};
+    }
     std::string StatusText();
     bool IsPlaying() {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -67,6 +72,7 @@ private:
 
     std::mutex mutex_; // playlist, index, state
     std::vector<Track> playlist_;
+    BeatLevels beats_;
     void Reorder(); // mutex_ held; keeps the current track
     size_t index_ = 0;
     double position_ = 0.0, duration_ = 0.0, seek_to_ = -1.0; // seconds in the current track

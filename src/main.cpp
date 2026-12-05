@@ -1445,6 +1445,7 @@ private:
             visual_source_ = L"idle";
         }
         out_amp_ += (target_out - out_amp_) * (std::min)(1.0f, dt * 14.0f);
+        UpdateDance(dt);
         TakeNotes(dt);
         UpdateAmbience(dt, input);
         std::wstring track;
@@ -1479,6 +1480,23 @@ private:
         const bool looking = show_debug_ || (settings_win_ && settings_win_->IsVisible());
         const float shown = (awaiting_user_ ? looking : quiet_for_ < 3.0f) ? 1.0f : 0.0f;
         chrome_ += (shown - chrome_) * (std::min)(1.0f, dt * (shown > chrome_ ? 14.0f : 4.0f));
+    }
+
+    // The top wave's music moves: fast attack, slower release, all fading out with the music.
+    void UpdateDance(float dt) {
+        const bool music = std::wstring(visual_source_) == L"music";
+        const BeatLevels now = music ? music_.Beats() : BeatLevels{};
+        auto follow = [dt](float& value, float target) {
+            value += (target - value) * (std::min)(1.0f, dt * (target > value ? 30.0f : 9.0f));
+        };
+        follow(bass_, now.bass);
+        follow(voice_, now.voice);
+        follow(high_, now.high);
+        follow(pulse_, now.pulse);
+        dance_ += ((music ? 1.0f : 0.0f) - dance_) * (std::min)(1.0f, dt * 3.0f);
+        if (now.bpm > 0.0f) tempo_ += (now.bpm - tempo_) * (std::min)(1.0f, dt * 1.5f);
+        beats_turned_ = std::fmod(beats_turned_ + dt * tempo_ / 60.0f, 8.0f); // in beats
+        jitter_ = std::fmod(jitter_ + dt * 38.0f, 6.2831853f);
     }
 
     // Visualizer-coloured text on the app background between the two bands, one sentence at a time.
@@ -1553,12 +1571,20 @@ private:
         const float out_cy = h * 0.40f;
         const float breath = 0.18f + (0.05f + 0.05f * dim_) * std::sin(breath_phase_) + out_amp_ * 0.85f +
             // A brief ripple for laughter.
-            (laugh_left_ > 0.0f ? 0.16f * (laugh_left_ / 1.6f) * std::sin(laugh_left_ * 18.0f) : 0.0f);
+            (laugh_left_ > 0.0f ? 0.16f * (laugh_left_ / 1.6f) * std::sin(laugh_left_ * 18.0f) : 0.0f) +
+            dance_ * (0.35f * bass_ + 0.3f * pulse_ - 0.2f);
+        // With music: the loops turn half a round per beat, the figure sways over four beats and
+        // swells on each one.
+        const float turn = beats_turned_ * 3.1415927f;
+        const float sway = dance_ * 0.12f * std::sin(beats_turned_ * 1.5707963f);
+        const float sway_cos = std::cos(sway), sway_sin = std::sin(sway);
+        const float wide = w * 0.14f * (1.0f + dance_ * (0.14f * pulse_ + 0.05f * bass_));
 
         for (int layer = 0; layer < 3; ++layer) {
             float alpha = (layer == 0) ? 0.92f : (layer == 1 ? 0.38f : 0.16f);
             float stroke_w = (layer == 0) ? 2.2f : (layer == 1 ? 4.5f : 8.0f);
-            float phase = wave_time_ * (1.8f + layer * 0.35f) + layer * 0.6f;
+            stroke_w *= 1.0f + dance_ * (0.7f * pulse_ + 0.3f * bass_);
+            float phase = wave_time_ * (1.8f + layer * 0.35f) + layer * 0.6f + dance_ * turn * (1.0f + layer * 0.25f);
 
             brush_->SetColor(Ink(alpha));
 
@@ -1569,9 +1595,17 @@ private:
                 const int steps = 160;
                 for (int i = 0; i <= steps; ++i) {
                     float t = (static_cast<float>(i) / steps) * 6.2831853f;
-                    float x = out_cx + std::sin(t) * (w * 0.14f);
+                    float x = out_cx + std::sin(t) * wide;
                     float y = out_cy + std::sin(2.0f * t + phase) * (h * 0.11f * breath)
                         + std::cos(3.0f * t - phase * 0.7f) * (h * 0.03f * breath);
+                    if (dance_ > 0.01f) {
+                        // Voice ripples the line, treble makes it vibrate.
+                        y += dance_ * h * (0.022f * voice_ * std::sin(7.0f * t + phase * 2.0f)
+                            + 0.011f * high_ * std::sin(31.0f * t + jitter_ + layer));
+                        const float dx = x - out_cx, dy = y - out_cy;
+                        x = out_cx + dx * sway_cos - dy * sway_sin;
+                        y = out_cy + dx * sway_sin + dy * sway_cos;
+                    }
                     if (morph_age_ < kMorphSeconds) {
                         const MorphPoint p = MorphAt(morph_, t, morph_age_, { x - out_cx, y - out_cy }, w * 0.14f);
                         x = out_cx + p.x;
@@ -1741,6 +1775,8 @@ private:
 
     float time_sec_ = 0.0f;
     float wave_time_ = 0.0f, breath_phase_ = 0.0f;
+    float bass_ = 0.0f, voice_ = 0.0f, high_ = 0.0f, pulse_ = 0.0f, dance_ = 0.0f;
+    float tempo_ = 100.0f, beats_turned_ = 0.0f, jitter_ = 0.0f;
     bool night_dim_ = true;
     bool cues_ = false, ambient_dim_ = true, ambient_quotes_ = false;
     bool ambient_speaking_ = false;

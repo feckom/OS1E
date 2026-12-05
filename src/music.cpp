@@ -284,7 +284,8 @@ void MusicPlayer::ThreadProc() {
         float gain = 1.0f;
         ULONGLONG hold_until = 0;
 
-        while (!quit_.load()) {
+        BeatAnalyzer analyzer;
+    while (!quit_.load()) {
             std::wstring path;
             bool active = false;
             unsigned change = 0;
@@ -366,7 +367,9 @@ void MusicPlayer::ThreadProc() {
                     float* out = reinterpret_cast<float*>(data);
                     const float volume = volume_();
                     float energy = 0.0f;
+                    bool analysed = false;
                     for (UINT32 f = 0; f < take; ++f) {
+                        analysed = analyzer.Add((pcm[0] + pcm[1]) * 0.5f) || analysed;
                         gain = gain > target ? (std::max)(target, gain - down) : (std::min)(target, gain + up);
                         for (UINT32 c = 0; c < kChannels; ++c) {
                             const float s = pcm.front() * gain * volume;
@@ -380,6 +383,7 @@ void MusicPlayer::ThreadProc() {
                     gain_.store(gain);
                     failures = 0;
                     std::lock_guard<std::mutex> lock(mutex_);
+                    if (analysed) beats_ = analyzer.Levels();
                     if (seek_to_ < 0.0 && change == change_.load()) position_ += static_cast<double>(take) / kRate;
                 } else {
                     client.Reset(); // reopen on the next pass

@@ -27,6 +27,15 @@ static void WriteTone(const char* path) {
 #include "../src/cue_player.h"
 
 int main() {
+    {
+        os1e::BeatAnalyzer analyzer; // a 60 Hz kick twice a second is 120 BPM
+        for (int i = 0; i < 48000 * 8; ++i) {
+            const int at = i % 24000;
+            analyzer.Add(at < 4800 ? 0.8f * std::sin(at * 0.007854f) * (1.0f - at / 4800.0f) : 0.0f);
+        }
+        const float bpm = analyzer.Levels().bpm;
+        Check(bpm > 114.0f && bpm < 126.0f, "beat tempo");
+    }
     CreateDirectoryA(".cache\\music_test", nullptr);
     DeleteFileA(".cache\\music_test\\calm_test_tone.wav");
     DeleteFileA(".cache\\music_test\\grimes_test_tone.wav");
