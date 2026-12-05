@@ -214,7 +214,6 @@ void WasapiAudioEngine::CaptureThreadProc() {
                 if (flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) qpc = 0;
                 if (!muted && processor_) processor_(mono_buf, qpc);
                 if (!mono_buf.empty()) {
-                    mic_ring_buf_.clear(); // only the UI peeks at it; without this it fills up and stalls
                     mic_ring_buf_.write(mono_buf.data(), mono_buf.size());
                     if (sink_) sink_(mono_buf.data(), mono_buf.size());
                     double sum_sq = 0.0; // after gain and echo cancellation

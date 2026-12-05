@@ -230,8 +230,10 @@ void Lyrics::WorkerProc() {
         bool ok = Transcribe(track, lrc);
         const std::wstring path = LrcPath(track), part = path + L".tmp";
         if (ok && NeedsLyrics(track)) { // never replace a file the user put there meanwhile
-            std::ofstream(part.c_str(), std::ios::binary) << lrc;
-            ok = MoveFileExW(part.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+            std::ofstream out(part.c_str(), std::ios::binary);
+            out << lrc;
+            out.close(); // flush errors, such as a full disk, show up here
+            ok = !out.fail() && MoveFileExW(part.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
             if (!ok) DeleteFileW(part.c_str());
         }
         bool more;

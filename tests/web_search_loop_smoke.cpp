@@ -81,6 +81,13 @@ static void TestContinue() {
     brain.Continue("hello", merged);
     Settle(brain);
     Check(!merged, "a stopped request is not continued");
+    db.ClearMemory(true, false, false, false);
+    Check(db.Run("INSERT INTO episodes (session_id, role, transcript) VALUES (?1, 'user', 'x');", { db.SessionId() }),
+        "episodes are still stored after all sessions are cleared");
+    db.DeleteMemoryRow("sessions", db.SessionId());
+    db.DeleteOlderThan("sessions", 0);
+    Check(db.Run("INSERT INTO episodes (session_id, role, transcript) VALUES (?1, 'user', 'x');", { db.SessionId() }),
+        "and after the running session is deleted");
 }
 
 static void TestToolsBlock() {

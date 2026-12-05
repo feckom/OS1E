@@ -117,6 +117,7 @@ bool ServerProcess::StartAndWait(const std::wstring& exe, const std::wstring& ar
         // Only an early exit is worth a second try.
         if (Running() || GetTickCount64() - start > 5000) break;
     }
+    Stop(); // a server that never became ready must not keep its memory or pass for Running()
     return false;
 }
 

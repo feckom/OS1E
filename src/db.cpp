@@ -204,6 +204,10 @@ int Database::DeleteOlderThan(const std::string& filter_table, int days) {
     if (filter_table == "facts") purge("facts", "updated_at");
     if (filter_table == "tasks_reminders") purge("tasks_reminders", "created_at");
     if (filter_table == "sessions") purge("sessions", "started_at");
+    if (filter_table == "sessions") {
+        std::lock_guard<std::mutex> lock(mutex_);
+        KeepSession();
+    }
     if (removed) {
         ++purges_;
         Compact();
@@ -382,6 +386,12 @@ std::vector<MemoryRow> Database::SearchMemory(const std::string& filter_table, c
     return rows;
 }
 
+void Database::KeepSession() {
+    if (db_ && !session_id_.empty()) {
+        Step("INSERT OR IGNORE INTO sessions (session_id) VALUES (?1);", { session_id_ }, nullptr);
+    }
+}
+
 bool Database::DeleteMemoryRow(const std::string& table_name, const std::string& id) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!db_) return false;
@@ -401,12 +411,15 @@ bool Database::DeleteMemoryRow(const std::string& table_name, const std::string&
         ok = (sqlite3_step(stmt) == SQLITE_DONE);
         sqlite3_finalize(stmt);
     }
+    if (table_name == "sessions") KeepSession();
     if (ok) ++purges_;
     return ok;
 }
 
 bool Database::SaveFact(const std::string& key, const std::string& value, double confidence, long long source_episode,
                         bool learned) {
+    // Several statements that depend on each other: one save at a time.
+    std::lock_guard<std::mutex> saving(fact_mutex_);
     const std::string sure = std::to_string(confidence), episode = std::to_string(source_episode);
     // "Favorite color" and favorite_color are the same fact.
     const auto old = Query("SELECT f.id, f.fact_key, lower(trim(f.fact_value)) = lower(trim(?2)), "
@@ -452,7 +465,10 @@ bool Database::ClearMemory(bool episodes_sessions, bool facts, bool tasks, bool 
     if (tasks) sql += "DELETE FROM tasks_reminders;";
     if (tool_logs) sql += "DELETE FROM tool_logs;";
     sql += "COMMIT;";
-    if (sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK) return true;
+    if (sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK) {
+        KeepSession();
+        return true;
+    }
     Failed("clear");
     sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
     return false;
@@ -569,9 +585,7 @@ bool Database::Restore(const std::wstring& zip, std::string& error, const std::s
         }
         sqlite3_exec(db_, "PRAGMA journal_mode = WAL;", nullptr, nullptr, nullptr);
         ApplySchema(); // an older snapshot may lack newer tables
-        if (!session_id_.empty()) {
-            Step("INSERT OR IGNORE INTO sessions (session_id) VALUES (?1);", { session_id_ }, nullptr);
-        }
+        KeepSession();
         ++purges_; // the conversation must forget what it was holding
     }
     if (files.count("quotes.md")) {

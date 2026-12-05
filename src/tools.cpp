@@ -309,7 +309,10 @@ bool BuiltinTools::Stopped() const {
 std::string BuiltinTools::Get(const wchar_t* host, const std::string& path, int timeout_ms) {
     if (Stopped()) return "";
     if (deadline_) {
-        timeout_ms = static_cast<int>((std::min)(static_cast<unsigned long long>(timeout_ms), deadline_ - GetTickCount64()));
+        // One reading of the clock: past the deadline must not wrap around, and 0 means "no timeout" to WinHTTP.
+        const unsigned long long now = GetTickCount64();
+        if (now >= deadline_) return "";
+        timeout_ms = static_cast<int>((std::min)(static_cast<unsigned long long>(timeout_ms), deadline_ - now));
     }
     auto promise = std::make_shared<std::promise<std::string>>();
     std::future<std::string> answer = promise->get_future();

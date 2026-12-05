@@ -70,13 +70,16 @@ inline std::vector<LyricLine> ParseSrt(const std::string& srt, double offset) {
     std::vector<LyricLine> lines;
     std::istringstream in(srt);
     double start = -1.0;
+    bool added = false; // the current cue already has its line
     for (std::string line; std::getline(in, line);) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         int h = 0, m = 0, s = 0, ms = 0;
         if (line.find("-->") != std::string::npos && sscanf_s(line.c_str(), "%d:%d:%d,%d", &h, &m, &s, &ms) == 4) {
             start = offset + h * 3600 + m * 60 + s + ms / 1000.0;
+            added = false;
             continue;
         }
+        if (line.empty()) start = -1.0; // end of the cue
         if (start < 0.0) continue;
         std::string text;
         int depth = 0;
@@ -90,8 +93,10 @@ inline std::vector<LyricLine> ParseSrt(const std::string& srt, double offset) {
             else if (!depth && !starred && (c != ' ' || (!text.empty() && text.back() != ' '))) text += c;
         }
         while (!text.empty() && text.back() == ' ') text.pop_back();
-        if (text.find_first_not_of(".,!?- ") != std::string::npos) lines.push_back({ start, text });
-        start = -1.0;
+        if (text.find_first_not_of(".,!?- ") == std::string::npos) continue;
+        if (added) lines.back().text += " " + text;
+        else lines.push_back({ start, text });
+        added = true;
     }
     return lines;
 }
@@ -123,7 +128,9 @@ public:
     std::string Status();
 
     static std::wstring LrcPath(const std::wstring& track) {
-        const size_t dot = track.rfind(L'.');
+        size_t dot = track.rfind(L'.');
+        const size_t slash = track.find_last_of(L"\\/");
+        if (slash != std::wstring::npos && dot != std::wstring::npos && dot < slash) dot = std::wstring::npos;
         return track.substr(0, dot) + L".lrc";
     }
 

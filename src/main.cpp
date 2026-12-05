@@ -1320,7 +1320,7 @@ private:
         case DynamicIsland::Fullscreen: ToggleFullscreen(); break;
         case DynamicIsland::Memory: island_.Close(); settings_win_->Show(hwnd_, 2); break;
         case DynamicIsland::Settings: island_.Close(); settings_win_->Show(hwnd_, 0); break;
-        case DynamicIsland::Exit: PostQuitMessage(0); break;
+        case DynamicIsland::Exit: PostMessageW(hwnd_, WM_CLOSE, 0, 0); break;
         }
     }
 

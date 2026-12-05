@@ -3,6 +3,17 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.79] - 2026-12-05
+### Fixed
+- Clearing or deleting sessions no longer stops later conversation from being stored.
+- The microphone wave shows its whole history, not only the last 10 ms.
+- A tool deadline can no longer turn into an unlimited network timeout.
+- A camera preview that closes early no longer stalls a capture for 4 s; an open preview counts as a busy camera.
+- A model server that never becomes ready is stopped.
+- Muting while words are being transcribed keeps that state and resets the voice detector.
+- Two-line subtitles stay whole, a failed lyrics write never replaces the file, and dots in folder names are not extensions.
+- Exit from the island closes the window properly; guards for GPU enumeration, damaged voice archives, cue playback and concurrent fact saves.
+
 ## [0.2.78] - 2026-12-05
 ### Changed
 - Utterances under 1.5 s need at least 420 ms of voice to be transcribed, and punctuation-only transcripts are dropped.
@@ -522,3 +533,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 01:14] v0.2.76 (Added) feat: Settings switch to disable voice barge-in
 - [2026-12-05 01:28] v0.2.77 (Fixed) fix: strict half duplex with a post-TTS cooldown when voice barge-in is off
 - [2026-12-05 01:51] v0.2.78 (Changed) feat: short-segment filter and echo canceller diagnostics
+- [2026-12-05 02:16] v0.2.79 (Fixed) fix: bugs from project review (sessions after delete, mic ring buffer, tool timeout, camera, server cleanup, subtitles)

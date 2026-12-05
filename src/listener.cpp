@@ -186,13 +186,9 @@ void Listener::Feed(const float* samples, size_t count) {
     std::lock_guard<std::mutex> feeding(feed_mutex_);
     if (!running_.load()) return;
     if (!count) { // capture closed: forget what was being collected
-        in_speech_ = false;
-        voiced_run_ = 0;
-        echo_rms_ = 0.0f;
-        segment_.clear();
-        preroll_.clear();
+        // Words already handed to Whisper stay "transcribing".
+        ForgetSpeech();
         frame_.clear();
-        if (UserActive()) SetState("listening");
         return;
     }
     for (size_t i = 0; i < count; ++i) {

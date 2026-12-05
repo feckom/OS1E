@@ -20,7 +20,7 @@ GpuTelemetry QueryGpuTelemetry(uint64_t min_vram_mb) {
 
     for (UINT i = 0;; ++i) {
         Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
-        if (factory->EnumAdapters1(i, &adapter) == DXGI_ERROR_NOT_FOUND) {
+        if (FAILED(factory->EnumAdapters1(i, &adapter))) { // DXGI_ERROR_NOT_FOUND ends the list
             break;
         }
         DXGI_ADAPTER_DESC1 desc{};

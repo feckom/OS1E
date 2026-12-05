@@ -25,7 +25,7 @@ namespace os1e {
 
 namespace {
 
-std::atomic<bool> camera_busy{ false };
+std::atomic<int> cameras_open{ 0 };
 std::atomic<bool> preview_reserved{ false };
 std::mutex camera_mutex; // one user of the camera at a time
 
@@ -37,6 +37,7 @@ struct Live {
     std::vector<BYTE> pixels;
     int width = 0, height = 0;
     unsigned sequence = 0, count = 0; // count: frames since this preview opened
+    bool closing = false;             // no more frames will come
 } live;
 constexpr DWORD kVideo = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
 
@@ -150,7 +151,7 @@ bool ReadFrame(IMFMediaSource* source, const std::wstring& bmp_path) {
 
 } // namespace
 
-bool CameraBusy() { return camera_busy.load(); }
+bool CameraBusy() { return cameras_open.load() > 0; }
 
 std::vector<std::wstring> ListCameras() {
     MediaScope scope;
@@ -165,7 +166,8 @@ bool CaptureCamera(const std::wstring& device, const std::wstring& bmp_path, std
         std::unique_lock<std::mutex> frames(live.mutex);
         if (!live.device.empty() && (device.empty() || device == live.device)) {
             // A few frames in, so that auto-exposure has settled.
-            if (live.changed.wait_for(frames, std::chrono::seconds(4), [] { return live.count >= 10; })) {
+            live.changed.wait_for(frames, std::chrono::seconds(4), [] { return live.count >= 10 || live.closing; });
+            if (live.count >= 10) {
                 if (WriteBmp(bmp_path, live.pixels, live.width, live.height)) return true;
             }
             error = "The camera preview delivered no picture.";
@@ -185,12 +187,12 @@ bool CaptureCamera(const std::wstring& device, const std::wstring& bmp_path, std
     struct Session {
         IMFActivate* activate;
         ComPtr<IMFMediaSource> source;
-        explicit Session(IMFActivate* a) : activate(a) { camera_busy.store(true); }
+        explicit Session(IMFActivate* a) : activate(a) { ++cameras_open; }
         ~Session() {
             if (source) source->Shutdown();
             source.Reset();
             activate->ShutdownObject();
-            camera_busy.store(false);
+            --cameras_open;
         }
     } session(chosen.Get());
     bool ok = false;
@@ -265,8 +267,11 @@ void CameraPreview::Run(std::wstring device) {
             std::lock_guard<std::mutex> frames(live.mutex);
             live.device = device;
             live.count = 0;
+            live.closing = false;
         }
+        if (open) ++cameras_open;
     }
+    const bool published = open; // live.device is this preview's to clear
     std::vector<BYTE> pixels;
     try {
         while (open && !stop_.load()) {
@@ -289,8 +294,14 @@ void CameraPreview::Run(std::wstring device) {
         open = false; // out of memory on a huge frame
     }
     if (!open && !stop_.load()) failed_.store(true);
+    // Wake a waiting capture first: it holds camera_mutex.
+    if (published) {
+        std::lock_guard<std::mutex> frames(live.mutex);
+        live.closing = true;
+        live.changed.notify_all();
+    }
     std::lock_guard<std::mutex> lock(camera_mutex);
-    {
+    if (published) {
         std::lock_guard<std::mutex> frames(live.mutex);
         live.device.clear();
         live.pixels.clear();
@@ -299,6 +310,7 @@ void CameraPreview::Run(std::wstring device) {
     reader.Reset();
     if (source) source->Shutdown();
     if (chosen) chosen->ShutdownObject();
+    if (published) --cameras_open;
 }
 
 bool CaptureScreen(const std::wstring& bmp_path, std::string& error) {

@@ -90,6 +90,7 @@ struct KokoroTts::Impl {
             uint16_t extra = 0, header = 0;
             std::memcpy(&extra, &voices[p - 2], 2);
             const size_t npy = p + name.size() + extra;
+            if (npy + 10 > voices.size()) return nullptr;
             std::memcpy(&header, &voices[npy + 8], 2);
             const size_t data = npy + 10 + header;
             std::vector<float> v(510 * 256);

@@ -122,11 +122,13 @@ private:
     bool Step(const std::string& sql, const std::vector<std::string>& params,
               std::vector<std::vector<std::string>>* rows); // mutex_ held
     void Failed(const char* what);                              // mutex_ held
+    void KeepSession(); // episodes need the running session's row, also after a delete; mutex_ held
     bool ApplySchema();                                         // create what is missing; mutex_ held or unshared
     std::string path_;
     sqlite3* db_ = nullptr;
     std::string error_;
     std::mutex mutex_;
+    std::mutex fact_mutex_; // SaveFact; taken before mutex_
     std::string session_id_;
     std::atomic<unsigned> purges_{ 0 };
 };

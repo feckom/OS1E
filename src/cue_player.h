@@ -58,11 +58,11 @@ private:
                     nullptr)) &&
                 SUCCEEDED(client->GetService(IID_PPV_ARGS(&render))) && SUCCEEDED(client->Start())) {
                 UINT32 size = 0, padding = 0;
-                client->GetBufferSize(&size);
+                if (FAILED(client->GetBufferSize(&size))) size = 0;
                 const size_t total = (wav.size() - 44) / 2;
                 size_t sent = 0;
                 const ULONGLONG deadline = GetTickCount64() + 3000; // a stalled device must not hang exit
-                while (!cancel_.load() && GetTickCount64() < deadline && SUCCEEDED(client->GetCurrentPadding(&padding))) {
+                while (size && !cancel_.load() && GetTickCount64() < deadline && SUCCEEDED(client->GetCurrentPadding(&padding))) {
                     if (sent == total && padding == 0) {
                         done = true;
                         break;
