@@ -624,6 +624,17 @@ public:
         static const char* const names[4] = { "Captions and lyrics off", "Captions on", "Lyrics on", "Captions and lyrics on" };
         ShowStatus(names[next], 1.2f);
     }
+    // Off, repeat, shuffle, both; remembered like the spoken commands.
+    void CycleModes() {
+        const int next = ((music_.RepeatOn() ? 1 : 0) + (music_.ShuffleOn() ? 2 : 0) + 1) % 4;
+        std::string out;
+        music_.Control(next & 1 ? "repeat_on" : "repeat_off", "", out);
+        if (((next & 2) != 0) != music_.ShuffleOn()) music_.Control(next & 2 ? "shuffle_on" : "shuffle_off", "", out);
+        db_.SetSetting("music.repeat", next & 1 ? "1" : "0");
+        db_.SetSetting("music.shuffle", next & 2 ? "1" : "0");
+        static const char* const names[4] = { "Shuffle and repeat off", "Repeat on", "Shuffle on", "Shuffle and repeat on" };
+        ShowStatus(names[next], 1.2f);
+    }
     void TogglePlayback() {
         std::string out;
         const char* action = music_.IsPlaying() ? "pause" : "resume";
@@ -1416,6 +1427,7 @@ private:
         case DynamicIsland::TextInput: SetManualText(!manual_text_); island_.Close(); break;
         case DynamicIsland::Captions: CycleTexts(); break;
         case DynamicIsland::Play: TogglePlayback(); break;
+        case DynamicIsland::Modes: CycleModes(); break;
         case DynamicIsland::Pin: ToggleOnTop(); break;
         case DynamicIsland::Fullscreen: ToggleFullscreen(); break;
         case DynamicIsland::Memory: island_.Close(); settings_win_->Show(hwnd_, 2); break;
@@ -1725,6 +1737,8 @@ private:
             state.captions = speech_.Captions();
             state.lyrics = lyrics_shown_;
             state.music_playing = music_.IsPlaying();
+            state.shuffle = music_.ShuffleOn();
+            state.repeat = music_.RepeatOn();
             state.fullscreen = fullscreen_;
             island_.Draw(rt_.Get(), factory_.Get(), dwrite_.Get(), brush_.Get(), w, kScreenInk, kScreenCenter, state);
         }

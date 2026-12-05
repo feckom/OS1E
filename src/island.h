@@ -16,14 +16,14 @@ namespace os1e {
 
 class DynamicIsland {
 public:
-    enum Item { Mic, Sound, Play, Camera, TextInput, Captions, Pin, Fullscreen, Memory, Settings, Exit, ItemCount };
+    enum Item { Mic, Sound, Play, Modes, Camera, TextInput, Captions, Pin, Fullscreen, Memory, Settings, Exit, ItemCount };
     static constexpr float kTop = 11.0f, kHeight = 38.0f, kCell = 40.0f, kPad = 8.0f, kDivider = 9.0f;
     static constexpr float kWidth = kCell * ItemCount + kDivider + 2 * kPad;
     static constexpr float kTrigger = 24.0f;                  // top strip that opens it
     static constexpr float kOpenSeconds = 0.2f, kGrace = 0.35f, kUnvisited = 4.0f;
 
     struct State { // what the icons reflect
-        bool mic_muted = false, sound_muted = false, camera_off = false, text_input = false, text_input_available = true, captions = false, lyrics = false, music_playing = false, on_top = false, fullscreen = false;
+        bool mic_muted = false, sound_muted = false, camera_off = false, text_input = false, text_input_available = true, captions = false, lyrics = false, music_playing = false, shuffle = false, repeat = false, on_top = false, fullscreen = false;
     };
 
     // Right-click: stays until the pointer has been on it once (or a few seconds pass).
@@ -136,7 +136,8 @@ public:
             const float cx = CellLeft(width, i) + kCell / 2.0f;
             Icon(target, factory, brush, static_cast<Item>(i), cx, cy, state);
             const bool on = (i == TextInput && state.text_input) || (i == Captions && (state.captions || state.lyrics)) ||
-                (i == Fullscreen && state.fullscreen) || (i == Pin && state.on_top);
+                (i == Fullscreen && state.fullscreen) || (i == Pin && state.on_top) ||
+                (i == Modes && (state.shuffle || state.repeat));
             if (on) target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy + 13), 1.6f, 1.6f), brush);
         }
         target->PopAxisAlignedClip();
@@ -202,6 +203,20 @@ private:
                 line(-3.5f, -7, -3.5f, 7); line(3.5f, -7, 3.5f, 7);
             } else {
                 line(-4, -7.5f, 7, 0); line(7, 0, -4, 7.5f); line(-4, 7.5f, -4, -7.5f);
+            }
+            break;
+        case Modes: // a loop for repeat, crossing arrows for shuffle, both nested, or one straight arrow
+            if (state.repeat) {
+                line(-5, -7, 6, -7); line(6, -7, 9, -4); line(9, -4, 9, 3); line(9, 3, 6, 6);
+                line(5, 7, -6, 7); line(-6, 7, -9, 4); line(-9, 4, -9, -3); line(-9, -3, -6, -6);
+                line(3, -9.5f, 6, -7); line(3, -4.5f, 6, -7); line(-3, 4.5f, -6, 7); line(-3, 9.5f, -6, 7);
+                if (state.shuffle) { line(-4, -2.5f, 4, 2.5f); line(-4, 2.5f, 4, -2.5f); }
+            } else if (state.shuffle) {
+                line(-8, -5, -4, -5); line(-4, -5, 4, 5); line(4, 5, 8, 5);
+                line(-8, 5, -4, 5); line(-4, 5, 4, -5); line(4, -5, 8, -5);
+                line(5, -8, 8, -5); line(5, -2, 8, -5); line(5, 2, 8, 5); line(5, 8, 8, 5);
+            } else {
+                line(-8, 0, 8, 0); line(4, -4, 8, 0); line(4, 4, 8, 0);
             }
             break;
         case Camera:
@@ -272,13 +287,16 @@ private:
     void DrawLabel(ID2D1RenderTarget* t, IDWriteFactory* dwrite, ID2D1SolidColorBrush* brush, float width, float top,
                    unsigned ink, unsigned back, const State& state, float e) {
         if (highlight_ <= 0.02f || hovered_ < 0 || !dwrite) return;
-        static const wchar_t* names[ItemCount] = { L"Mute microphone (Shift+M)", L"Mute sound (M)", L"Play music", L"Disable camera (C)", L"Type or attach image (I)", L"Captions and lyrics: off",
+        static const wchar_t* names[ItemCount] = { L"Mute microphone (Shift+M)", L"Mute sound (M)", L"Play music", L"Shuffle and repeat: off", L"Disable camera (C)", L"Type or attach image (I)", L"Captions and lyrics: off",
             L"Always on top", L"Fullscreen (F)", L"Memory Explorer", L"Settings", L"Exit OS1E" };
         const wchar_t* text = hovered_ == Mic && state.mic_muted ? L"Unmute microphone (Shift+M)"
             : hovered_ == Sound && state.sound_muted ? L"Unmute sound (M)"
             : hovered_ == Camera && state.camera_off ? L"Enable camera (C)"
             : hovered_ == Pin && state.on_top ? L"Unpin from top"
             : hovered_ == Play && state.music_playing ? L"Pause music"
+            : hovered_ == Modes && state.shuffle && state.repeat ? L"Shuffle and repeat: both on"
+            : hovered_ == Modes && state.shuffle ? L"Shuffle on, repeat off"
+            : hovered_ == Modes && state.repeat ? L"Repeat on, shuffle off"
             : hovered_ == Captions && state.captions && state.lyrics ? L"Captions and lyrics: both on"
             : hovered_ == Captions && state.captions ? L"Captions on (T), lyrics off (L)"
             : hovered_ == Captions && state.lyrics ? L"Lyrics on (L), captions off (T)" : names[hovered_];
