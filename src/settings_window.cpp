@@ -4,6 +4,8 @@
 #include "vision.h"
 #include "version.h"
 #include <fstream>
+#include <iterator>
+#include <sstream>
 #include <windowsx.h>
 #include <intrin.h>
 #include <dwmapi.h>
@@ -1336,7 +1338,14 @@ void SettingsWindow::DrawScreenPage() {
 void SettingsWindow::LoadChangelog() {
     changes_.clear();
     changes_version_.clear();
-    std::ifstream in("CHANGELOG.md");
+    std::ifstream file("CHANGELOG.md", std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    if (text.empty()) { // missing file: use the copy built into the app
+        const HRSRC found = FindResourceW(nullptr, L"CHANGELOG_MD", MAKEINTRESOURCEW(10) /* RCDATA */);
+        const HGLOBAL loaded = found ? LoadResource(nullptr, found) : nullptr;
+        if (loaded) text.assign(static_cast<const char*>(LockResource(loaded)), SizeofResource(nullptr, found));
+    }
+    std::istringstream in(text);
     const std::string wanted = "## [" + WideToUtf8(OS1E_VERSION) + "]";
     std::string version;
     std::vector<std::wstring> entries;
@@ -1362,6 +1371,7 @@ void SettingsWindow::LoadChangelog() {
                 inside = true;
                 current = line.rfind(wanted, 0) == 0;
                 version = line.substr(4, close - 4);
+                if (line.size() > close + 4) version += " (" + line.substr(close + 4) + ")";
                 entries.clear();
             }
         } else if (inside && line.rfind("- ", 0) == 0) {

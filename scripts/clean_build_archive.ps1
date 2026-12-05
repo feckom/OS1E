@@ -40,7 +40,7 @@ function Add-Note([string]$Folder, [string]$Text) {
 }
 
 try {
-    foreach ($f in "run.bat", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "VERSION") { Copy-Into $f "" }
+    foreach ($f in "run.bat", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "VERSION") { Copy-Into $f "" }
     foreach ($f in "bin\os1e.exe", "bin\onnxruntime.dll", "bin\onnxruntime_providers_shared.dll",
                    "bin\libespeak-ng.dll", "bin\espeak-ng-data") { Copy-Into $f "bin" }
     Copy-Into "bin\llama\llama-server.exe" "bin\llama"

@@ -1,3 +1,4 @@
 1 ICON "os1e.ico"
 
+CHANGELOG_MD RCDATA "..\\CHANGELOG.md"
 SCHEMA_SQL RCDATA "..\\memory\\schema.sql"
