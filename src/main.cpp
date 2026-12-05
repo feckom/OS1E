@@ -611,6 +611,24 @@ public:
         ShowStatus(on ? "Captions on" : speech_.Silent() ? "Captions off (shown while there is no sound)" : "Captions off", 1.2f);
     }
 
+    // The island's one button for both: off, captions, lyrics, both.
+    void CycleTexts() {
+        const int now = (db_.GetSettingInt("ui.captions", 0) != 0 ? 1 : 0) + (db_.GetSettingInt("ui.lyrics", 0) != 0 ? 2 : 0);
+        const int next = (now + 1) % 4;
+        db_.SetSetting("ui.captions", next & 1 ? "1" : "0");
+        db_.SetSetting("ui.lyrics", next & 2 ? "1" : "0");
+        LoadCaptions();
+        static const char* const names[4] = { "Captions and lyrics off", "Captions on", "Lyrics on", "Captions and lyrics on" };
+        ShowStatus(names[next], 1.2f);
+    }
+    void TogglePlayback() {
+        std::string out;
+        const char* action = music_.IsPlaying() ? "pause" : "resume";
+        // Nothing to resume: start the folder.
+        if (!music_.Control(action, "", out) && !music_.Control("play", "", out)) ShowStatus(out);
+        else ShowStatus(out, 1.5f);
+    }
+
     // The pill shows without a mic (automatic) or after pressing I (manual).
     bool TextMode() const { return !voice_mode_ || manual_text_; }
 
@@ -1393,7 +1411,8 @@ private:
         case DynamicIsland::Sound: Perform(Action::SoundMute); break;
         case DynamicIsland::Camera: Perform(Action::Camera); break;
         case DynamicIsland::TextInput: SetManualText(!manual_text_); island_.Close(); break;
-        case DynamicIsland::Captions: ToggleCaptions(); break;
+        case DynamicIsland::Captions: CycleTexts(); break;
+        case DynamicIsland::Play: TogglePlayback(); break;
         case DynamicIsland::Pin: ToggleOnTop(); break;
         case DynamicIsland::Fullscreen: ToggleFullscreen(); break;
         case DynamicIsland::Memory: island_.Close(); settings_win_->Show(hwnd_, 2); break;
@@ -1701,6 +1720,8 @@ private:
             state.text_input = TextMode();
             state.text_input_available = voice_mode_;
             state.captions = speech_.Captions();
+            state.lyrics = lyrics_shown_;
+            state.music_playing = music_.IsPlaying();
             state.fullscreen = fullscreen_;
             island_.Draw(rt_.Get(), factory_.Get(), dwrite_.Get(), brush_.Get(), w, kScreenInk, kScreenCenter, state);
         }
