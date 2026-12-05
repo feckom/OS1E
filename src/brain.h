@@ -81,7 +81,7 @@ private:
     bool HandleConfirmation(const std::string& utterance);
     void ForgetLast();
     void ForgetTopic(const std::string& topic);
-    std::string SystemPrompt(const std::string& utterance);
+    std::string SystemPrompt(const std::string& utterance, std::string& context);
     long long SaveEpisode(const std::string& role, const std::string& text);
     void Say(const std::string& sentence, unsigned generation);
     // The running turn is about to change something; false if it was abandoned meanwhile.

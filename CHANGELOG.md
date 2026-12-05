@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.1] - 2026-12-05
+### Changed
+- The date, memory facts and tasks follow the earlier turns, so the model can reuse its prompt cache.
+
 ## [0.3.0] - 2026-12-05
 ### Changed
 - The model gets the last 8 exchanges instead of 14.
@@ -634,3 +638,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 18:13] v0.2.98 (Changed) perf: 600 ms end-of-speech pause
 - [2026-12-05 18:14] v0.2.99 (Changed) perf: Whisper base.en below 10 GB VRAM
 - [2026-12-05 18:15] v0.3.0 (Changed) perf: 8-turn history
+- [2026-12-05 18:16] v0.3.1 (Changed) perf: keep the LLM prompt cache valid across turns
