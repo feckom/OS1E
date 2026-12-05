@@ -41,6 +41,11 @@ constexpr UINT kMsgDownloadDone = WM_APP + 1;
 constexpr UINT kMsgCameraDone = WM_APP + 21;
 
 const char* const kScreenKeys[] = { "screen.time", "screen.date", "screen.weather" };
+// The whole window is drawn this much smaller than its layout units.
+constexpr float kUiScale = 0.82f;
+
+float UiScale(UINT dpi) { return dpi / 96.0f * kUiScale; }
+
 const wchar_t* const kTabs[] = { L"Audio & Voice", L"Camera & Vision", L"Memory", L"Models", L"Advanced", L"Screen" };
 const char* const kVoiceIds[] = { "af_sky", "af_heart", "bf_emma", "am_michael", "bm_george" };
 const wchar_t* const kVoiceNames[] = { L"Sky  (af_sky)", L"Heart  (af_heart)", L"Emma  (bf_emma)",
@@ -157,7 +162,7 @@ void SettingsWindow::CreateWindowOnce(HWND parent) {
 
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     const UINT dpi = parent ? GetDpiForWindow(parent) : GetDpiForSystem();
-    RECT rc{ 0, 0, MulDiv(920, dpi, 96), MulDiv(740, dpi, 96) };
+    RECT rc{ 0, 0, static_cast<LONG>(920 * UiScale(dpi)), static_cast<LONG>(740 * UiScale(dpi)) };
     AdjustWindowRectExForDpi(&rc, style, FALSE, 0, dpi);
     const int w = rc.right - rc.left, h = rc.bottom - rc.top;
 
@@ -482,7 +487,7 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
 }
 
 LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    const float scale = GetDpiForWindow(hwnd) / 96.0f;
+    const float scale = UiScale(GetDpiForWindow(hwnd));
     auto point = [&]() {
         return D2D1::Point2F(GET_X_LPARAM(lParam) / scale, GET_Y_LPARAM(lParam) / scale);
     };
@@ -496,7 +501,7 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         DwmSetWindowAttribute(hwnd, 35 /*DWMWA_CAPTION_COLOR*/, &caption, sizeof(caption));
 
         edit_brush_ = CreateSolidBrush(RGB(36, 39, 45));
-        edit_font_ = CreateFontW(-MulDiv(14, GetDpiForWindow(hwnd), 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        edit_font_ = CreateFontW(-static_cast<int>(14 * UiScale(GetDpiForWindow(hwnd)) + 0.5f), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
         for (HWND* edit : { &edt_name_, &edt_weather_, &edt_search_ }) {
             *edit = CreateWindowW(L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 10, 10,
@@ -661,7 +666,7 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         brush_.Reset();
         ink_brush_.Reset();
         const HFONT old = edit_font_;
-        edit_font_ = CreateFontW(-MulDiv(14, HIWORD(wParam), 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        edit_font_ = CreateFontW(-static_cast<int>(14 * UiScale(HIWORD(wParam)) + 0.5f), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
         for (HWND edit : { edt_name_, edt_weather_, edt_search_ }) {
             SendMessageW(edit, WM_SETFONT, reinterpret_cast<WPARAM>(edit_font_), TRUE);
@@ -769,7 +774,7 @@ void SettingsWindow::Field(HWND edit, const D2D1_RECT_F& r) {
         Text(GetText(edit), D2D1::RectF(r.left + 10, r.top, r.right - 10, r.bottom), f_body_.Get(), kText);
         return;
     }
-    const float s = GetDpiForWindow(hwnd_) / 96.0f;
+    const float s = UiScale(GetDpiForWindow(hwnd_));
     const int x = static_cast<int>((r.left + 10) * s), y = static_cast<int>((r.top + 6) * s);
     const int w = static_cast<int>((r.right - r.left - 20) * s), h = static_cast<int>(20 * s);
     RECT now{};
@@ -1353,7 +1358,7 @@ void SettingsWindow::Paint() {
     RECT rc;
     GetClientRect(hwnd_, &rc);
     if (!rt_) {
-        const float dpi = static_cast<float>(GetDpiForWindow(hwnd_));
+        const float dpi = 96.0f * UiScale(GetDpiForWindow(hwnd_));
         auto props = D2D1::RenderTargetProperties();
         props.dpiX = props.dpiY = dpi;
         if (FAILED(factory_->CreateHwndRenderTarget(props,
