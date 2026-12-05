@@ -83,9 +83,10 @@ inline const std::vector<Phrase>& Phrases() {
         { "Captions & Cues", C::CueVolume, "down", "softer cues", 1, "cue volume" },
         { "Captions & Cues", C::CueVolume, "", "cue volume #%|set cue volume to #", 1, "cue volume" },
 
-        { "Music", C::None, "", "play music|pause|resume|stop the music", 4, "playback" },
+        { "Music", C::Music, "play", "play music|play some music|play the music", 1, "playback" },
+        { "Music", C::None, "", "pause|resume|stop the music", 3, "playback" },
         { "Music", C::Music, "status", "what's playing|what is playing|what song is this", 1, "current track" },
-        { "Music", C::Music, "next", "next track|next song|skip", 3, "change track" },
+        { "Music", C::Music, "next", "next track|next song|skip|next|next one|play next|play the next song|play the next one|another song|play another song", 3, "change track" },
         { "Music", C::Music, "previous", "previous track|previous song", 1, "change track" },
         { "Music", C::Music, "restart", "restart song|restart the song", 1, "change track" },
         { "Music", C::Volume, "up", "louder", 1, "music volume" },

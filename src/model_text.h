@@ -37,6 +37,16 @@ inline std::string StripModelTags(std::string text) {
     return text;
 }
 
+// A reply that begins like music_control{...}: a tool call written without its tags.
+inline bool StartsAsBareCall(const std::string& text) {
+    const size_t from = text.find_first_not_of(" \r\n\t"), brace = text.find('{');
+    if (from == std::string::npos || brace == std::string::npos || brace <= from) return false;
+    std::string name = text.substr(from, brace - from);
+    name.erase(name.find_last_not_of(" \r\n\t") + 1);
+    return name.find('_') != std::string::npos &&
+        name.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") == std::string::npos;
+}
+
 // Drops <think> and <tools> blocks from a reply that arrives in pieces; a tag may be split between them.
 class ThinkFilter {
 public:

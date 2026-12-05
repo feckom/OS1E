@@ -930,6 +930,11 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             round_raw_content += delta;
             if (in_tool_tag) return true;
             pending += delta;
+            if (StartsAsBareCall(round_raw_content)) {
+                in_tool_tag = true;
+                pending.clear();
+                return true;
+            }
             if (round_raw_content.find("<tool_call>") != std::string::npos) {
                 in_tool_tag = true;
                 // The start of the tag may have arrived in an earlier piece.
@@ -1008,6 +1013,15 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
                 const std::string args = db_.Json("SELECT CASE WHEN json_valid(?1) THEN json_extract(?1,'$.arguments') END;", { block });
                 if (!name.empty()) {
                     calls.push_back({ "inline_" + std::to_string(round) + "_" + std::to_string(idx++), name, args.empty() ? "{}" : args });
+                }
+            }
+            if (calls.empty() && StartsAsBareCall(round_raw_content)) {
+                const size_t brace = round_raw_content.find('{'), last = round_raw_content.rfind('}');
+                const std::string name = Trim(round_raw_content.substr(0, brace));
+                const std::string args = last == std::string::npos || last < brace ? std::string()
+                    : round_raw_content.substr(brace, last + 1 - brace);
+                if (!args.empty() && db_.Json("SELECT json_valid(?1);", { args }) == "1") {
+                    calls.push_back({ "bare_" + std::to_string(round), name, args });
                 }
             }
             if (!calls.empty()) pending.clear();
