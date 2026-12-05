@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.8] - 2026-12-05
+### Changed
+- The Settings side tabs are more compact.
+
 ## [0.3.7] - 2026-12-05
 ### Changed
 - The About page lists what is new in the running version, from CHANGELOG.md.
@@ -669,3 +673,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 18:19] v0.3.5 (Changed) feat: About page in Settings
 - [2026-12-05 18:20] v0.3.6 (Changed) ui: Settings tabs renamed to Audio and Vision
 - [2026-12-05 18:21] v0.3.7 (Changed) feat: changelog on the About page
+- [2026-12-05 18:30] v0.3.8 (Changed) ui: compact Settings side tabs

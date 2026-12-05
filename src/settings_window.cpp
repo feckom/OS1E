@@ -1472,11 +1472,11 @@ void SettingsWindow::Paint() {
     Text(L"OS1E", Rect(24, 18, 160, 30), f_title_.Get(), kText);
     Text(assistant_name_, Rect(24, 46, 160, 20), f_small_.Get(), kMuted);
     for (int i = 0; i < 7; ++i) {
-        const D2D1_RECT_F r = Rect(12, 86.0f + i * 42, kSide - 24, 36);
+        const D2D1_RECT_F r = Rect(12, 78.0f + i * 32, kSide - 24, 28);
         const bool active = (i == active_tab_);
         if (active) {
             Fill(r, kField, 8.0f);
-            Fill(Rect(r.left, r.top + 9, 3, 18), kAccent, 1.5f);
+            Fill(Rect(r.left, r.top + 6, 3, 16), kAccent, 1.5f);
         } else if (!drop_.id && Hovered(r)) {
             Fill(r, kCard, 8.0f);
         }
