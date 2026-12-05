@@ -552,3 +552,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 03:04] v0.2.82 (Changed) perf: improve AEC with event-driven loopback, high-pass filter, drift nudge, and ERLE diagnostics
 - [2026-12-05 03:10] v0.2.83 (Changed) feat: replace SpeexDSP with WebRTC AEC3 (M124)
 - [2026-12-05 03:20] v0.2.84 (Changed) chore: stop tracking manual.* and ignore them
+- [2026-12-05 03:28] v0.2.85 (Changed) perf: switch Whisper to small.en-q5_1 and add automatic VRAM profiles for LLM and Vision

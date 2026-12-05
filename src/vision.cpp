@@ -2,6 +2,7 @@
 #include "model_text.h"
 #include "vision.h"
 #include "db.h"
+#include "gpu_info.h"
 #include "server_process.h"
 #include <atomic>
 #include <thread>
@@ -70,9 +71,15 @@ std::string DescribeImage(const std::wstring& image_path, const std::string& que
     } join{ done, watchdog };
 
     std::string response;
-    if (!server.StartAndWait(L"bin\\llama\\llama-server.exe",
-            L"-m models\\visual\\VisionPsy2-850M-q8_0.gguf --mmproj models\\visual\\mmproj-VisionPsy2-850M-q8.gguf "
-            L"-ngl 99 -c 4096 -np 1 --jinja --reasoning off --no-webui", L".cache\\vision-server.log", L"/health",
+    const GpuTelemetry gpu = QueryGpuTelemetry();
+    const bool use_gpu = gpu.is_nvidia && gpu.free_vram_mb >= 1600;
+    const std::wstring vision_args = std::wstring(
+        L"-m models\\visual\\VisionPsy2-850M-q8_0.gguf --mmproj models\\visual\\mmproj-VisionPsy2-850M-q8.gguf ") +
+        (use_gpu ? L"-ngl 99 -fa on --cache-type-k q8_0 --cache-type-v q8_0 " : L"-ngl 0 ") +
+        L"-c 2048 -np 1 --jinja --reasoning off --no-webui";
+    Trace("VISION", std::string("starting VisionPsy2 on ") + (use_gpu ? "GPU" : "CPU") +
+        " (free_vram=" + std::to_string(gpu.free_vram_mb) + " MB)");
+    if (!server.StartAndWait(L"bin\\llama\\llama-server.exe", vision_args, L".cache\\vision-server.log", L"/health",
             60000, stopped)) {
         Debug("ERR", "vision server did not start");
         return "";

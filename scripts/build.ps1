@@ -73,14 +73,14 @@ Write-Host "Built $BinDir\os1e.exe" -ForegroundColor Green
 if ($Test) {
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\tts_smoke.exe`" `"$Root\tests\tts_smoke.cpp`" `"$Root\src\speech.cpp`" `"$Root\src\audio_wasapi.cpp`" /link $Libs"
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\listen_smoke.exe`" `"$Root\tests\listen_smoke.cpp`" `"$Root\src\listener.cpp`" `"$Root\src\server_process.cpp`" /link $Libs"
-    $BrainSrc = (@("tests\brain_smoke.cpp", "src\brain.cpp", "src\db.cpp", "src\listener.cpp", "src\speech.cpp",
+    $BrainSrc = (@("tests\brain_smoke.cpp", "src\brain.cpp", "src\db.cpp", "src\gpu_info.cpp", "src\listener.cpp", "src\speech.cpp",
         "src\audio_wasapi.cpp", "src\server_process.cpp", "src\vision.cpp", "src\tools.cpp") | ForEach-Object { "`"$Root\$_`"" }) -join " "
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\brain_smoke.exe`" $BrainSrc /link $Libs"
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\tools_smoke.exe`" `"$Root\tests\tools_smoke.cpp`" `"$Root\src\tools.cpp`" `"$Root\src\db.cpp`" `"$Root\src\server_process.cpp`" /link $Libs"
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\music_smoke.exe`" `"$Root\tests\music_smoke.cpp`" `"$Root\src\music.cpp`" /link $Libs"
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\vision_smoke.exe`" `"$Root\tests\vision_smoke.cpp`" `"$Root\src\echo.cpp`" `"$Root\src\capture.cpp`" /link $Libs"
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\caption_smoke.exe`" `"$Root\tests\caption_smoke.cpp`" `"$Root\src\speech.cpp`" `"$Root\src\audio_wasapi.cpp`" /link $Libs"
-    $WebSearchSrc = (@("tests\web_search_loop_smoke.cpp", "src\brain.cpp", "src\db.cpp",
+    $WebSearchSrc = (@("tests\web_search_loop_smoke.cpp", "src\brain.cpp", "src\db.cpp", "src\gpu_info.cpp",
         "src\server_process.cpp", "src\vision.cpp", "src\tools.cpp") | ForEach-Object { "`"$Root\$_`"" }) -join " "
     Invoke-Msvc "cl.exe $Common /Fe`"$BinDir\web_search_loop_smoke.exe`" $WebSearchSrc /link $Libs"
     Push-Location $Root

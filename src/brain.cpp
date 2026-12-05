@@ -1,6 +1,7 @@
 #include "log.h"
 #include "brain.h"
 #include "ambient.h"
+#include "gpu_info.h"
 #include "vision.h"
 #include "model_text.h"
 #include <algorithm>
@@ -305,10 +306,21 @@ void Brain::WorkerProc() {
     if (mock_stream) {
         ready_.store(true);
     } else {
-        const int context = (std::max)(2048, db_.GetSettingInt("llm.context_size", 8192));
+        const GpuTelemetry gpu = QueryGpuTelemetry();
+        const bool low_vram = gpu.total_vram_mb > 0 && gpu.total_vram_mb <= 6500;
+        const bool high_vram = gpu.total_vram_mb >= 10000;
+        const int default_ctx = low_vram ? 4096 : (high_vram ? 12288 : 8192);
+        int context = (std::max)(2048, db_.GetSettingInt("llm.context_size", default_ctx));
+        if (low_vram && context > 4096) context = 4096;
         const int layers = db_.GetSettingInt("llm.gpu_layers", 99);
+        const std::wstring kv_args = high_vram
+            ? L" -fa on -b 1024 -ub 512"
+            : (low_vram ? L" -fa on --cache-type-k q8_0 --cache-type-v q8_0 -b 512 -ub 256"
+                        : L" -fa on --cache-type-k q8_0 --cache-type-v q8_0 -b 1024 -ub 512");
+        Trace("LLM", std::string("VRAM profile: ") + (low_vram ? "low (<=6GB)" : (high_vram ? "high (>=10GB)" : "standard (8GB)")) +
+            ", total=" + std::to_string(gpu.total_vram_mb) + " MB, ctx=" + std::to_string(context));
         ready_.store(llama_.StartAndWait(L"bin\\llama\\llama-server.exe", L"-m models\\llm\\Qwen3-4B-Q4_K_M.gguf -ngl " +
-                std::to_wstring(layers) + L" -c " + std::to_wstring(context) + L" -np 1 --jinja --no-webui",
+                std::to_wstring(layers) + L" -c " + std::to_wstring(context) + kv_args + L" -np 1 --jinja --no-webui",
             L".cache\\llama-server.log", L"/health", 120000, [this] { return quit_.load(); }));
     }
     SetState(ready_.load() ? "ready" : "Qwen3 failed (see .cache/llama-server.log)");

@@ -328,7 +328,10 @@ void Listener::WorkerProc() {
     SetState("loading Whisper");
     std::string response;
     bool ready = false;
-    ready = whisper_.StartAndWait(L"bin\\whisper\\Release\\whisper-server.exe", L"-m models\\whisper\\ggml-small.en.bin",
+    const wchar_t* whisper_model = (GetFileAttributesW(L"models\\whisper\\ggml-small.en-q5_1.bin") != INVALID_FILE_ATTRIBUTES)
+        ? L"-m models\\whisper\\ggml-small.en-q5_1.bin"
+        : L"-m models\\whisper\\ggml-small.en.bin";
+    ready = whisper_.StartAndWait(L"bin\\whisper\\Release\\whisper-server.exe", whisper_model,
         L".cache\\whisper-server.log", L"/", 60000, [this] { return !running_.load(); });
     SetState(ready ? "listening" : "Whisper failed (see .cache/whisper-server.log)");
     Log(ready ? "whisper ready" : "whisper failed");

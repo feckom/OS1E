@@ -220,8 +220,11 @@ void Lyrics::WorkerProc() {
         if (quit_.load()) break;
         if (!NeedsLyrics(track)) continue;
         say("transcribing");
+        const wchar_t* whisper_model = (GetFileAttributesW(L"models\\whisper\\ggml-small.en-q5_1.bin") != INVALID_FILE_ATTRIBUTES)
+            ? L"-m models\\whisper\\ggml-small.en-q5_1.bin"
+            : L"-m models\\whisper\\ggml-small.en.bin";
         if (!whisper_.Running() && !whisper_.StartAndWait(L"bin\\whisper\\Release\\whisper-server.exe",
-                L"-m models\\whisper\\ggml-small.en.bin", L".cache\\whisper-lyrics.log", L"/", 60000,
+                whisper_model, L".cache\\whisper-lyrics.log", L"/", 60000,
                 [this] { return quit_.load(); })) {
             say("Whisper failed");
             continue;
