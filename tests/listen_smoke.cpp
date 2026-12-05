@@ -53,7 +53,28 @@ int main() {
             printf("FAIL barge-in off still listened during playback\n");
             return 1;
         }
+        // Still deaf during the cooldown after playback.
         speaking = false;
+        listener.SetBargeIn(false, 10000);
+        speaking = true;
+        feed();
+        speaking = false;
+        feed();
+        if (listener.GetStatus().segments) { printf("FAIL heard during the cooldown"); return 1; }
+        speaking = true;
+        listener.SetBargeIn(false, 400);
+        listener.Feed(audio.data(), 512);
+        // Playback that starts mid-utterance drops what was being collected.
+        speaking = false;
+        listener.Feed(audio.data(), 8000 + 16000);
+        speaking = true;
+        listener.Feed(audio.data(), 512);
+        if (listener.GetStatus().state == "hearing speech" || listener.GetStatus().segments) {
+            printf("FAIL utterance survived the start of playback");
+            return 1;
+        }
+        speaking = false;
+        listener.Feed(std::vector<float>(16000, 0.0f).data(), 16000); // past the cooldown
         feed();
         if (interrupts || listener.GetStatus().segments != 1) { printf("FAIL barge-in off stayed deaf\n"); return 1; }
     }

@@ -39,8 +39,8 @@ public:
     void Start(Hooks hooks, float threshold, int trailing_silence_ms);
     void Stop();
     void Configure(float threshold, int trailing_silence_ms);
-    // Off: while the assistant is audibly speaking, the microphone is ignored.
-    void SetBargeIn(bool on);
+    // Off: the microphone is ignored while the assistant is audibly speaking and cooldown_ms after.
+    void SetBargeIn(bool on, int cooldown_ms = 400);
     // 16 kHz mono; called on the capture thread.
     void Feed(const float* samples, size_t count);
     Status GetStatus();
@@ -49,6 +49,7 @@ public:
 private:
     struct Vad;
     void ProcessFrame();
+    void ForgetSpeech(); // capture thread: VAD state, pre-roll and the utterance in progress
     void WorkerProc();
     void SetState(const char* state);
     void Log(const std::string& line);
@@ -58,7 +59,9 @@ private:
     std::atomic<float> threshold_{ 0.5f };
     std::atomic<int> silence_ms_{ 900 };
     std::atomic<bool> barge_in_{ true };
-    bool ignored_noted_ = false; // one trace line per ignored stretch
+    std::atomic<int> cooldown_ms_{ 400 };
+    bool deaf_ = false;      // capture thread: dropping frames
+    int cooldown_left_ = 0;  // frames
 
     // Capture-thread state
     std::vector<float> frame_, segment_;

@@ -96,6 +96,8 @@ void Listener::Start(Hooks hooks, float threshold, int trailing_silence_ms) {
     voiced_run_ = playback_tail_ = 0;
     coupling_ = 0.0f;
     echo_rms_ = 0.0f;
+    deaf_ = false;
+    cooldown_left_ = 0;
     queue_.clear();
     try {
         auto vad = std::make_unique<Vad>();
@@ -130,8 +132,25 @@ void Listener::Configure(float threshold, int trailing_silence_ms) {
     silence_ms_.store((std::max)(100, trailing_silence_ms));
 }
 
-void Listener::SetBargeIn(bool on) {
-    if (barge_in_.exchange(on) != on) Trace("VAD", std::string("barge_in=") + (on ? "1" : "0"));
+void Listener::SetBargeIn(bool on, int cooldown_ms) {
+    cooldown_ms = (std::max)(0, (std::min)(10000, cooldown_ms));
+    const bool changed = cooldown_ms_.exchange(cooldown_ms) != cooldown_ms;
+    if (barge_in_.exchange(on) != on || changed) {
+        Trace("VAD", std::string("barge_in=") + (on ? "1" : "0") + " post_tts_cooldown_ms=" + std::to_string(cooldown_ms));
+    }
+}
+
+void Listener::ForgetSpeech() {
+    in_speech_ = false;
+    voiced_run_ = silent_frames_ = voiced_frames_ = playback_tail_ = 0;
+    echo_rms_ = 0.0f;
+    segment_.clear();
+    preroll_.clear();
+    std::fill(vad_->state.begin(), vad_->state.end(), 0.0f);
+    std::fill(vad_->input.begin(), vad_->input.end(), 0.0f);
+    std::lock_guard<std::mutex> lock(mutex_);
+    status_.probability = 0.0f;
+    if (status_.state == "hearing speech") status_.state = "listening";
 }
 
 Listener::Status Listener::GetStatus() {
@@ -186,6 +205,28 @@ void Listener::Feed(const float* samples, size_t count) {
 }
 
 void Listener::ProcessFrame() {
+    const bool speaking = hooks_.is_speaking && hooks_.is_speaking();
+    // Half duplex (no voice barge-in): while OS1E speaks, and for a cooldown afterwards while the
+    // speakers and the room ring out, frames are dropped before the VAD ever sees them.
+    if (!barge_in_.load()) {
+        if (speaking) cooldown_left_ = (cooldown_ms_.load() + kFrameMs - 1) / kFrameMs;
+        if (speaking || cooldown_left_ > 0) {
+            if (!speaking) --cooldown_left_;
+            if (!deaf_) {
+                deaf_ = true;
+                ForgetSpeech();
+                Trace("VAD", "playback started: microphone ignored (voice barge-in is disabled)");
+            }
+            return;
+        }
+    }
+    if (deaf_) {
+        deaf_ = false;
+        cooldown_left_ = 0;
+        ForgetSpeech();
+        Trace("VAD", "microphone heard again after the playback cooldown");
+    }
+
     const float p = vad_->Run(frame_);
     float energy = 0.0f;
     for (float s : frame_) energy += s * s;
@@ -193,21 +234,9 @@ void Listener::ProcessFrame() {
 
     // Echo gate. There is no echo canceller yet, so while the assistant talks, the user
     // must be clearly louder than the leakage learned from the speakers.
-    if (hooks_.is_speaking && hooks_.is_speaking()) playback_tail_ = 400 / kFrameMs;
+    if (speaking) playback_tail_ = 400 / kFrameMs;
     else if (playback_tail_) --playback_tail_;
     const bool playing = playback_tail_ > 0;
-    if (!playing) ignored_noted_ = false;
-    if (playing && !in_speech_ && !barge_in_.load()) { // nothing heard now is kept, not even as pre-roll
-        if (p >= threshold_.load() && !ignored_noted_) {
-            ignored_noted_ = true;
-            Trace("VAD", "trigger ignored: voice barge-in is disabled, probability " + std::to_string(p));
-        }
-        preroll_.clear();
-        voiced_run_ = 0;
-        std::lock_guard<std::mutex> lock(mutex_);
-        status_.probability = p;
-        return;
-    }
     const float threshold = threshold_.load();
     // Loud music raises the bar for starting speech, so it does not duck itself.
     const float music = !in_speech_ && hooks_.music_rms ? hooks_.music_rms() : 0.0f;
