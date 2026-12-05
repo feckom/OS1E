@@ -521,16 +521,26 @@ public:
         // `segments` counts exactly those; coughs too short to transcribe do not count.
         const Listener::Status capture = listener_.GetStatus();
         if (capture.state.rfind("downloading", 0) == 0) ShowStatus(capture.state, 1.0f);
-        if (voice_mode_ && capture.segments > segments_cued_ && capture.state != "hearing speech") Cue(false, true);
+        if (voice_mode_ && !wake_on_.load() && capture.segments > segments_cued_ && capture.state != "hearing speech") Cue(false, true);
         segments_cued_ = capture.segments;
         // The follow-up window runs from the end of the reply, and not out in mid-sentence.
         const ULONGLONG now = GetTickCount64();
         if (brain_.IsBusy() || (speech_.IsSpeaking() && !ambient_speaking_) ||
             (listener_.UserActive() && now < awake_until_.load())) awake_until_.store(now + 8000);
         if (listener_.UserActive() && now < named_until_.load()) named_until_.store(now + 8000);
-        if (wake_cue_.exchange(false)) {
+        // Wake word tones: rising when it starts listening, falling once it has the request or gives up.
+        if (wake_cue_.exchange(false)) { // just the name; heard even with audio cues off
             ShowStatus("Listening", 3.0f);
+            listening_open_ = true;
             if (cue_volume_ > 0.001f && audio_.GetOutputVolume() > 0.001f) cue_player_.Play(ListeningCueWav(true, cue_volume_), output_device_);
+        }
+        if (heard_cue_.exchange(false)) {
+            listening_open_ = false;
+            Cue(false, true);
+        } else if (listening_open_ && now >= named_until_.load() && (now >= awake_until_.load() || music_.IsPlaying()) &&
+                   !listener_.UserActive() && !brain_.IsBusy() && !speech_.IsSpeaking()) {
+            listening_open_ = false;
+            Cue(false, true);
         }
 
         POINT at{};
@@ -727,6 +737,7 @@ public:
         }
         named_until_.store(0);
         awake_until_.store(now + 8000);
+        heard_cue_.store(true);
         return true;
     }
 
@@ -1507,7 +1518,11 @@ private:
         // After a reply to something said aloud, the listening cue again: "your turn".
         if (end_cue_ && reply_audible_ && !user && !brain_.IsBusy() && !speech_.IsSpeaking() && speech_gap_ > 0.3f) {
             end_cue_ = false;
-            Cue(false, true);
+            if (!wake_on_.load()) Cue(false, true);
+            else if (!music_.IsPlaying()) { // the follow-up window opens
+                listening_open_ = true;
+                Cue(true, true);
+            }
         }
         // From launch they stay hidden until the first speech or interaction; debug and
         // Settings show them meanwhile.
@@ -1829,7 +1844,8 @@ private:
     CuePlayer cue_player_;
     float cue_volume_ = 0.7f;
     std::mutex note_mutex_;
-    std::atomic<bool> wake_on_{ false }, wake_cue_{ false };
+    std::atomic<bool> wake_on_{ false }, wake_cue_{ false }, heard_cue_{ false };
+    bool listening_open_ = false; // UI thread: a rising tone still awaits its falling one
     std::atomic<ULONGLONG> awake_until_{ 0 }, named_until_{ 0 };
     std::string wake_name_; // under voice_mutex_
     std::string heard_text_, heard_sound_, shown_title_, caption_, overlay_request_;
