@@ -158,6 +158,7 @@ INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('audio.input_gain', '1.0'),
     ('audio.output_volume', '0.85'),
     ('audio.aec_enabled', '1'),
+    ('audio.barge_in', '1'),
     ('ui.captions', '0'),
     ('vad.threshold', '0.50'),
     ('vad.trailing_silence_ms', '900'),

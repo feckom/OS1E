@@ -229,6 +229,7 @@ void SettingsWindow::LoadState() {
     ambient_quotes_ = db_.GetSettingInt("ambient.quotes", 0) != 0;
     LoadLabels();
     aec_ = db_.GetSettingInt("audio.aec_enabled", 1) != 0;
+    barge_in_ = db_.GetSettingInt("audio.barge_in", 1) != 0;
     vision_ = db_.GetSettingInt("vision.enabled", 1) != 0;
     think_ = db_.GetSettingInt("llm.think_mode", 0) != 0;
     autocommit_ = db_.GetSettingInt("git.auto_commit", 1) != 0;
@@ -821,48 +822,54 @@ void SettingsWindow::DrawAudioPage() {
     Fill(D2D1::RectF(meter.left, meter.top, meter.left + (meter.right - meter.left) * mic_level_, meter.bottom),
         kGood, 4.0f);
 
-    Card(290, 126, L"Listening & playback");
-    Label(320, L"Voice detection threshold", L"Higher ignores more background noise");
-    Slider(320, vad_, 0.1f, 0.9f, Format(L"%.2f", vad_), [this](float v) { vad_ = v; });
-    Label(351, L"Pause before reply", L"How long you may stop mid-sentence");
-    Slider(351, pause_, 500.0f, 2000.0f, Format(L"%.1f s", pause_ / 1000.0), [this](float v) {
+    Card(286, 154, L"Listening & playback");
+    Label(314, L"Voice detection threshold", L"Higher ignores more background noise");
+    Slider(314, vad_, 0.1f, 0.9f, Format(L"%.2f", vad_), [this](float v) { vad_ = v; });
+    Label(345, L"Pause before reply", L"How long you may stop mid-sentence");
+    Slider(345, pause_, 500.0f, 2000.0f, Format(L"%.1f s", pause_ / 1000.0), [this](float v) {
         pause_ = 100.0f * static_cast<int>(v / 100.0f + 0.5f);
     });
-    Label(382, L"Output volume");
-    Slider(382, volume_, 0.0f, 1.0f, Format(L"%.0f%%", volume_ * 100.0), [this](float v) {
+    Label(376, L"Output volume");
+    Slider(376, volume_, 0.0f, 1.0f, Format(L"%.0f%%", volume_ * 100.0), [this](float v) {
         volume_ = v;
         audio_.SetOutputVolume(v);
     });
+    Label(407, L"Voice interruption (barge-in)", aec_ ? L"Talk over OS1E to stop it" : L"Off while echo cancellation is off");
+    Toggle(407, barge_in_ && aec_, [this]() {
+        if (!aec_) return;
+        barge_in_ = !barge_in_;
+        db_.SetSetting("audio.barge_in", barge_in_ ? "1" : "0");
+    });
 
-    Card(428, 276, L"Voice & identity");
-    Label(466, L"Kokoro voice");
-    Select(3, 466, std::vector<std::wstring>(std::begin(kVoiceNames), std::end(kVoiceNames)), voice_sel_,
+    Card(448, 276, L"Voice & identity");
+    Label(486, L"Kokoro voice");
+    Select(3, 486, std::vector<std::wstring>(std::begin(kVoiceNames), std::end(kVoiceNames)), voice_sel_,
         [this](int i) {
             voice_sel_ = i;
             db_.SetSetting("tts.voice_id", kVoiceIds[i]);
         }, 130.0f);
-    Button(Rect(width_ - 166, 466, 120, 32), speech_.IsSpeaking() ? L"Stop" : L"Test Voice", true, true, [this]() {
+    Button(Rect(width_ - 166, 486, 120, 32), speech_.IsSpeaking() ? L"Stop" : L"Test Voice", true, true, [this]() {
         if (speech_.IsSpeaking()) speech_.Stop();
         else PlaySample();
     });
-    Label(500, L"Assistant name", L"Leave blank to follow the voice");
-    Field(edt_name_, D2D1::RectF(field_x, 500, width_ - 46.0f, 532));
-    Label(534, L"Echo cancellation & barge-in");
-    Toggle(534, aec_, [this]() {
+    Label(520, L"Assistant name", L"Leave blank to follow the voice");
+    Field(edt_name_, D2D1::RectF(field_x, 520, width_ - 46.0f, 552));
+    Label(554, L"Echo cancellation & barge-in");
+    Toggle(554, aec_, [this]() {
         aec_ = !aec_;
         db_.SetSetting("audio.aec_enabled", aec_ ? "1" : "0");
     });
-    Label(568, L"Speech speed");
-    Slider(568, speed_, 0.5f, 1.5f, Format(L"%.2fx", speed_), [this](float v) { speed_ = v; });
-    Label(602, L"Soft audio cues & volume");
-    Slider(602, cue_volume_, 0.0f, 1.0f, Format(L"%.0f%%", cue_volume_ * 100.0),
+    Label(588, L"Speech speed");
+    Slider(588, speed_, 0.5f, 1.5f, Format(L"%.2fx", speed_), [this](float v) { speed_ = v; });
+    Label(622, L"Soft audio cues & volume");
+    Slider(622, cue_volume_, 0.0f, 1.0f, Format(L"%.0f%%", cue_volume_ * 100.0),
         [this](float v) { cue_volume_ = v; }, 62.0f);
-    Toggle(602, cues_, [this]() {
+    Toggle(622, cues_, [this]() {
         cues_ = !cues_;
         db_.SetSetting("audio.cues", cues_ ? "1" : "0");
     });
-    Label(636, L"Expressive speech", L"Gentle pauses, now and then a \"Well,\"");
-    Toggle(636, expressive_, [this]() {
+    Label(656, L"Expressive speech", L"Gentle pauses, now and then a \"Well,\"");
+    Toggle(656, expressive_, [this]() {
         expressive_ = !expressive_;
         db_.SetSetting("tts.expressive", expressive_ ? "1" : "0");
     });

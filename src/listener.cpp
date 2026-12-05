@@ -130,6 +130,10 @@ void Listener::Configure(float threshold, int trailing_silence_ms) {
     silence_ms_.store((std::max)(100, trailing_silence_ms));
 }
 
+void Listener::SetBargeIn(bool on) {
+    if (barge_in_.exchange(on) != on) Trace("VAD", std::string("barge_in=") + (on ? "1" : "0"));
+}
+
 Listener::Status Listener::GetStatus() {
     std::lock_guard<std::mutex> lock(mutex_);
     return status_;
@@ -192,6 +196,18 @@ void Listener::ProcessFrame() {
     if (hooks_.is_speaking && hooks_.is_speaking()) playback_tail_ = 400 / kFrameMs;
     else if (playback_tail_) --playback_tail_;
     const bool playing = playback_tail_ > 0;
+    if (!playing) ignored_noted_ = false;
+    if (playing && !in_speech_ && !barge_in_.load()) { // nothing heard now is kept, not even as pre-roll
+        if (p >= threshold_.load() && !ignored_noted_) {
+            ignored_noted_ = true;
+            Trace("VAD", "trigger ignored: voice barge-in is disabled, probability " + std::to_string(p));
+        }
+        preroll_.clear();
+        voiced_run_ = 0;
+        std::lock_guard<std::mutex> lock(mutex_);
+        status_.probability = p;
+        return;
+    }
     const float threshold = threshold_.load();
     // Loud music raises the bar for starting speech, so it does not duck itself.
     const float music = !in_speech_ && hooks_.music_rms ? hooks_.music_rms() : 0.0f;

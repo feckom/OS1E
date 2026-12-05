@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.76] - 2026-12-05
+### Added
+- Settings > Audio & Voice > "Voice interruption (barge-in)" switch. With it or echo cancellation off, the microphone is ignored while OS1E speaks; Esc / Space still stop it.
+
 ## [0.2.75] - 2026-12-05
 ### Added
 - `--debug-log` writes a detailed trace of startup, hardware, audio/VAD and model communication to `.cache/debug_log.txt`.
@@ -506,3 +510,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 00:01] v0.2.73 (Added) ui: RAM and VRAM in use on the Models tab
 - [2026-12-05 00:05] v0.2.74 (Changed) ui: compact local model list on the Models tab
 - [2026-12-05 00:56] v0.2.75 (Added) feat: --debug-log writes a full diagnostic trace to .cache/debug_log.txt
+- [2026-12-05 01:14] v0.2.76 (Added) feat: Settings switch to disable voice barge-in

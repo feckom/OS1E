@@ -1,4 +1,5 @@
 // Feeds the WAV from tts_smoke through VAD + Whisper, and checks the barge-in gate.
+#include "commands.h"
 #include "listener.h"
 #include <cstdint>
 #include <cstdio>
@@ -35,6 +36,31 @@ int main() {
     if (run(true, 0.0f, 1.0f, false).barge_ins != 1) { printf("FAIL barge-in\n"); return 1; }
     // Faint leakage of our own playback must not interrupt.
     if (run(true, 0.2f, 0.03f, false).barge_ins != 0) { printf("FAIL echo gate\n"); return 1; }
+
+    // Voice interruption off: speech over playback is dropped; afterwards it is heard again.
+    {
+        os1e::Listener listener;
+        bool speaking = true;
+        int interrupts = 0;
+        listener.SetBargeIn(false);
+        listener.Start({ [&] { return speaking; }, [] { return 0.0f; }, [&] { ++interrupts; } }, 0.5f, 500);
+        auto feed = [&] {
+            for (size_t i = 0; i < audio.size(); i += 160)
+                listener.Feed(&audio[i], (audio.size() - i < 160) ? audio.size() - i : 160);
+        };
+        feed();
+        if (interrupts || listener.GetStatus().segments || listener.GetStatus().barge_ins) {
+            printf("FAIL barge-in off still listened during playback\n");
+            return 1;
+        }
+        speaking = false;
+        feed();
+        if (interrupts || listener.GetStatus().segments != 1) { printf("FAIL barge-in off stayed deaf\n"); return 1; }
+    }
+    if (os1e::KeyAction(VK_ESCAPE) != os1e::Action::Stop || os1e::KeyAction(VK_SPACE) != os1e::Action::Stop) {
+        printf("FAIL Esc / Space no longer stop\n");
+        return 1;
+    }
 
     // Sustained multi-sentence TTS playback with echo leakage + brief pauses, followed by
     // natural user speech: must NOT self-trigger during leakage, then MUST barge in immediately,

@@ -603,7 +603,13 @@ public:
         }
     }
 
+    // Voice interruption needs both switches; Esc and Space do not depend on it.
+    bool VoiceBargeIn() {
+        return db_.GetSettingInt("audio.aec_enabled", 1) != 0 && db_.GetSettingInt("audio.barge_in", 1) != 0;
+    }
+
     void StartListener() {
+        listener_.SetBargeIn(VoiceBargeIn());
         listener_.Start({
             // Only audible speech: while OS1E is still thinking, the user can simply go on.
             [this] { return speech_.IsSpeaking() && !speech_.IsSilentPacing(); },
@@ -814,6 +820,7 @@ public:
                 LoadVoice();
                 ApplyOutputDevice();
                 echo_.SetEnabled(db_.GetSettingInt("audio.aec_enabled", 1) != 0);
+                listener_.SetBargeIn(VoiceBargeIn());
                 listener_.Configure(db_.GetSettingFloat("vad.threshold", 0.5f),
                     db_.GetSettingInt("vad.trailing_silence_ms", 900));
             }
