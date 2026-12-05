@@ -53,17 +53,11 @@ $SqliteObj = Join-Path $Build "sqlite3.obj"
 if (-not (Test-Path $SqliteObj)) {
     Invoke-Msvc "cl.exe /nologo /c /O2 /MD /DSQLITE_ENABLE_FTS5 /Fo`"$SqliteObj`" `"$Sqlite\sqlite3.c`""
 }
-$Speex = Join-Path $BinDir "speexdsp\speexdsp-SpeexDSP-1.2.1"
-$SpeexLib = Join-Path $Build "speexdsp.lib"
-if (-not (Test-Path $SpeexLib)) {
-    $SpeexOut = Join-Path $Build "speex"
-    New-Item -ItemType Directory -Force -Path $SpeexOut | Out-Null
-    $Files = ("mdf", "preprocess", "filterbank", "fftwrap", "kiss_fft", "kiss_fftr" |
-        ForEach-Object { "`"$Speex\libspeexdsp\$_.c`"" }) -join " "
-    Invoke-Msvc "cl.exe /nologo /c /O2 /MD /DFLOATING_POINT /DUSE_KISS_FFT /DEXPORT= /I`"$Speex\include`" /I`"$Speex\libspeexdsp`" /Fo`"$SpeexOut\\`" $Files && lib.exe /nologo /OUT:`"$SpeexLib`" `"$SpeexOut\*.obj`""
-}
-$Common = "/I`"$Speex\include`" /nologo /utf-8 /std:c++17 /O2 /MD /EHsc /DUNICODE /D_UNICODE /DNOMINMAX /I`"$Sqlite`" /I`"$OrtInc`" /I`"$Build`" /I`"$Root\src`" /Fo`"$Build\\`""
-$Libs = "`"$SpeexLib`" `"$SqliteObj`" `"$OrtLib\onnxruntime.lib`" ole32.lib user32.lib gdi32.lib"
+$WebRtc = Join-Path $BinDir "webrtc-apm"
+$WebRtcInc = "/I`"$WebRtc\src`" /I`"$WebRtc\src\third_party\abseil-cpp`" /DWEBRTC_WIN"
+$WebRtcLib = Join-Path $WebRtc "lib\audio_processing.lib"
+$Common = "$WebRtcInc /nologo /utf-8 /std:c++17 /O2 /MD /EHsc /DUNICODE /D_UNICODE /DNOMINMAX /I`"$Sqlite`" /I`"$OrtInc`" /I`"$Build`" /I`"$Root\src`" /Fo`"$Build\\`""
+$Libs = "`"$WebRtcLib`" `"$SqliteObj`" `"$OrtLib\onnxruntime.lib`" ole32.lib user32.lib gdi32.lib winmm.lib"
 $Res = Join-Path $Build "os1e.res"
 # A running instance locks the exe; Windows still allows renaming it out of the way.
 $Exe = Join-Path $BinDir "os1e.exe"

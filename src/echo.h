@@ -1,30 +1,26 @@
 #pragma once
 
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
-struct SpeexEchoState_;
-struct SpeexPreprocessState_;
-
 namespace os1e {
 
-// SpeexDSP echo canceller plus residual suppression, 16 kHz mono, 10 ms frames.
+// WebRTC AEC3 echo canceller + high-pass filter, 16 kHz mono, 10 ms frames.
 class EchoCore {
 public:
-    static constexpr int kFrame = 160, kTail = 3200; // 200 ms echo tail
+    static constexpr int kFrame = 160;
     EchoCore();
     ~EchoCore();
     void Reset();
     void Process(const float* mic, const float* reference, float* out); // kFrame samples each
 
 private:
-    SpeexEchoState_* echo_ = nullptr;
-    SpeexPreprocessState_* preprocess_ = nullptr;
-    float hp_mic_x_ = 0.0f, hp_mic_y_ = 0.0f;
-    float hp_ref_x_ = 0.0f, hp_ref_y_ = 0.0f;
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
 
 // Cancels what the speakers play (speech, music, anything else) from the microphone.

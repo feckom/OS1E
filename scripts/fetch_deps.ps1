@@ -36,15 +36,7 @@ $llama = "https://github.com/ggml-org/llama.cpp/releases/download/b12973"
 Expand-Dep "llama" @("$llama/llama-b12973-bin-win-cuda-12.4-x64.zip", "$llama/cudart-llama-bin-win-cuda-12.4-x64.zip")
 Expand-Dep "whisper" @("https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-win-cuda-12.4.0-x64.zip")
 
-$speex = Join-Path $Deps "speexdsp"
-if (-not (Test-Path (Join-Path $speex ".ok"))) {
-    $zip = Get-File "https://github.com/xiph/speexdsp/archive/refs/tags/SpeexDSP-1.2.1.zip" "speexdsp-1.2.1.zip"
-    Expand-Archive -Path $zip -DestinationPath $speex -Force
-    Set-Content -Encoding ASCII -Path (Join-Path $speex "speexdsp-SpeexDSP-1.2.1\include\speex\speexdsp_config_types.h") -Value @(
-        "#pragma once", "#include <stdint.h>", "typedef int16_t spx_int16_t;", "typedef uint16_t spx_uint16_t;",
-        "typedef int32_t spx_int32_t;", "typedef uint32_t spx_uint32_t;")
-    New-Item -ItemType File -Path (Join-Path $speex ".ok") -Force | Out-Null
-}
+Expand-Dep "webrtc-apm" @("https://github.com/get-wrecked/webrtc-audioprocessing/releases/download/M124/webrtc-audioprocessing-M124-win-x64.zip")
 $espeak = Join-Path $Deps "espeak"
 if (-not (Test-Path (Join-Path $espeak ".ok"))) {
     $msi = Get-File "https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi"

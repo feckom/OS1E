@@ -3,8 +3,7 @@
 #include <audioclient.h>
 #include <mmdeviceapi.h>
 #include <wrl/client.h>
-#include <speex/speex_echo.h>
-#include <speex/speex_preprocess.h>
+#include "modules/audio_processing/include/audio_processing.h"
 #include "log.h"
 #include <algorithm>
 #include <cmath>
@@ -14,46 +13,41 @@ using Microsoft::WRL::ComPtr;
 
 namespace os1e {
 
-EchoCore::EchoCore() { Reset(); }
+struct EchoCore::Impl {
+    rtc::scoped_refptr<webrtc::AudioProcessing> apm;
+};
 
-EchoCore::~EchoCore() {
-    if (preprocess_) speex_preprocess_state_destroy(preprocess_);
-    if (echo_) speex_echo_state_destroy(echo_);
-}
+EchoCore::EchoCore() : impl_(std::make_unique<Impl>()) { Reset(); }
+
+EchoCore::~EchoCore() = default;
 
 void EchoCore::Reset() {
-    if (preprocess_) speex_preprocess_state_destroy(preprocess_);
-    if (echo_) speex_echo_state_destroy(echo_);
-    int rate = 16000, off = 0, suppress = -55, suppress_active = -30;
-    echo_ = speex_echo_state_init(kFrame, kTail);
-    speex_echo_ctl(echo_, SPEEX_ECHO_SET_SAMPLING_RATE, &rate);
-    preprocess_ = speex_preprocess_state_init(kFrame, rate);
-    speex_preprocess_ctl(preprocess_, SPEEX_PREPROCESS_SET_ECHO_STATE, echo_); // residual echo
-    speex_preprocess_ctl(preprocess_, SPEEX_PREPROCESS_SET_ECHO_SUPPRESS, &suppress);
-    speex_preprocess_ctl(preprocess_, SPEEX_PREPROCESS_SET_ECHO_SUPPRESS_ACTIVE, &suppress_active);
-    speex_preprocess_ctl(preprocess_, SPEEX_PREPROCESS_SET_DENOISE, &off);     // keep speech intact for VAD/STT
-    hp_mic_x_ = hp_mic_y_ = 0.0f;
-    hp_ref_x_ = hp_ref_y_ = 0.0f;
+    impl_->apm = webrtc::AudioProcessingBuilder().Create();
+    if (!impl_->apm) return;
+    webrtc::AudioProcessing::Config config;
+    config.echo_canceller.enabled = true;
+    config.echo_canceller.mobile_mode = false;
+    config.high_pass_filter.enabled = true;
+    config.noise_suppression.enabled = false; // keep speech intact for VAD/STT
+    config.gain_controller1.enabled = false;
+    config.gain_controller2.enabled = false;
+    impl_->apm->ApplyConfig(config);
 }
 
 void EchoCore::Process(const float* mic, const float* reference, float* out) {
-    // ~85 Hz 1st-order high-pass at 16 kHz removes DC and desk/speaker rumble before the adaptive filter.
-    constexpr float kHpAlpha = 0.967f;
-    spx_int16_t m[kFrame], r[kFrame], o[kFrame];
-    auto pcm = [](float v) { return static_cast<spx_int16_t>((std::max)(-1.0f, (std::min)(1.0f, v)) * 32767.0f); };
-    for (int i = 0; i < kFrame; ++i) {
-        const float mx = mic[i];
-        hp_mic_y_ = kHpAlpha * (hp_mic_y_ + mx - hp_mic_x_);
-        hp_mic_x_ = mx;
-        const float rx = reference[i];
-        hp_ref_y_ = kHpAlpha * (hp_ref_y_ + rx - hp_ref_x_);
-        hp_ref_x_ = rx;
-        m[i] = pcm(hp_mic_y_);
-        r[i] = pcm(hp_ref_y_);
+    if (!impl_->apm) {
+        std::copy(mic, mic + kFrame, out);
+        return;
     }
-    speex_echo_cancellation(echo_, m, r, o);
-    speex_preprocess_run(preprocess_, o);
-    for (int i = 0; i < kFrame; ++i) out[i] = o[i] / 32767.0f;
+    const webrtc::StreamConfig cfg(16000, 1);
+    float ref_out[kFrame];
+    const float* ref_in_ptr = reference;
+    float* ref_out_ptr = ref_out;
+    impl_->apm->ProcessReverseStream(&ref_in_ptr, cfg, cfg, &ref_out_ptr);
+
+    const float* mic_in_ptr = mic;
+    float* mic_out_ptr = out;
+    impl_->apm->ProcessStream(&mic_in_ptr, cfg, cfg, &mic_out_ptr);
 }
 
 void EchoCanceller::SetEnabled(bool on) {
@@ -95,8 +89,7 @@ void EchoCanceller::Process(std::vector<float>& block, unsigned long long qpc) {
         pre_ = post_ = 0.0;
         measured_ = 0;
         underruns_ = 0;
-        Trace("AEC", "SpeexDSP active, filter reset: 16000 Hz, frame " + std::to_string(EchoCore::kFrame) +
-            ", tail " + std::to_string(EchoCore::kTail) + " samples");
+        Trace("AEC", "WebRTC AEC3 active, filter reset: 16000 Hz, frame " + std::to_string(EchoCore::kFrame));
     }
     // Follow the timestamps, gently nudging for clock drift and resetting only on real discontinuities.
     // Missing or backwards timestamps leave the cursor running on sample count.
