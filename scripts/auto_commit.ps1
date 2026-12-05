@@ -17,10 +17,11 @@ try {
         return
     }
 
-    # Auto versioning: every commit bumps the patch number in VERSION.
+    # Auto versioning: every commit bumps the patch number in VERSION; after x.y.99 comes x.(y+1).0.
     $VersionFile = Join-Path $RepoRoot "VERSION"
     $v = [version](Get-Content $VersionFile -Raw).Trim()
-    $Version = "{0}.{1}.{2}" -f $v.Major, $v.Minor, ($v.Build + 1)
+    $Version = if ($v.Build -ge 99) { "{0}.{1}.0" -f $v.Major, ($v.Minor + 1) }
+        else { "{0}.{1}.{2}" -f $v.Major, $v.Minor, ($v.Build + 1) }
     Set-Content -Path $VersionFile -Value $Version -Encoding ASCII
 
     $Changelog = Join-Path $RepoRoot "CHANGELOG.md"

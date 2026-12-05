@@ -27,5 +27,5 @@
 ## Workflow & Portability Rules
 - Keep all build caches, temporary files, and virtual environments inside .cache/.
 - Native dependencies live in bin/<name>/ (fetched by scripts/fetch_deps.ps1, never committed); there is no third_party/ directory.
-- After every verified change, run scripts/auto_commit.ps1 -Message "..." (it bumps VERSION, appends to CHANGELOG.md and commits), then rebuild so the exe shows the new version.
+- After every verified change, run scripts/auto_commit.ps1 -Message "..." (it bumps VERSION, going from x.y.99 to x.(y+1).0, appends to CHANGELOG.md and commits), then rebuild so the exe shows the new version.
 - memory/assistant.db is personal data and stays out of git; the app creates it from memory/schema.sql.
