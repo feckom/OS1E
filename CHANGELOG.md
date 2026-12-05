@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.37] - 2026-12-05
+### Changed
+- Island: the camera icon sits right after the speaker.
+
 ## [0.3.36] - 2026-12-05
 ### Changed
 - Island: one icon cycles repeat and shuffle.
@@ -822,3 +826,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 21:41] v0.3.34 (Changed) feat: island play/pause, captions and lyrics cycle, cursor icon
 - [2026-12-05 21:45] v0.3.35 (Changed) fix: stray bracket in lyrics, more forgiving wake word
 - [2026-12-05 21:54] v0.3.36 (Changed) feat: island icon cycles repeat and shuffle
+- [2026-12-05 22:04] v0.3.37 (Changed) ui: camera icon next to the speaker in the island

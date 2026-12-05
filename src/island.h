@@ -16,7 +16,7 @@ namespace os1e {
 
 class DynamicIsland {
 public:
-    enum Item { Mic, Sound, Play, Modes, Camera, TextInput, Captions, Pin, Fullscreen, Memory, Settings, Exit, ItemCount };
+    enum Item { Mic, Sound, Camera, Play, Modes, TextInput, Captions, Pin, Fullscreen, Memory, Settings, Exit, ItemCount };
     static constexpr float kTop = 11.0f, kHeight = 38.0f, kCell = 40.0f, kPad = 8.0f, kDivider = 9.0f;
     static constexpr float kWidth = kCell * ItemCount + kDivider + 2 * kPad;
     static constexpr float kTrigger = 24.0f;                  // top strip that opens it
@@ -287,7 +287,7 @@ private:
     void DrawLabel(ID2D1RenderTarget* t, IDWriteFactory* dwrite, ID2D1SolidColorBrush* brush, float width, float top,
                    unsigned ink, unsigned back, const State& state, float e) {
         if (highlight_ <= 0.02f || hovered_ < 0 || !dwrite) return;
-        static const wchar_t* names[ItemCount] = { L"Mute microphone (Shift+M)", L"Mute sound (M)", L"Play music", L"Shuffle and repeat: off", L"Disable camera (C)", L"Type or attach image (I)", L"Captions and lyrics: off",
+        static const wchar_t* names[ItemCount] = { L"Mute microphone (Shift+M)", L"Mute sound (M)", L"Disable camera (C)", L"Play music", L"Shuffle and repeat: off", L"Type or attach image (I)", L"Captions and lyrics: off",
             L"Always on top", L"Fullscreen (F)", L"Memory Explorer", L"Settings", L"Exit OS1E" };
         const wchar_t* text = hovered_ == Mic && state.mic_muted ? L"Unmute microphone (Shift+M)"
             : hovered_ == Sound && state.sound_muted ? L"Unmute sound (M)"
