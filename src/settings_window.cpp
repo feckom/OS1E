@@ -59,7 +59,7 @@ const char* const kTables[] = { "all", "sessions", "episodes", "facts", "tasks_r
 struct ModelInfo { const wchar_t* name; const wchar_t* path; bool required; const wchar_t* also = nullptr; };
 const ModelInfo kModels[] = {
     { L"Qwen3-4B Instruct (language)", L"models\\llm\\*.gguf", true },
-    { L"Whisper small.en (speech to text)", L"models\\whisper\\*.bin", true },
+    { L"Whisper large-v3-turbo (speech to text)", L"models\\whisper\\ggml-large-v3-turbo-q5_0.bin", true },
     { L"Silero VAD (voice activity)", L"models\\vad\\*.onnx", true },
     { L"Kokoro (text to speech)", L"models\\tts\\*.onnx", true, L"models\\tts\\config.json" },
     { L"Kokoro voice embeddings", L"models\\tts\\voices*.bin", true },

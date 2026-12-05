@@ -1,4 +1,5 @@
 #include "lyrics.h"
+#include "listener.h"
 #include <windows.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -223,12 +224,12 @@ void Lyrics::WorkerProc() {
         while (!quit_.load() && (!idle_() || !generate_.load())) Sleep(500);
         if (quit_.load()) break;
         if (!NeedsLyrics(track)) continue;
+        // The listener downloads the model; until then there is nothing to transcribe with.
+        while (!quit_.load() && GetFileAttributesW(kWhisperModel) == INVALID_FILE_ATTRIBUTES) Sleep(1000);
+        if (quit_.load()) break;
         say("transcribing");
-        const wchar_t* whisper_model = (GetFileAttributesW(L"models\\whisper\\ggml-small.en-q5_1.bin") != INVALID_FILE_ATTRIBUTES)
-            ? L"-m models\\whisper\\ggml-small.en-q5_1.bin"
-            : L"-m models\\whisper\\ggml-small.en.bin";
         if (!whisper_.Running() && !whisper_.StartAndWait(L"bin\\whisper\\Release\\whisper-server.exe",
-                whisper_model, L".cache\\whisper-lyrics.log", L"/", 60000,
+                kWhisperArgs, L".cache\\whisper-lyrics.log", L"/", 120000,
                 [this] { return quit_.load(); })) {
             say("Whisper failed");
             continue;

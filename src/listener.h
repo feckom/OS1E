@@ -26,6 +26,10 @@ inline bool HasWords(const std::string& text) {
 }
 
 // Microphone -> Silero VAD segmentation -> whisper-server (CUDA) transcript.
+// The one speech-to-text model, for listening and for lyrics.
+constexpr const wchar_t* kWhisperModel = L"models\\whisper\\ggml-large-v3-turbo-q5_0.bin";
+constexpr const wchar_t* kWhisperArgs = L"-m models\\whisper\\ggml-large-v3-turbo-q5_0.bin -l en";
+
 class Listener {
 public:
     struct Hooks {
@@ -63,6 +67,7 @@ private:
     void ProcessFrame();
     void ForgetSpeech(); // capture thread: VAD state, pre-roll and the utterance in progress
     void WorkerProc();
+    bool FetchModel(); // downloads kWhisperModel when it is missing
     void SetState(const char* state);
     void Log(const std::string& line);
 

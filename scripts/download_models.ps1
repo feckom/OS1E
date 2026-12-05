@@ -46,11 +46,11 @@ Download-Resumable `
     -DestPath (Join-Path $Root "models\vad\silero_vad.onnx") `
     -Label "Silero VAD (silero_vad.onnx)"
 
-# 2. Whisper English (ggml-small.en-q5_1.bin)
+# 2. Whisper large-v3-turbo (also fetched by the app when missing)
 Download-Resumable `
-    -Url "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin" `
-    -DestPath (Join-Path $Root "models\whisper\ggml-small.en-q5_1.bin") `
-    -Label "Whisper Small EN Q5_1 (ggml-small.en-q5_1.bin)"
+    -Url "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin" `
+    -DestPath (Join-Path $Root "models\whisper\ggml-large-v3-turbo-q5_0.bin") `
+    -Label "Whisper large-v3-turbo Q5_0 (ggml-large-v3-turbo-q5_0.bin)"
 
 # 3. Kokoro TTS ONNX + Voices
 Download-Resumable `

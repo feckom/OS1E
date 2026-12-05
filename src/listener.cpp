@@ -324,16 +324,48 @@ void Listener::ProcessFrame() {
     }
 }
 
+// A partial file stays and is resumed at the next start.
+bool Listener::FetchModel() {
+    if (GetFileAttributesW(kWhisperModel) != INVALID_FILE_ATTRIBUTES) return true;
+    const wchar_t* part = L".cache\\models\\whisper-app.part";
+    for (const wchar_t* folder : { L".cache", L".cache\\models", L"models", L"models\\whisper" }) {
+        CreateDirectoryW(folder, nullptr);
+    }
+    std::wstring command = L"curl.exe -L --fail -s -C - --retry 3 --retry-delay 2 -o " + std::wstring(part) +
+        L" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, &command[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        Log("whisper model download could not start");
+        return false;
+    }
+    while (running_.load() && WaitForSingleObject(pi.hProcess, 500) == WAIT_TIMEOUT) {
+        WIN32_FILE_ATTRIBUTE_DATA data{};
+        const unsigned long long size = GetFileAttributesExW(part, GetFileExInfoStandard, &data)
+            ? (static_cast<unsigned long long>(data.nFileSizeHigh) << 32) | data.nFileSizeLow : 0;
+        std::lock_guard<std::mutex> lock(mutex_);
+        status_.state = "downloading speech model: " + std::to_string(size / 1000000) + " of 574 MB";
+    }
+    DWORD code = 1;
+    if (!running_.load()) TerminateProcess(pi.hProcess, 1);
+    else GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    const bool ok = code == 0 && MoveFileExW(part, kWhisperModel, MOVEFILE_REPLACE_EXISTING) != 0;
+    if (!ok && running_.load()) Log("whisper model download failed, curl exit " + std::to_string(code));
+    return ok;
+}
+
 void Listener::WorkerProc() {
-    SetState("loading Whisper");
     std::string response;
     bool ready = false;
-    const wchar_t* whisper_model = (GetFileAttributesW(L"models\\whisper\\ggml-small.en.bin") != INVALID_FILE_ATTRIBUTES)
-        ? L"-m models\\whisper\\ggml-small.en.bin"
-        : L"-m models\\whisper\\ggml-small.en-q5_1.bin";
-    Trace("STT", "model: " + Ascii(whisper_model));
-    ready = whisper_.StartAndWait(L"bin\\whisper\\Release\\whisper-server.exe", whisper_model,
-        L".cache\\whisper-server.log", L"/", 60000, [this] { return !running_.load(); });
+    if (FetchModel()) {
+        SetState("loading Whisper");
+        Trace("STT", "model: " + Ascii(kWhisperArgs));
+        ready = whisper_.StartAndWait(L"bin\\whisper\\Release\\whisper-server.exe", kWhisperArgs,
+            L".cache\\whisper-server.log", L"/", 120000, [this] { return !running_.load(); });
+    }
     SetState(ready ? "listening" : "Whisper failed (see .cache/whisper-server.log)");
     Log(ready ? "whisper ready" : "whisper failed");
 

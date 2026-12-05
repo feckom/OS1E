@@ -518,6 +518,7 @@ public:
         // One cue, when capture closes on a real utterance: never while the user is talking.
         // `segments` counts exactly those; coughs too short to transcribe do not count.
         const Listener::Status capture = listener_.GetStatus();
+        if (capture.state.rfind("downloading", 0) == 0) ShowStatus(capture.state, 1.0f);
         if (voice_mode_ && capture.segments > segments_cued_ && capture.state != "hearing speech") Cue(false, true);
         segments_cued_ = capture.segments;
 
