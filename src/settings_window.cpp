@@ -223,7 +223,7 @@ void SettingsWindow::LoadState() {
     gain_ = db_.GetSettingFloat("audio.input_gain", 1.0f);
     volume_ = db_.GetSettingFloat("audio.output_volume", 0.85f);
     speed_ = db_.GetSettingFloat("tts.speed", 1.0f);
-    turns_ = static_cast<float>(db_.GetSettingInt("llm.history_turns", 14));
+    turns_ = static_cast<float>(db_.GetSettingInt("llm.history_turns", 8));
     retention_ = static_cast<float>(db_.GetSettingInt("memory.retention_days", 0));
     auto_facts_ = db_.GetSettingInt("memory.auto_facts", 1) != 0;
     expressive_ = db_.GetSettingInt("tts.expressive", 0) != 0;

@@ -159,6 +159,11 @@ UPDATE settings SET setting_value = '600' WHERE setting_key = 'vad.trailing_sile
     AND NOT EXISTS (SELECT 1 FROM settings WHERE setting_key = 'migration.silence_600');
 INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES ('migration.silence_600', '1');
 
+-- Existing databases move from the old 14-turn history default once.
+UPDATE settings SET setting_value = '8' WHERE setting_key = 'llm.history_turns' AND setting_value = '14'
+    AND NOT EXISTS (SELECT 1 FROM settings WHERE setting_key = 'migration.history_8');
+INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES ('migration.history_8', '1');
+
 -- Default OS1E Settings
 INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('window.width', '760'),
@@ -187,7 +192,7 @@ INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('app.author', ''),
     ('ui.startup_morph', '-1'),
     ('llm.think_mode', '0'),
-    ('llm.history_turns', '14'),
+    ('llm.history_turns', '8'),
     ('llm.idle_summary_minutes', '30'),
     ('memory.retention_days', '0'),
     ('memory.auto_facts', '1'),

@@ -805,7 +805,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
     open_episode_ = episode;
     history_.push_back({ "user", seen.empty() ? utterance
         : utterance + "\n(The user attached an image. A vision model describes it as: " + seen + ")", episode });
-    const size_t limit = static_cast<size_t>((std::max)(2, db_.GetSettingInt("llm.history_turns", 14))) * 2;
+    const size_t limit = static_cast<size_t>((std::max)(2, db_.GetSettingInt("llm.history_turns", 8))) * 2;
     // Trim whole exchanges so a tool result never loses its call.
     while (history_.size() > limit || (!history_.empty() && history_.front().role != "user")) history_.pop_front();
 
