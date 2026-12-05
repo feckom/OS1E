@@ -549,3 +549,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 02:16] v0.2.79 (Fixed) fix: bugs from project review (sessions after delete, mic ring buffer, tool timeout, camera, server cleanup, subtitles)
 - [2026-12-05 02:28] v0.2.80 (Fixed) fix: second review round (undecodable track loop, broken LLM stream, lost microphone, text pill, UTF-8, settings fields)
 - [2026-12-05 02:42] v0.2.81 (Changed) perf: calm frame rate when idle, weather location read once a second
+- [2026-12-05 03:04] v0.2.82 (Changed) perf: improve AEC with event-driven loopback, high-pass filter, drift nudge, and ERLE diagnostics

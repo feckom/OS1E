@@ -14,7 +14,7 @@ namespace os1e {
 // SpeexDSP echo canceller plus residual suppression, 16 kHz mono, 10 ms frames.
 class EchoCore {
 public:
-    static constexpr int kFrame = 160, kTail = 4096; // 256 ms echo tail
+    static constexpr int kFrame = 160, kTail = 3200; // 200 ms echo tail
     EchoCore();
     ~EchoCore();
     void Reset();
@@ -23,6 +23,8 @@ public:
 private:
     SpeexEchoState_* echo_ = nullptr;
     SpeexPreprocessState_* preprocess_ = nullptr;
+    float hp_mic_x_ = 0.0f, hp_mic_y_ = 0.0f;
+    float hp_ref_x_ = 0.0f, hp_ref_y_ = 0.0f;
 };
 
 // Cancels what the speakers play (speech, music, anything else) from the microphone.
@@ -69,6 +71,7 @@ private:
     bool was_active_ = false;
     double pre_ = 0.0, post_ = 0.0; // energy while something was playing, for the debug log
     int measured_ = 0;              // frames in those sums
+    int underruns_ = 0;             // frames where loopback reference had not arrived yet
 };
 
 } // namespace os1e
