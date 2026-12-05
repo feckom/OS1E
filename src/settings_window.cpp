@@ -46,7 +46,7 @@ constexpr float kUiScale = 0.82f;
 
 float UiScale(UINT dpi) { return dpi / 96.0f * kUiScale; }
 
-const wchar_t* const kTabs[] = { L"Audio & Voice", L"Camera & Vision", L"Memory", L"Models", L"Advanced", L"Screen", L"About" };
+const wchar_t* const kTabs[] = { L"Audio", L"Vision", L"Memory", L"Models", L"Advanced", L"Screen", L"About" };
 const char* const kVoiceIds[] = { "af_sky", "af_heart", "bf_emma", "am_michael", "bm_george" };
 const wchar_t* const kVoiceNames[] = { L"Sky  (af_sky)", L"Heart  (af_heart)", L"Emma  (bf_emma)",
                                        L"Michael  (am_michael)", L"George  (bm_george)" };

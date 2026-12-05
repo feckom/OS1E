@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.6] - 2026-12-05
+### Changed
+- Settings tabs are called Audio and Vision.
+
 ## [0.3.5] - 2026-12-05
 ### Changed
 - Settings has an About page with the name, version and author.
@@ -659,3 +663,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 18:18] v0.3.3 (Changed) perf: keep the vision server loaded briefly when VRAM allows
 - [2026-12-05 18:19] v0.3.4 (Changed) ui: smaller Settings window
 - [2026-12-05 18:19] v0.3.5 (Changed) feat: About page in Settings
+- [2026-12-05 18:20] v0.3.6 (Changed) ui: Settings tabs renamed to Audio and Vision
