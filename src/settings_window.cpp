@@ -151,9 +151,9 @@ void SettingsWindow::CreateWindowOnce(HWND parent) {
     make_font(22.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, f_title_);
     make_font(21.0f, DWRITE_FONT_WEIGHT_NORMAL, f_side_);
     make_font(21.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, f_side_on_);
-    make_font(14.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, f_head_);
-    make_font(13.5f, DWRITE_FONT_WEIGHT_NORMAL, f_body_);
-    make_font(12.0f, DWRITE_FONT_WEIGHT_NORMAL, f_small_);
+    make_font(16.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, f_head_);
+    make_font(15.5f, DWRITE_FONT_WEIGHT_NORMAL, f_body_);
+    make_font(14.0f, DWRITE_FONT_WEIGHT_NORMAL, f_small_);
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -507,7 +507,7 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         DwmSetWindowAttribute(hwnd, 35 /*DWMWA_CAPTION_COLOR*/, &caption, sizeof(caption));
 
         edit_brush_ = CreateSolidBrush(RGB(36, 39, 45));
-        edit_font_ = CreateFontW(-static_cast<int>(14 * UiScale(GetDpiForWindow(hwnd)) + 0.5f), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        edit_font_ = CreateFontW(-static_cast<int>(16 * UiScale(GetDpiForWindow(hwnd)) + 0.5f), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
         for (HWND* edit : { &edt_name_, &edt_weather_, &edt_search_ }) {
             *edit = CreateWindowW(L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 10, 10,
@@ -672,7 +672,7 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         brush_.Reset();
         ink_brush_.Reset();
         const HFONT old = edit_font_;
-        edit_font_ = CreateFontW(-static_cast<int>(14 * UiScale(HIWORD(wParam)) + 0.5f), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        edit_font_ = CreateFontW(-static_cast<int>(16 * UiScale(HIWORD(wParam)) + 0.5f), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
         for (HWND edit : { edt_name_, edt_weather_, edt_search_ }) {
             SendMessageW(edit, WM_SETFONT, reinterpret_cast<WPARAM>(edit_font_), TRUE);
@@ -781,8 +781,8 @@ void SettingsWindow::Field(HWND edit, const D2D1_RECT_F& r) {
         return;
     }
     const float s = UiScale(GetDpiForWindow(hwnd_));
-    const int x = static_cast<int>((r.left + 10) * s), y = static_cast<int>((r.top + 6) * s);
-    const int w = static_cast<int>((r.right - r.left - 20) * s), h = static_cast<int>(20 * s);
+    const int x = static_cast<int>((r.left + 10) * s), y = static_cast<int>((r.top + 5) * s);
+    const int w = static_cast<int>((r.right - r.left - 20) * s), h = static_cast<int>(22 * s);
     RECT now{};
     GetWindowRect(edit, &now);
     MapWindowPoints(nullptr, hwnd_, reinterpret_cast<POINT*>(&now), 2);
