@@ -104,6 +104,7 @@ private:
     unsigned next_call_id_ = 0; // for tool calls the model sent without an id
     bool session_used_ = false;
     bool asked_name_ = false, awaiting_name_ = false; // once per run
+    long long intro_episode_ = 0; // worker: the turn whose reply asked for the name
     ExpressiveSpeech expressive_;                     // worker thread only
 public:
     int progress_after_ms = 3000; // a slower tool gets one short spoken status (tests shorten it)

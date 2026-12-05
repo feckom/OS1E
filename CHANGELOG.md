@@ -3,6 +3,12 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.88] - 2026-12-05
+### Fixed
+- The name question is asked once per run and answered only by the next thing said.
+- Interrupted or failed turns no longer leave the conversation unanswered in the model context.
+- Split or unusable tool-call tags are not spoken or run, skipped tool-call indexes are ignored, and a successful web search clears an earlier failure.
+
 ## [0.2.87] - 2026-12-05
 ### Fixed
 - "Download missing models" fetches the vision models also without a camera.
@@ -563,3 +569,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 03:28] v0.2.85 (Changed) perf: switch Whisper to small.en-q5_1 and add automatic VRAM profiles for LLM and Vision
 - [2026-12-05 03:31] v0.2.86 (Changed) fix: apply 12288 context size on high-VRAM GPUs when llm.context_size is at schema default 8192
 - [2026-12-05 03:47] v0.2.87 (Fixed) fix: settings and main window bugs, vision models downloaded without a camera
+- [2026-12-05 03:53] v0.2.88 (Fixed) fix: name question, unanswered turns, tool-call tags and indexes in the reply loop

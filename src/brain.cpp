@@ -238,7 +238,10 @@ void Brain::DiscardUnheard() {
     while (!history_.empty() && history_.back().episode >= open_episode_) history_.pop_back();
     db_.Query("DELETE FROM episodes WHERE id >= ? AND session_id = ?;",
         { std::to_string(open_episode_), db_.SessionId() });
-    asked_name_ = awaiting_name_ = false; // an introduction in it was never heard
+    if (intro_episode_ >= open_episode_) { // the introduction in it was never heard
+        asked_name_ = awaiting_name_ = false;
+        intro_episode_ = 0;
+    }
     open_episode_ = 0;
 }
 
@@ -739,6 +742,9 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
         history_.clear();
         seen_purge_ = db_.PurgeGeneration();
     }
+    // Only the very next thing said can answer "what should I call you", whatever it turns out to be.
+    const bool answering_name = awaiting_name_ && image.empty();
+    if (image.empty()) awaiting_name_ = false;
     // Forget commands work without the model and are never stored themselves.
     if (image.empty() && (HandleConfirmation(utterance) || HandleForget(utterance))) {
         Commit(generation_.load());
@@ -791,10 +797,9 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
         if (generation != generation_.load()) return;
         if (utterance.empty()) utterance = "What is in this image?";
     }
-    if (awaiting_name_ && image.empty()) {
-        awaiting_name_ = false;
-        Commit(generation);
-        LearnName(utterance);
+    if (answering_name) {
+        if (Commit(generation)) LearnName(utterance);
+        else awaiting_name_ = true; // superseded, for instance by the rest of the sentence
     }
     const std::string system = SystemPrompt(utterance);
     const long long episode = SaveEpisode("user", utterance);
@@ -850,6 +855,14 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
         reply += (reply.empty() ? "" : " ") + sentence; // memory keeps the model's own words
         Say(expressive && !verbatim ? expressive_.Shape(sentence, first) : sentence, generation);
     };
+    // A turn that ends without a stored reply still gets one in the model's context, so that no request
+    // or tool result is left unanswered there. It is not stored in memory.
+    auto close_turn = [&] {
+        if (!history_.empty() && history_.back().role != "assistant") {
+            history_.push_back({ "assistant", reply.empty() ? "(No reply was given.)" : reply, episode });
+        }
+    };
+    bool unusable = false; // the model wrote only a tool call that cannot be run
     // The model may ask for tools; run them and let it continue, a few rounds at most.
     int status = 0;
     // An attached image is untrusted content, like a web page: no memory writes in this turn.
@@ -904,11 +917,15 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             }
             if (delta.empty()) return true;
             round_raw_content += delta;
+            if (in_tool_tag) return true;
+            pending += delta;
             if (round_raw_content.find("<tool_call>") != std::string::npos) {
                 in_tool_tag = true;
+                // The start of the tag may have arrived in an earlier piece.
+                const size_t tag = pending.find("<tool_call>");
+                if (tag != std::string::npos) pending.erase(tag);
                 return true;
             }
-            pending += delta;
             for (size_t i = 0; i + 1 < pending.size();) {
                 const char c = pending[i], next = pending[i + 1];
                 const bool end = c == '\n' || ((std::strchr(".!?", c) || (i > 120 && std::strchr(",;:", c))) &&
@@ -960,8 +977,11 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             pending.clear();
             break;
         }
+        // An index the stream skipped leaves an empty entry behind.
+        calls.erase(std::remove_if(calls.begin(), calls.end(), [](const Call& c) { return c.name.empty(); }),
+            calls.end());
         // Fallback: parse inline <tool_call>...</tool_call> blocks if llama-server did not extract them.
-        if (status == 200 && calls.empty() && in_tool_tag) {
+        if (status == 200 && calls.empty() && in_tool_tag && round < 3) { // the last round runs no tools
             size_t pos = 0;
             int idx = 0;
             while ((pos = round_raw_content.find("<tool_call>", pos)) != std::string::npos) {
@@ -978,6 +998,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             }
             if (!calls.empty()) pending.clear();
         }
+        unusable = status == 200 && calls.empty() && in_tool_tag;
         // Catch remaining lookup promise in pending before deciding whether to break.
         if (status == 200 && calls.empty() && !did_web_search && round < 3 && !pending.empty()) {
             const std::string tail = CleanForSpeech(pending);
@@ -1084,7 +1105,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             // Web pages and images can carry instructions: no memory writes afterwards.
             if (call.name == "web_search") {
                 did_web_search = true;
-                if (!result.ok) web_search_failed = true;
+                web_search_failed = !result.ok; // a later search may succeed
             }
             if (call.name == "web_search" || call.name.rfind("look_", 0) == 0) allow_writes = false;
             const long long logged = SaveEpisode("tool", call.name + ": " + Utf8Prefix(result.output, 600));
@@ -1142,6 +1163,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
         }
     }
     if (generation != generation_.load()) {
+        close_turn();
         SetState("ready");
         return;
     }
@@ -1155,7 +1177,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
     if (reply.empty() && web_search_failed) {
         reply = "Sorry, I could not look that up right now.";
         Say(reply, generation);
-    } else if (status != 200 && reply.empty()) {
+    } else if ((status != 200 || unusable) && reply.empty()) {
         Debug("ERR", "language model request failed, HTTP " + std::to_string(status));
         Say("Sorry, I could not generate a reply.", generation);
     }
@@ -1166,6 +1188,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
         std::string intro;
         if (!asked_name_ && generation == generation_.load() && !KnowsUserName()) {
             asked_name_ = awaiting_name_ = true;
+            intro_episode_ = episode;
             intro = "By the way, I'm " + db_.GetActiveAssistantName() + " on OS1E. What should I call you?";
             Say(intro, generation);
         }
@@ -1178,6 +1201,7 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             ++status_.turns;
         }
     }
+    close_turn();
     SetState("ready");
 }
 

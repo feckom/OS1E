@@ -90,6 +90,41 @@ static void TestContinue() {
         "and after the running session is deleted");
 }
 
+// A tool-call tag split between pieces, and a gap in the tool-call indexes.
+static void TestOddStreams() {
+    Database db;
+    db.Open(".cache/web_search_test/t.db");
+    db.StartSession();
+    Brain brain(db);
+    int mode = 0, rounds = 0;
+    std::string last_body;
+    brain.mock_stream = [&](const std::string& body, const std::function<bool(const std::string&)>& on_line) -> int {
+        last_body = body;
+        auto say = [&](const char* text) {
+            on_line(std::string("data: {\"choices\":[{\"delta\":{\"content\":\"") + text + "\"}}]}");
+        };
+        if (mode == 0) {
+            say("<tool_");
+            say("call> not json </tool_call>");
+        } else if (++rounds == 1) {
+            on_line("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":2,\"id\":\"t\",\"function\":"
+                "{\"name\":\"get_current_datetime\",\"arguments\":\"{}\"}}]}}]}");
+        } else {
+            say("Done.");
+        }
+        return 200;
+    };
+    std::vector<std::string> said;
+    brain.Start([&](const std::string& s) { said.push_back(s); });
+    for (int i = 0; i < 100 && !brain.IsReady(); ++i) Sleep(20);
+    const std::string broken = Ask(brain, said, "Tell me about owls.");
+    Check(broken.find("<tool") == std::string::npos && Has(broken, "could not generate"),
+        "a split, unusable tool call is not spoken");
+    mode = 1;
+    Ask(brain, said, "Tell me about crows.");
+    Check(last_body.find("\"name\":\"\"") == std::string::npos, "a skipped tool-call index runs nothing");
+}
+
 static void TestToolsBlock() {
     const std::string raw = "<tools> {\"name\": \"lookcamera\"} </tools> The image is red.";
     bool whole = true;
@@ -116,6 +151,7 @@ int main() {
 
     TestToolsBlock();
     TestContinue();
+    TestOddStreams();
     for (const char* f : { "t.db", "t.db-wal", "t.db-shm" }) {
         DeleteFileA((std::string(".cache\\web_search_test\\") + f).c_str());
     }
