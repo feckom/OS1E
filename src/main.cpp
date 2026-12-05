@@ -422,8 +422,13 @@ public:
             mic_off_after_ += dt;
             if (mic_off_after_ > 8.0f || (mic_off_after_ > 0.5f && !speech_.IsSpeaking() && !brain_.IsBusy())) SetMic(true);
         }
-        // While muted, replies are always captioned so none is lost.
-        if (speech_.Captions() || audio_.GetOutputVolume() <= 0.001f) caption_ = gate_.Compose(dt, speech_.Caption(), reply_turn_.load());
+        output_check_ -= dt;
+        if (output_check_ <= 0.0f) {
+            output_check_ = 1.0f;
+            speech_.RefreshOutput();
+        }
+        // While muted or without an output device, replies are always captioned so none is lost.
+        if (speech_.Captions() || speech_.Silent()) caption_ = gate_.Compose(dt, speech_.Caption(), reply_turn_.load());
         else {
             gate_.Clear();
             caption_.clear();
@@ -581,7 +586,8 @@ public:
 
     void LoadCaptions() { speech_.SetCaptions(db_.GetSettingInt("ui.captions", 0) != 0); }
     void ToggleCaptions() {
-        db_.SetSetting("ui.captions", speech_.Captions() ? "0" : "1");
+        // The stored choice, not what is shown: a missing output device forces captions on.
+        db_.SetSetting("ui.captions", db_.GetSettingInt("ui.captions", 0) != 0 ? "0" : "1");
         LoadCaptions();
     }
 
@@ -1694,6 +1700,7 @@ private:
     std::atomic<bool> reply_audible_{ false }; // part of the current reply was sent to the voice
     std::deque<std::pair<std::string, unsigned long long>> held_; // sentence, turn; under voice_mutex_
     CaptionGate gate_;
+    float output_check_ = 0.0f; // seconds until the next look for an output device
     float laugh_left_ = 0.0f, soft_left_ = 0.0f, cough_wait_ = 0.0f;
     std::atomic<bool> dim_request_{ false };
     bool force_dim_ = false, dim_settled_ = false; // "go dark": until the next interaction

@@ -110,7 +110,7 @@ int main() {
         Wait(brain);
         Sleep(500);
         Check(said.empty(), "silent on startup even with the old greeting setting");
-        Ask(brain, "Hello there."); // the first reply asks for a name
+        Ask(brain, "What is two plus two?"); // the first model reply asks for a name (a pure greeting does not)
         Ask(brain, "Call me Marek.");
         Check(db.Json("SELECT fact_value FROM facts WHERE fact_key = 'user_name';", {}) == "Marek", "name saved");
         db.SetSetting("audio.greet_on_startup", "0");

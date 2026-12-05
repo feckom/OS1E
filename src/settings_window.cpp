@@ -45,7 +45,6 @@ const wchar_t* const kTabs[] = { L"Audio & Voice", L"Camera & Vision", L"Memory"
 const char* const kVoiceIds[] = { "af_sky", "af_heart", "bf_emma", "am_michael", "bm_george" };
 const wchar_t* const kVoiceNames[] = { L"Sky  (af_sky)", L"Heart  (af_heart)", L"Emma  (bf_emma)",
                                        L"Michael  (am_michael)", L"George  (bm_george)" };
-const char* const kTriggers[] = { "on_demand", "gesture_wake" };
 const char* const kTables[] = { "all", "sessions", "episodes", "facts", "tasks_reminders", "tool_logs" };
 
 // `also`: a second file the model cannot work without.
@@ -218,7 +217,6 @@ void SettingsWindow::LoadState() {
     for (size_t i = 0; i < cameras_.size(); ++i) {
         if (cameras_[i] == cam) cam_sel_ = static_cast<int>(i) + 1;
     }
-    trigger_sel_ = db_.GetSetting("vision.trigger_mode", "on_demand") == kTriggers[1] ? 1 : 0;
 
     vad_ = db_.GetSettingFloat("vad.threshold", 0.5f);
     pause_ = static_cast<float>(db_.GetSettingInt("vad.trailing_silence_ms", 900));
@@ -238,7 +236,6 @@ void SettingsWindow::LoadState() {
     barge_in_ = db_.GetSettingInt("audio.barge_in", 1) != 0;
     vision_ = db_.GetSettingInt("vision.enabled", 1) != 0;
     think_ = db_.GetSettingInt("llm.think_mode", 0) != 0;
-    autocommit_ = db_.GetSettingInt("git.auto_commit", 1) != 0;
 
     SetWindowTextW(edt_name_, Utf8ToWide(db_.GetSetting("identity.custom_name", "")).c_str());
     SetWindowTextW(edt_weather_, Utf8ToWide(db_.GetSetting("weather.default_location", "")).c_str());
@@ -900,7 +897,7 @@ void SettingsWindow::UpdatePreview() {
 }
 
 void SettingsWindow::DrawVisionPage() {
-    Card(72, 170, L"Camera");
+    Card(72, 130, L"Camera");
     Label(112, L"Enable vision", L"Optional. OS1E runs fine without it");
     Toggle(112, vision_, [this]() {
         vision_ = !vision_;
@@ -914,29 +911,24 @@ void SettingsWindow::DrawVisionPage() {
         cam_sel_ = i;
         db_.SetSetting("vision.device_id", i > 0 ? WideToUtf8(cameras_[i - 1]) : "none");
     });
-    Label(194, L"Trigger mode");
-    Select(5, 194, { L"On demand", L"Gesture wake" }, trigger_sel_, [this](int i) {
-        trigger_sel_ = i;
-        db_.SetSetting("vision.trigger_mode", kTriggers[i]);
-    });
 
-    Card(254, 190, L"Status");
+    Card(214, 190, L"Status");
     const std::wstring status = cameras_.empty()
         ? L"No camera detected. Running in camera-less mode."
         : std::to_wstring(cameras_.size()) + L" camera(s) detected.";
-    Text(status, D2D1::RectF(kLeft + 18, 292, width_ - 46.0f, 318), f_body_.Get(),
+    Text(status, D2D1::RectF(kLeft + 18, 252, width_ - 46.0f, 278), f_body_.Get(),
         cameras_.empty() ? kBad : kGood);
-    Button(Rect(kLeft + 18, 326, 140, 32), camera_testing_ ? L"Testing..." : L"Test Camera", true,
+    Button(Rect(kLeft + 18, 286, 140, 32), camera_testing_ ? L"Testing..." : L"Test Camera", true,
         !camera_testing_ && vision_ && !camera_off_ && cam_sel_ > 0 && !cameras_.empty(), [this]() { TestCamera(); });
     std::wstring note;
     {
         std::lock_guard<std::mutex> lock(camera_mutex_);
         note = camera_note_;
     }
-    Text(note, D2D1::RectF(kLeft + 18, 368, width_ - 46.0f, 436), f_small_.Get(), kMuted);
+    Text(note, D2D1::RectF(kLeft + 18, 328, width_ - 46.0f, 396), f_small_.Get(), kMuted);
 
-    Card(456, 272, L"Live preview");
-    const D2D1_RECT_F area = D2D1::RectF(kLeft + 18, 492, width_ - 46.0f, 716);
+    Card(416, 272, L"Live preview");
+    const D2D1_RECT_F area = D2D1::RectF(kLeft + 18, 452, width_ - 46.0f, 676);
     Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
     if (!preview_pixels_.empty()) {
         rt_->CreateBitmap(D2D1::SizeU(preview_width_, preview_height_), preview_pixels_.data(), preview_width_ * 4,
@@ -1283,7 +1275,7 @@ void SettingsWindow::DrawAdvancedPage() {
     bar(304, static_cast<float>(total > 0 ? taken / total : 0),
         Format(L"%.1f", taken) + Format(L" / %.1f GB used", total));
 
-    Card(358, 174, L"Behaviour");
+    Card(358, 134, L"Behaviour");
     Label(398, L"Qwen3 thinking mode", L"Off gives faster spoken replies");
     Toggle(398, think_, [this]() {
         think_ = !think_;
@@ -1291,11 +1283,6 @@ void SettingsWindow::DrawAdvancedPage() {
     });
     Label(444, L"Weather location");
     Field(edt_weather_, D2D1::RectF(kLeft + 18 + kLabelW, 444, width_ - 46.0f, 476));
-    Label(486, L"Automatic milestone commits");
-    Toggle(486, autocommit_, [this]() {
-        autocommit_ = !autocommit_;
-        db_.SetSetting("git.auto_commit", autocommit_ ? "1" : "0");
-    });
 }
 
 void SettingsWindow::DrawScreenPage() {

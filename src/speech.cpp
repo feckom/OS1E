@@ -261,8 +261,12 @@ std::string SpeechEngine::LastError() {
     return error_;
 }
 
+bool SpeechEngine::Silent() const {
+    return no_output_.load() || audio_.GetOutputVolume() <= 0.001f;
+}
+
 bool SpeechEngine::IsSilentPacing() const {
-    return busy_.load() && audio_.GetOutputVolume() <= 0.001f;
+    return busy_.load() && Silent();
 }
 
 std::string SpeechEngine::Caption() {
@@ -292,7 +296,7 @@ void SpeechEngine::SynthProc() {
             synth_active_ = true;
         }
         // Silent reading needs no synthesis at all.
-        const bool silent = audio_.GetOutputVolume() <= 0.001f;
+        const bool silent = Silent();
         std::string error;
         std::vector<float> pcm;
         const ULONGLONG began = GetTickCount64();
@@ -355,11 +359,15 @@ void SpeechEngine::WorkerProc() {
             caption_until_ = 0;
             cv_.notify_all(); // free a lookahead slot for SynthProc
         }
-        if (prepared.silent) {
+        RefreshOutput(); // the device may have come or gone since synthesis
+        if (!prepared.silent && !no_output_.load() && !prepared.pcm.empty()) {
+            Play(prepared.pcm, prepared.job.device, prepared.generation);
+            RefreshOutput();
+        }
+        // Not heard: leave the sentence up long enough to be read.
+        if (prepared.silent || no_output_.load()) {
             const ULONGLONG until = GetTickCount64() + ReadingMs(prepared.job.text.size());
             while (GetTickCount64() < until && prepared.generation == generation_.load() && !quit_.load()) Sleep(20);
-        } else if (!prepared.pcm.empty()) {
-            Play(prepared.pcm, prepared.job.device, prepared.generation);
         }
         std::lock_guard<std::mutex> lock(mutex_);
         if (prepared.generation == generation_.load()) caption_until_ = GetTickCount64() + 2500;
@@ -438,6 +446,21 @@ bool SpeechEngine::OpenOutput(const std::wstring& device_id) {
 }
 
 void SpeechEngine::CloseOutput() { output_.reset(); }
+
+void SpeechEngine::RefreshOutput() {
+    bool present = true; // when the lookup itself fails, playback reports the problem
+    if (output_probe) {
+        present = output_probe();
+    } else {
+        Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
+        if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator)))) {
+            present = ResolveOutput(enumerator.Get(), L"default") != nullptr;
+        }
+    }
+    if (no_output_.exchange(!present) == present) {
+        Debug("AUDIO", present ? "output device available" : "no output device: replies are captions only");
+    }
+}
 
 void SpeechEngine::PauseOutput() {
     if (!output_ || !output_->started) return;

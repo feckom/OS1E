@@ -246,13 +246,11 @@ INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('identity.custom_name', ''),
     ('vision.enabled', '1'),
     ('vision.device_id', 'auto'),
-    ('vision.trigger_mode', 'on_demand'),
     ('llm.think_mode', '0'),
     ('llm.context_size', '8192'),
     ('llm.gpu_layers', '99'),
     ('gpu.min_vram_mb', '8192'),
-    ('weather.default_location', ''),
-    ('git.auto_commit', '1');
+    ('weather.default_location', '');
 "@
 Write-IfMissing $SchemaPath $SchemaSql
 

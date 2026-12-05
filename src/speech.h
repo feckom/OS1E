@@ -4,6 +4,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -47,8 +48,13 @@ public:
     std::string Caption();
     // With volume 0, sentences are paced by reading time instead of played.
     void SetCaptions(bool on) { captions_.store(on); }
-    bool IsSilentPacing() const; // volume 0: sentences are shown, not played
-    bool Captions() const { return captions_.load(); }
+    bool IsSilentPacing() const; // sentences are shown, not played
+    bool Silent() const;         // volume 0 or no output device
+    // Without any output device captions are on, whatever the setting says.
+    bool Captions() const { return captions_.load() || no_output_.load(); }
+    // Looks for an output device; call from a thread with COM initialised.
+    void RefreshOutput();
+    std::function<bool()> output_probe; // tests: replaces the device lookup; set before speaking
     static unsigned ReadingMs(size_t characters) {
         const size_t ms = characters * 60;
         return static_cast<unsigned>(ms > 2500 ? ms : 2500);
@@ -91,6 +97,7 @@ private:
     std::string error_, caption_;
     unsigned long long caption_until_ = 0; // 0 while the sentence is still current
     std::atomic<bool> captions_{ false };
+    std::atomic<bool> no_output_{ false };
     std::deque<std::string> spoken_;
     std::atomic<unsigned> generation_{ 1 }; // bumped by Stop(); starts at 1 so 0 means "unfiltered"
     std::atomic<bool> busy_{ false };

@@ -53,6 +53,17 @@ int main() {
     } else {
         printf("skip playback: %s\n", speech.LastError().c_str());
     }
+    {
+        SpeechEngine mute(audio); // full volume, but no output device
+        mute.output_probe = [] { return false; };
+        mute.RefreshOutput();
+        Check(mute.Captions() && mute.Silent(), "no output device turns captions on");
+        mute.Speak("Read me.", "af_sky", 1.0f, L"default");
+        for (int i = 0; i < 1000 && mute.Caption().empty(); ++i) Sleep(10);
+        Check(mute.Caption() == "Read me." && mute.IsSilentPacing() && mute.StreamOpens() == 0,
+            "the reply is shown and not played");
+        mute.Stop();
+    }
     printf(failures ? "FAILED\n" : "PASS\n");
     return failures ? 1 : 0;
 }

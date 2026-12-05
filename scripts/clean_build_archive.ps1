@@ -70,7 +70,9 @@ try {
     Copy-Into "bin\onnxruntime\LICENSE" "licenses\onnxruntime"
     Copy-Into "bin\onnxruntime\ThirdPartyNotices.txt" "licenses\onnxruntime"
     Copy-Into "bin\llama\LICENSE-LLVM-OpenMP" "licenses\llama"
-    Copy-Into "bin\speexdsp\speexdsp-SpeexDSP-1.2.1\COPYING" "licenses\speexdsp"
+    Copy-Into "licenses\webrtc\LICENSE" "licenses\webrtc"
+    Copy-Into "licenses\webrtc\PATENTS" "licenses\webrtc"
+    Copy-Into "licensesbseil\LICENSE" "licensesbseil"
 
     # Last line of defence against personal data.
     $private = Get-ChildItem $Dist -Recurse -File |
