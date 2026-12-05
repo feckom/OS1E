@@ -57,6 +57,7 @@ public:
     void Feed(const float* samples, size_t count);
     Status GetStatus();
     bool UserActive(); // speaking, or the utterance is still being transcribed
+    ServerProcess* WhisperServer() { return &whisper_; }
 
 private:
     struct Vad;

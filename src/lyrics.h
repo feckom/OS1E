@@ -120,7 +120,8 @@ public:
 
     // idle is polled on the worker thread; transcription waits while it is false.
     // Queues every track under `folder` that has no .lrc yet and clears unfinished .tmp files.
-    void Start(std::function<bool()> idle, std::wstring folder = L"");
+    // If shared_whisper is provided and running, reuses it instead of spawning a second whisper-server.
+    void Start(std::function<bool()> idle, std::wstring folder = L"", ServerProcess* shared_whisper = nullptr);
     void Shutdown();
     void SetGenerate(bool on) { generate_.store(on); }
     // Call with the current track (empty when none) and position; returns the line to show.
@@ -144,6 +145,7 @@ private:
 
     std::function<bool()> idle_;
     std::wstring folder_;
+    ServerProcess* shared_whisper_ = nullptr;
     ServerProcess whisper_;
     std::thread worker_;
     std::mutex mutex_;

@@ -102,10 +102,11 @@ void Lyrics::ScanFolder() {
     }
 }
 
-void Lyrics::Start(std::function<bool()> idle, std::wstring folder) {
+void Lyrics::Start(std::function<bool()> idle, std::wstring folder, ServerProcess* shared_whisper) {
     if (worker_.joinable()) return;
     idle_ = std::move(idle);
     folder_ = std::move(folder);
+    shared_whisper_ = shared_whisper;
     quit_.store(false);
     worker_ = std::thread(&Lyrics::WorkerProc, this);
 }
@@ -188,7 +189,8 @@ bool Lyrics::Transcribe(const std::wstring& track, std::string& lrc) {
             "\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\nsrt\r\n--" +
             boundary + "--\r\n";
         std::string response;
-        if (whisper_.Request(L"POST", L"/inference", "multipart/form-data; boundary=" + boundary, body, response) != 200) {
+        ServerProcess& srv = (shared_whisper_ && shared_whisper_->Running()) ? *shared_whisper_ : whisper_;
+        if (srv.Request(L"POST", L"/inference", "multipart/form-data; boundary=" + boundary, body, response) != 200) {
             return false;
         }
         for (LyricLine& line : ParseSrt(response, offset)) lines.push_back(std::move(line));
@@ -220,14 +222,17 @@ void Lyrics::WorkerProc() {
         if (quit_.load()) break;
         if (!NeedsLyrics(track)) continue;
         say("transcribing");
-        const wchar_t* whisper_model = (GetFileAttributesW(L"models\\whisper\\ggml-small.en-q5_1.bin") != INVALID_FILE_ATTRIBUTES)
-            ? L"-m models\\whisper\\ggml-small.en-q5_1.bin"
-            : L"-m models\\whisper\\ggml-small.en.bin";
-        if (!whisper_.Running() && !whisper_.StartAndWait(L"bin\\whisper\\Release\\whisper-server.exe",
-                whisper_model, L".cache\\whisper-lyrics.log", L"/", 60000,
-                [this] { return quit_.load(); })) {
-            say("Whisper failed");
-            continue;
+        const bool reuse_shared = shared_whisper_ && shared_whisper_->Running();
+        if (!reuse_shared) {
+            const wchar_t* whisper_model = (GetFileAttributesW(L"models\\whisper\\ggml-small.en-q5_1.bin") != INVALID_FILE_ATTRIBUTES)
+                ? L"-m models\\whisper\\ggml-small.en-q5_1.bin"
+                : L"-m models\\whisper\\ggml-small.en.bin";
+            if (!whisper_.Running() && !whisper_.StartAndWait(L"bin\\whisper\\Release\\whisper-server.exe",
+                    whisper_model, L".cache\\whisper-lyrics.log", L"/", 60000,
+                    [this] { return quit_.load(); })) {
+                say("Whisper failed");
+                continue;
+            }
         }
         std::string lrc;
         bool ok = Transcribe(track, lrc);

@@ -176,7 +176,7 @@ public:
         lyrics_.Start([this] {
             return !typing_.load() && !listener_.UserActive() && !brain_.IsBusy() &&
                 (!speech_.IsSpeaking() || speech_.IsSilentPacing());
-        }, L"music");
+        }, L"music", listener_.WhisperServer());
         brain_.Tools().mute = [this](bool on) { SetMuted(on); };
         brain_.Tools().mic_off = [this] { mic_off_request_.store(true); };
         brain_.Tools().dim = [this] { dim_request_.store(true); };
@@ -660,12 +660,12 @@ public:
         if (watcher_) watcher_->Stop();
         AbortVision(); // do not wait for a description that nobody will hear
         audio_.Stop();
+        lyrics_.Shutdown(); // before listener_.Stop() since Lyrics may reuse Listener's whisper-server
         listener_.Stop();
         StopReply();
         // The session recap takes a moment (bounded); get the windows out of the way first.
         if (settings_win_) settings_win_->Hide();
         if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
-        lyrics_.Shutdown();
         music_.Shutdown();
         echo_.Stop();
         brain_.Shutdown(); // recap first, then llama-server is killed

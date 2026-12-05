@@ -570,3 +570,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 03:31] v0.2.86 (Changed) fix: apply 12288 context size on high-VRAM GPUs when llm.context_size is at schema default 8192
 - [2026-12-05 03:47] v0.2.87 (Fixed) fix: settings and main window bugs, vision models downloaded without a camera
 - [2026-12-05 03:53] v0.2.88 (Fixed) fix: name question, unanswered turns, tool-call tags and indexes in the reply loop
+- [2026-12-05 03:53] v0.2.89 (Changed) perf: reuse Listener's whisper-server in Lyrics instead of spawning a second instance
