@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.38] - 2026-12-05
+### Changed
+- A weather question always calls the weather tool instead of only promising to.
+
 ## [0.3.37] - 2026-12-05
 ### Changed
 - Island: the camera icon sits right after the speaker.
@@ -827,3 +831,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 21:45] v0.3.35 (Changed) fix: stray bracket in lyrics, more forgiving wake word
 - [2026-12-05 21:54] v0.3.36 (Changed) feat: island icon cycles repeat and shuffle
 - [2026-12-05 22:04] v0.3.37 (Changed) ui: camera icon next to the speaker in the island
+- [2026-12-05 22:07] v0.3.38 (Changed) fix: weather questions always call the weather tool
