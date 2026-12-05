@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.12] - 2026-12-05
+### Changed
+- Speech recognition uses Whisper small.en again on every card; base.en is no longer used.
+
 ## [0.3.11] - 2026-12-05
 ### Changed
 - Build fix for the VRAM reading (missing header).
@@ -689,3 +693,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 18:31] v0.3.9 (Changed) fix: About page changelog works without CHANGELOG.md and shows the date
 - [2026-12-05 18:32] v0.3.10 (Changed) fix: VRAM bar shows memory used by all processes
 - [2026-12-05 18:34] v0.3.11 (Changed) fix: include pdhmsg.h for the VRAM reading
+- [2026-12-05 18:38] v0.3.12 (Changed) fix: back to Whisper small.en for speech recognition

@@ -1,6 +1,5 @@
 #include "log.h"
 #include "listener.h"
-#include "gpu_info.h"
 #include "ambient.h"
 #include <onnxruntime_cxx_api.h>
 #include <algorithm>
@@ -332,12 +331,6 @@ void Listener::WorkerProc() {
     const wchar_t* whisper_model = (GetFileAttributesW(L"models\\whisper\\ggml-small.en.bin") != INVALID_FILE_ATTRIBUTES)
         ? L"-m models\\whisper\\ggml-small.en.bin"
         : L"-m models\\whisper\\ggml-small.en-q5_1.bin";
-    // Below 10 GB of VRAM the smaller model answers much sooner, at some cost in accuracy.
-    const GpuTelemetry gpu = QueryGpuTelemetry();
-    if (gpu.total_vram_mb > 0 && gpu.total_vram_mb < 10000 &&
-            GetFileAttributesW(L"models\\whisper\\ggml-base.en.bin") != INVALID_FILE_ATTRIBUTES) {
-        whisper_model = L"-m models\\whisper\\ggml-base.en.bin";
-    }
     Trace("STT", "model: " + Ascii(whisper_model));
     ready = whisper_.StartAndWait(L"bin\\whisper\\Release\\whisper-server.exe", whisper_model,
         L".cache\\whisper-server.log", L"/", 60000, [this] { return !running_.load(); });
