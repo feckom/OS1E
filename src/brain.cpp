@@ -939,7 +939,10 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
                 const char c = pending[i], next = pending[i + 1];
                 const bool end = c == '\n' || ((std::strchr(".!?", c) || (i > 120 && std::strchr(",;:", c))) &&
                     (next == ' ' || next == '\n'));
-                if (end) {
+                // The first piece may already end at a comma, so that the voice starts sooner.
+                const bool early = !spoke && deferred_promise.empty() && i >= 40 && std::strchr(",;:", c) && next == ' ' &&
+                    !IsLookupPromise(CleanForSpeech(pending.substr(0, i + 1)));
+                if (end || early) {
                     const std::string candidate = CleanForSpeech(pending.substr(0, i + 1));
                     if (!did_web_search && round < 3 && IsLookupPromise(candidate)) {
                         deferred_promise += (deferred_promise.empty() ? "" : " ") + candidate;
