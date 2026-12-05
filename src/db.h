@@ -125,6 +125,7 @@ private:
     void KeepSession(); // episodes need the running session's row, also after a delete; mutex_ held
     bool ApplySchema();                                         // create what is missing; mutex_ held or unshared
     std::string path_;
+    bool open_ok_ = false;
     sqlite3* db_ = nullptr;
     std::string error_;
     std::mutex mutex_;

@@ -270,6 +270,7 @@ void MusicPlayer::ThreadProc() {
         unsigned opened = 0;
         UINT32 buffer_frames = 0;
         int failures = 0;
+        bool decoded = false; // the open track has given some audio
         float gain = 1.0f;
         ULONGLONG hold_until = 0;
 
@@ -285,6 +286,7 @@ void MusicPlayer::ThreadProc() {
             }
             if (change != opened) {
                 opened = change;
+                decoded = false;
                 reader.Reset();
                 pcm.clear();
                 if (!path.empty()) reader = OpenTrack(path);
@@ -339,6 +341,7 @@ void MusicPlayer::ThreadProc() {
 
             bool ended = !reader;
             while (!ended && pcm.size() < frames * kChannels) ended = !Decode(reader.Get(), pcm);
+            decoded = decoded || !pcm.empty();
 
             const ULONGLONG now = GetTickCount64();
             if (should_duck_()) hold_until = now + kHoldMs;
@@ -377,8 +380,8 @@ void MusicPlayer::ThreadProc() {
             if (ended && pcm.size() < kChannels) { // next track
                 std::lock_guard<std::mutex> lock(mutex_);
                 if (change == change_.load() && playing_) {
-                    if (!reader && ++failures >= static_cast<int>(playlist_.size())) playing_ = false; // nothing decodes
-                    else if (!reader || !repeat_one_.load()) index_ = (index_ + 1) % playlist_.size();
+                    if (!decoded && ++failures >= static_cast<int>(playlist_.size())) playing_ = false; // nothing decodes
+                    else if (!decoded || !repeat_one_.load()) index_ = (index_ + 1) % playlist_.size();
                     ++change_;
                 }
             }

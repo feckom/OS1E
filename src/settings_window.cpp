@@ -766,8 +766,15 @@ void SettingsWindow::Field(HWND edit, const D2D1_RECT_F& r) {
         return;
     }
     const float s = GetDpiForWindow(hwnd_) / 96.0f;
-    SetWindowPos(edit, nullptr, static_cast<int>((r.left + 10) * s), static_cast<int>((r.top + 6) * s),
-        static_cast<int>((r.right - r.left - 20) * s), static_cast<int>(20 * s), SWP_NOZORDER | SWP_NOACTIVATE);
+    const int x = static_cast<int>((r.left + 10) * s), y = static_cast<int>((r.top + 6) * s);
+    const int w = static_cast<int>((r.right - r.left - 20) * s), h = static_cast<int>(20 * s);
+    RECT now{};
+    GetWindowRect(edit, &now);
+    MapWindowPoints(nullptr, hwnd_, reinterpret_cast<POINT*>(&now), 2);
+    // This runs on every repaint; an edit control that has not moved is left alone.
+    if (now.left != x || now.top != y || now.right - now.left != w || now.bottom - now.top != h) {
+        SetWindowPos(edit, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
     visible_edits_.push_back(edit);
     hits_.push_back({ r, [edit]() { SetFocus(edit); }, nullptr });
 }

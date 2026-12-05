@@ -119,7 +119,9 @@ public:
         GetLocalTime(&t);
         char head[48]{};
         sprintf_s(head, "[%02u:%02u:%02u.%03u] [%s] ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, tag);
-        std::string text = head + message.substr(0, kMaxMessage);
+        size_t end = (std::min)(message.size(), kMaxMessage); // never inside a UTF-8 character
+        while (end > 0 && end < message.size() && (static_cast<unsigned char>(message[end]) & 0xC0) == 0x80) --end;
+        std::string text = head + message.substr(0, end);
         for (char& c : text) {
             if (c == '\n' || c == '\r' || c == '\t') c = ' ';
         }

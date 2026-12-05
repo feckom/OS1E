@@ -13,6 +13,12 @@ namespace {
 constexpr size_t kMaxText = 1000;
 const wchar_t* const kPasteFile = L".cache\\paste.bmp";
 
+// A surrogate pair goes in whole or not at all.
+bool Fits(const std::wstring& text, wchar_t c) {
+    if (IS_LOW_SURROGATE(c)) return !text.empty() && IS_HIGH_SURROGATE(text.back());
+    return text.size() + (IS_HIGH_SURROGATE(c) ? 2 : 1) <= kMaxText;
+}
+
 // Saves a clipboard device-independent bitmap as a .bmp file.
 bool SaveDib(HANDLE dib) {
     const auto* header = static_cast<const BITMAPINFOHEADER*>(GlobalLock(dib));
@@ -47,9 +53,10 @@ bool TextPill::Char(HWND, wchar_t c) {
             const bool pair = text_.size() > 1 && IS_LOW_SURROGATE(text_.back());
             text_.erase(text_.size() - (pair ? 2 : 1));
         } else {
+            if (image_ == kPasteFile) DeleteFileW(kPasteFile);
             image_.clear();
         }
-    } else if (c >= 32 && c != 127 && text_.size() < kMaxText) {
+    } else if (c >= 32 && c != 127 && Fits(text_, c)) {
         text_ += c;
     }
     return false;
@@ -92,7 +99,7 @@ void TextPill::Paste(HWND hwnd) {
         if (const auto* s = static_cast<const wchar_t*>(GlobalLock(text))) {
             for (; *s && text_.size() < kMaxText; ++s) {
                 if (*s == L'\n' || *s == L'\t') text_ += L' ';
-                else if (*s >= 32 && *s != 127) text_ += *s;
+                else if (*s >= 32 && *s != 127 && Fits(text_, *s)) text_ += *s;
             }
             GlobalUnlock(text);
         }

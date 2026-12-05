@@ -269,6 +269,8 @@ int ServerProcess::Stream(const wchar_t* path, const std::string& body,
                 keep = DeliverLines(buffer, false, on_line);
             }
             if (keep && finished) DeliverLines(buffer, true, on_line);
+            // The connection broke off (not our own abort): not a successful reply.
+            if (keep && !finished && WaitForSingleObject(cancel, 0) != WAIT_OBJECT_0) status = 0;
         }
         WinHttpCloseHandle(request); // closing early makes the server stop generating
         WaitForSingleObject(pending.closed, INFINITE); // no callback can follow

@@ -184,7 +184,10 @@ void WasapiAudioEngine::CaptureThreadProc() {
         while (running_.load() && !restart_capture_.load() && !failed && !mic_muted_.load()) {
             Sleep(10);
             UINT32 packet_len = 0;
-            if (FAILED(capture_client->GetNextPacketSize(&packet_len))) break;
+            if (FAILED(capture_client->GetNextPacketSize(&packet_len))) {
+                failed = true;
+                break;
+            }
 
             while (packet_len > 0) {
                 BYTE* data = nullptr;
@@ -224,7 +227,7 @@ void WasapiAudioEngine::CaptureThreadProc() {
 
                 capture_client->ReleaseBuffer(num_frames);
                 if (FAILED(capture_client->GetNextPacketSize(&packet_len))) {
-                    packet_len = 0;
+                    failed = true;
                     break;
                 }
             }

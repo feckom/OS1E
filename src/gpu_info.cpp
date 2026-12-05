@@ -49,6 +49,7 @@ GpuTelemetry QueryGpuTelemetry(uint64_t min_vram_mb) {
     info.is_nvidia = (best_desc.VendorId == 0x10DE);
     info.meets_min_vram = info.is_nvidia && (info.total_vram_mb >= min_vram_mb);
 
+    info.free_vram_mb = info.total_vram_mb; // unless the driver can say better
     Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter3;
     if (SUCCEEDED(best_adapter.As(&adapter3))) {
         DXGI_QUERY_VIDEO_MEMORY_INFO mem_info{};
@@ -57,8 +58,6 @@ GpuTelemetry QueryGpuTelemetry(uint64_t min_vram_mb) {
             uint64_t usage_mb = mem_info.CurrentUsage / (1024ULL * 1024ULL);
             info.free_vram_mb = (budget_mb > usage_mb) ? (budget_mb - usage_mb) : 0;
         }
-    } else {
-        info.free_vram_mb = info.total_vram_mb;
     }
 
     if (!info.is_nvidia) {

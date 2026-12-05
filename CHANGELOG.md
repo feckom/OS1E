@@ -3,6 +3,14 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.80] - 2026-12-05
+### Fixed
+- A track that opens but yields no audio no longer loops forever.
+- A language model connection that breaks mid-reply counts as a failure.
+- A lost microphone is reported as failed and retried after a pause.
+- Deleting a pasted image with Backspace removes its file; long input and log lines never split a character.
+- Settings no longer repositions unmoved text fields; free VRAM and repeated database opening report correctly.
+
 ## [0.2.79] - 2026-12-05
 ### Fixed
 - Clearing or deleting sessions no longer stops later conversation from being stored.
@@ -534,3 +542,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 01:28] v0.2.77 (Fixed) fix: strict half duplex with a post-TTS cooldown when voice barge-in is off
 - [2026-12-05 01:51] v0.2.78 (Changed) feat: short-segment filter and echo canceller diagnostics
 - [2026-12-05 02:16] v0.2.79 (Fixed) fix: bugs from project review (sessions after delete, mic ring buffer, tool timeout, camera, server cleanup, subtitles)
+- [2026-12-05 02:28] v0.2.80 (Fixed) fix: second review round (undecodable track loop, broken LLM stream, lost microphone, text pill, UTF-8, settings fields)

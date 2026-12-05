@@ -17,7 +17,7 @@ Database::~Database() {
 
 bool Database::Open(const std::string& db_path) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (db_) return true;
+    if (db_) return open_ok_; // a failed setup stays failed
     if (sqlite3_open(db_path.c_str(), &db_) != SQLITE_OK) {
         error_ = db_ ? sqlite3_errmsg(db_) : "out of memory";
         sqlite3_close(db_); // a handle is allocated even when opening fails
@@ -33,7 +33,8 @@ bool Database::Open(const std::string& db_path) {
     }
 
     path_ = db_path;
-    return ApplySchema() && ok;
+    open_ok_ = ApplySchema() && ok;
+    return open_ok_;
 }
 
 bool Database::ApplySchema() {
