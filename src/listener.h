@@ -1,6 +1,7 @@
 #pragma once
 
 #include "server_process.h"
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -25,34 +26,67 @@ inline bool HasWords(const std::string& text) {
     return false;
 }
 
+// True when two lower-case words differ by at most one letter.
+inline bool NearWord(const std::string& a, const std::string& b) {
+    const size_t la = a.size(), lb = b.size();
+    if (la > lb + 1 || lb > la + 1) return false;
+    size_t i = 0;
+    while (i < la && i < lb && a[i] == b[i]) ++i;
+    const size_t skip_a = la >= lb ? 1 : 0, skip_b = lb >= la ? 1 : 0;
+    return a == b || a.compare((std::min)(la, i + skip_a), std::string::npos, b, (std::min)(lb, i + skip_b), std::string::npos) == 0;
+}
+
 // "Hey Sky, what time is it?" -> true, rest "what time is it?". A bare "Hey Sky" gives an empty rest.
-// The name alone at the start ("Sky, ...") counts too.
+// After a greeting the name may be one letter off ("Hey Ski") and may follow other words, such as
+// sung ones. Without a greeting it must be exact, at the start or after a closing comma.
 inline bool StripWakeWord(const std::string& heard, const std::string& name, std::string& rest) {
-    size_t at = 0;
-    auto word = [&](const std::string& text, size_t& from) { // next word, lower case
+    struct Word { std::string text; size_t from, to; };
+    auto split = [](const std::string& s) {
+        std::vector<Word> words;
         auto letter = [](unsigned char c) {
             return c >= 128 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '\'';
         };
-        while (from < text.size() && !letter(text[from])) ++from;
-        std::string out;
-        for (; from < text.size() && letter(text[from]); ++from) {
-            const char c = text[from];
-            out += c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
+        for (size_t i = 0; i < s.size();) {
+            if (!letter(s[i])) { ++i; continue; }
+            Word w{ "", i, i };
+            for (; i < s.size() && letter(s[i]); ++i) w.text += s[i] >= 'A' && s[i] <= 'Z' ? static_cast<char>(s[i] + 32) : s[i];
+            w.to = i;
+            words.push_back(w);
         }
-        return out;
+        return words;
     };
-    size_t next = at;
-    const std::string first = word(heard, next);
-    if (first == "hey" || first == "hi" || first == "ok" || first == "okay" || first == "hello") at = next;
-    size_t in_name = 0;
-    int words = 0;
-    for (std::string part = word(name, in_name); !part.empty(); part = word(name, in_name), ++words) {
-        if (word(heard, at) != part) return false;
+    const std::vector<Word> said = split(heard), wanted = split(name);
+    const size_t n = wanted.size();
+    if (!n || said.size() < n) return false;
+    auto matches = [&](size_t at, bool near_enough) {
+        if (at + n > said.size()) return false;
+        for (size_t i = 0; i < n; ++i) {
+            const std::string& a = said[at + i].text;
+            const std::string& b = wanted[i].text;
+            if (a != b && a != b + "e" && !(near_enough && b.size() >= 3 && NearWord(a, b))) return false;
+        }
+        return true;
+    };
+    auto after = [&](size_t at) {
+        size_t from = said[at + n - 1].to;
+        while (from < heard.size() && std::string(" ,.!?;:-").find(heard[from]) != std::string::npos) ++from;
+        rest = heard.substr(from);
+        return true;
+    };
+    for (size_t i = 0; i + 1 < said.size(); ++i) {
+        const std::string& g = said[i].text;
+        if ((g == "hey" || g == "hi" || g == "ok" || g == "okay" || g == "hello") && matches(i + 1, true)) return after(i + 1);
     }
-    if (!words) return false;
-    while (at < heard.size() && std::string(" ,.!?;:-").find(heard[at]) != std::string::npos) ++at;
-    rest = heard.substr(at);
-    return true;
+    if (matches(0, false)) return after(0);
+    const size_t last = said.size() - n;
+    if (last && matches(last, false)) { // "What time is it, Sky?"
+        const size_t comma = heard.rfind(',', said[last].from);
+        if (comma != std::string::npos && comma >= said[last - 1].to) {
+            rest = heard.substr(0, comma);
+            return true;
+        }
+    }
+    return false;
 }
 
 // Microphone -> Silero VAD segmentation -> whisper-server (CUDA) transcript.

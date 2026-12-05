@@ -40,10 +40,13 @@ inline std::vector<LyricLine> ParseLrc(const std::string& content) {
             times.push_back(minutes * 60 + seconds);
             at = close + 1;
         }
+        std::string text = line.substr(at);
+        // A leftover such as ")" is not a lyric; existing files may hold some.
+        if (text.find_first_not_of(" .,!?-()[]*\"'") == std::string::npos) text.clear();
         for (double t : times) {
             size_t i = lines.size();
             while (i > 0 && lines[i - 1].at > t) --i;
-            lines.insert(lines.begin() + i, { t, line.substr(at) });
+            lines.insert(lines.begin() + i, { t, text });
         }
     }
     return lines;
@@ -89,7 +92,7 @@ inline std::vector<LyricLine> ParseSrt(const std::string& srt, double offset) {
             if (line.compare(i, 3, "\xE2\x99\xAA") == 0 || line.compare(i, 3, "\xE2\x99\xAB") == 0) i += 2;
             else if (c == '*') starred = !starred;
             else if (c == '[' || c == '(') ++depth;
-            else if ((c == ']' || c == ')') && depth) --depth;
+            else if (c == ']' || c == ')') depth -= depth ? 1 : 0; // a stray one is dropped too
             else if (!depth && !starred && (c != ' ' || (!text.empty() && text.back() != ' '))) text += c;
         }
         while (!text.empty() && text.back() == ' ') text.pop_back();

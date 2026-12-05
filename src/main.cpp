@@ -528,7 +528,10 @@ public:
         if (brain_.IsBusy() || (speech_.IsSpeaking() && !ambient_speaking_) ||
             (listener_.UserActive() && now < awake_until_.load())) awake_until_.store(now + 8000);
         if (listener_.UserActive() && now < named_until_.load()) named_until_.store(now + 8000);
-        if (wake_cue_.exchange(false)) ShowStatus("Listening", 3.0f);
+        if (wake_cue_.exchange(false)) {
+            ShowStatus("Listening", 3.0f);
+            if (cue_volume_ > 0.001f && audio_.GetOutputVolume() > 0.001f) cue_player_.Play(ListeningCueWav(true, cue_volume_), output_device_);
+        }
 
         POINT at{};
         GetCursorPos(&at);

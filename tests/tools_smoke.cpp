@@ -107,6 +107,7 @@ int main() {
         Check(IsNight(20) && IsNight(23) && IsNight(0) && IsNight(5) && !IsNight(6) && !IsNight(19) &&
               ParseCommand("night mode").kind == Command::None, "night hours, no voice command");
         Check(ParseCommand("Turn shuffle off").text == "shuffle_off" && ParseCommand("repeat on").text == "repeat_on" &&
+        os1e::ParseLrc("[00:01.00])\n")[0].text.empty() &&
         ParseCommand("Okay, turn off the lyrics.").kind == os1e::Command::Lyrics &&
         ParseCommand("Turn the lyrics off").text == "off" && ParseCommand("Lyrics of.").text == "off" &&
         ParseCommand("Show me the lyrics").text == "on" && ParseCommand("Switch on subtitles").text == "on" &&

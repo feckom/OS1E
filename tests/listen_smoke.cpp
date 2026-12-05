@@ -24,7 +24,11 @@ int main() {
     if (!os1e::StripWakeWord("Hey, Sky. What time is it?", "Sky", rest) || rest != "What time is it?" ||
         !os1e::StripWakeWord("Sky, next", "Sky", rest) || rest != "next" ||
         !os1e::StripWakeWord("Hey Sky.", "Sky", rest) || !rest.empty() ||
-        os1e::StripWakeWord("The sky is blue", "Sky", rest) || os1e::StripWakeWord("Skyfall", "Sky", rest)) {
+        os1e::StripWakeWord("The sky is blue", "Sky", rest) || os1e::StripWakeWord("Skyfall", "Sky", rest) ||
+        !os1e::StripWakeWord("Hey Ski, stop", "Sky", rest) || rest != "stop" ||
+        !os1e::StripWakeWord("oh the night, hey Skye, next", "Sky", rest) || rest != "next" ||
+        !os1e::StripWakeWord("What time is it, Sky?", "Sky", rest) || rest != "What time is it" ||
+        os1e::StripWakeWord("Hey guys", "Sky", rest) || os1e::StripWakeWord("I like the sky", "Sky", rest)) {
         puts("FAIL wake word");
         return 1;
     }
