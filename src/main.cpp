@@ -1529,8 +1529,8 @@ private:
         float mic_samples[128]{};
         audio_.MicRingBuffer().peek_latest(mic_samples, 128);
         const float mic_y = h * 0.76f;
-        const float mic_left = w * 0.18f;
-        const float mic_width = w * 0.64f;
+        const float mic_left = w * 0.308f; // centred
+        const float mic_width = w * 0.384f;
 
         float mic_alpha = chrome_ * mic_line_ * (audio_.IsMicMuted() ? 0.22f : (0.55f + 0.40f * mic_amp_));
         brush_->SetColor(Ink(mic_alpha));

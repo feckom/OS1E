@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.94] - 2026-12-05
+### Changed
+- The microphone line is 40 percent shorter and stays centred.
+
 ## [0.2.93] - 2026-12-05
 ### Fixed
 - A settings read interrupted by a locked database is retried instead of leaving defaults until restart.
@@ -599,3 +603,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 04:04] v0.2.91 (Changed) fix+perf: shared whisper concurrency, DB settings cache & indexes, event-driven WASAPI capture, SpeechEngine render loop, WinHTTP keep-alive
 - [2026-12-05 04:42] v0.2.92 (Changed) feat: captions-only replies without an output device, drop dead settings, update third-party notices
 - [2026-12-05 09:56] v0.2.93 (Fixed) fix: settings cache retry, no second Whisper for lyrics, output device watched off the UI thread, no STT temperature retries
+- [2026-12-05 11:40] v0.2.94 (Changed) ui: microphone line 40 percent shorter
