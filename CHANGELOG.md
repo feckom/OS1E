@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.95] - 2026-12-05
+### Changed
+- The microphone line is another 40 percent shorter.
+
 ## [0.2.94] - 2026-12-05
 ### Changed
 - The microphone line is 40 percent shorter and stays centred.
@@ -604,3 +608,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 04:42] v0.2.92 (Changed) feat: captions-only replies without an output device, drop dead settings, update third-party notices
 - [2026-12-05 09:56] v0.2.93 (Fixed) fix: settings cache retry, no second Whisper for lyrics, output device watched off the UI thread, no STT temperature retries
 - [2026-12-05 11:40] v0.2.94 (Changed) ui: microphone line 40 percent shorter
+- [2026-12-05 11:45] v0.2.95 (Changed) ui: microphone line another 40 percent shorter
