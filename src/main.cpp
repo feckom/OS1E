@@ -299,6 +299,7 @@ public:
         info_.time = db_.GetSettingInt("screen.time", 0) != 0;
         info_.date = db_.GetSettingInt("screen.date", 0) != 0;
         info_.weather = db_.GetSettingInt("screen.weather", 0) != 0;
+        weather_location_ = db_.GetSetting("weather.default_location", "");
         quote_every_ = 60.0f * (std::max)(5, db_.GetSettingInt("ambient.quote_minutes", 30));
     }
 
@@ -319,7 +320,7 @@ public:
         weather_age_ += dt;
         if (weather_age_ > 3600.0f) info_.has_weather = false; // too old to pass off as current
         if (!info_.weather) return;
-        const std::string place = db_.GetSetting("weather.default_location", "");
+        const std::string& place = weather_location_; // read once a second, not every frame
         if (place != weather_place_) {
             weather_place_ = place;
             info_.has_weather = false;
@@ -833,12 +834,19 @@ public:
             UpdatePointer();
             Render();
             // Minimised, nothing is presented to pace the loop: wait for messages instead.
-            if (IsIconic(hwnd_)) MsgWaitForMultipleObjects(0, nullptr, FALSE, 33, QS_ALLINPUT);
+            // With nothing going on, about 30 frames a second are enough; input still wakes at once.
+            if (IsIconic(hwnd_) || Calm()) MsgWaitForMultipleObjects(0, nullptr, FALSE, 30, QS_ALLINPUT);
             else Sleep(1);
         }
     }
 
 private:
+    // Only the slow idle waves are moving.
+    bool Calm() {
+        return quiet_for_ > 5.0f && morph_age_ > 5.0f && std::wstring(visual_source_) == L"idle" &&
+            !listener_.UserActive() && !island_.IsOpen() && !look_seconds_.load();
+    }
+
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         MainApp* self = nullptr;
         if (msg == WM_NCCREATE) {
@@ -1710,6 +1718,7 @@ private:
     unsigned look_seen_ = 0;
     BuiltinTools screen_weather_{ db_ }; // used only by weather_job_
     std::string weather_place_;
+    std::string weather_location_; // the setting, as last read by LoadAmbience()
     float weather_wait_ = 0.0f, weather_age_ = 0.0f;
     std::future<WeatherNow> weather_job_; // last: its destructor waits for the job first
 };

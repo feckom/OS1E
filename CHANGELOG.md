@@ -3,6 +3,11 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.81] - 2026-12-05
+### Changed
+- When nothing is happening the window redraws about 30 times a second instead of continuously.
+- The weather location is no longer read from the database on every frame.
+
 ## [0.2.80] - 2026-12-05
 ### Fixed
 - A track that opens but yields no audio no longer loops forever.
@@ -543,3 +548,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 01:51] v0.2.78 (Changed) feat: short-segment filter and echo canceller diagnostics
 - [2026-12-05 02:16] v0.2.79 (Fixed) fix: bugs from project review (sessions after delete, mic ring buffer, tool timeout, camera, server cleanup, subtitles)
 - [2026-12-05 02:28] v0.2.80 (Fixed) fix: second review round (undecodable track loop, broken LLM stream, lost microphone, text pill, UTF-8, settings fields)
+- [2026-12-05 02:42] v0.2.81 (Changed) perf: calm frame rate when idle, weather location read once a second
