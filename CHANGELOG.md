@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.5] - 2026-12-05
+### Changed
+- Settings has an About page with the name, version and author.
+
 ## [0.3.4] - 2026-12-05
 ### Changed
 - The Settings window is 18 percent smaller.
@@ -654,3 +658,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 18:17] v0.3.2 (Changed) perf: start speaking at the first comma
 - [2026-12-05 18:18] v0.3.3 (Changed) perf: keep the vision server loaded briefly when VRAM allows
 - [2026-12-05 18:19] v0.3.4 (Changed) ui: smaller Settings window
+- [2026-12-05 18:19] v0.3.5 (Changed) feat: About page in Settings

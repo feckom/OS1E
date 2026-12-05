@@ -46,7 +46,7 @@ constexpr float kUiScale = 0.82f;
 
 float UiScale(UINT dpi) { return dpi / 96.0f * kUiScale; }
 
-const wchar_t* const kTabs[] = { L"Audio & Voice", L"Camera & Vision", L"Memory", L"Models", L"Advanced", L"Screen" };
+const wchar_t* const kTabs[] = { L"Audio & Voice", L"Camera & Vision", L"Memory", L"Models", L"Advanced", L"Screen", L"About" };
 const char* const kVoiceIds[] = { "af_sky", "af_heart", "bf_emma", "am_michael", "bm_george" };
 const wchar_t* const kVoiceNames[] = { L"Sky  (af_sky)", L"Heart  (af_heart)", L"Emma  (bf_emma)",
                                        L"Michael  (am_michael)", L"George  (bm_george)" };
@@ -176,7 +176,7 @@ void SettingsWindow::Show(HWND parent, int initial_tab) {
     CreateWindowOnce(parent);
     if (!hwnd_) return;
     if (!IsWindowVisible(hwnd_)) LoadState();
-    SwitchTab(initial_tab >= 0 && initial_tab < 6 ? initial_tab : active_tab_);
+    SwitchTab(initial_tab >= 0 && initial_tab < 7 ? initial_tab : active_tab_);
     // The main window may be always-on-top; stay above it.
     SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
     SetForegroundWindow(hwnd_);
@@ -1330,6 +1330,25 @@ void SettingsWindow::DrawScreenPage() {
     });
 }
 
+void SettingsWindow::DrawAboutPage() {
+    Card(72, 200, L"About");
+    Label(112, L"Name");
+    Label(146, L"Version");
+    Label(180, L"Author");
+    Label(214, L"Settings", L"Changes save automatically");
+    const float x = kLeft + 18 + kLabelW;
+    auto value = [&](float y, const std::wstring& text) {
+        Text(text, D2D1::RectF(x, y, width_ - 46.0f, y + 32), f_body_.Get(), kText);
+    };
+    value(112, OS1E_NAME L" (OS1 Emulator)");
+    value(146, OS1E_VERSION);
+    value(180, author_.empty() ? L"Not set" : author_);
+
+    Card(284, 124, L"Privacy");
+    Label(324, L"Local processing", L"Speech and language models run on this computer");
+    Label(362, L"Online lookups", L"Weather and web search use the internet");
+}
+
 void SettingsWindow::DrawDropdownOverlay() {
     if (!drop_.id) return;
     const float item_h = 32.0f;
@@ -1385,7 +1404,7 @@ void SettingsWindow::Paint() {
     Fill(D2D1::RectF(0, 0, kSide, height_), kSidebar);
     Text(L"OS1E", Rect(24, 18, 160, 30), f_title_.Get(), kText);
     Text(assistant_name_, Rect(24, 46, 160, 20), f_small_.Get(), kMuted);
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 7; ++i) {
         const D2D1_RECT_F r = Rect(12, 86.0f + i * 42, kSide - 24, 36);
         const bool active = (i == active_tab_);
         if (active) {
@@ -1398,10 +1417,6 @@ void SettingsWindow::Paint() {
             active ? f_head_.Get() : f_body_.Get(), active ? kText : kMuted);
         hits_.push_back({ r, [this, i]() { SwitchTab(i); }, nullptr });
     }
-    Text(L"Changes save automatically", Rect(24, height_ - 72, 180, 20), f_small_.Get(), kMuted);
-    Text(OS1E_NAME L" v" OS1E_VERSION, Rect(24, height_ - 48, 180, 20), f_small_.Get(), kText);
-    if (!author_.empty()) Text(L"Author: " + author_, Rect(24, height_ - 28, kSide - 30, 20), f_small_.Get(), kMuted);
-
     Text(kTabs[active_tab_], Rect(kLeft, 18, 400, 36), f_title_.Get(), kText);
     switch (active_tab_) {
     case 0: DrawAudioPage(); break;
@@ -1409,7 +1424,8 @@ void SettingsWindow::Paint() {
     case 2: DrawMemoryPage(); break;
     case 3: DrawModelsPage(); break;
     case 4: DrawAdvancedPage(); break;
-    default: DrawScreenPage(); break;
+    case 5: DrawScreenPage(); break;
+    default: DrawAboutPage(); break;
     }
     DrawDropdownOverlay();
 

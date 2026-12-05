@@ -91,6 +91,7 @@ private:
     void DragSelection();
     void DrawModelsPage();
     void DrawAdvancedPage();
+    void DrawAboutPage();
     void DrawScreenPage();
     void DrawDropdownOverlay();
 
