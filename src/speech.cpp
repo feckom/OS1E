@@ -287,6 +287,13 @@ std::deque<std::string> SpeechEngine::RecentSpoken() {
 }
 
 void SpeechEngine::SynthProc() {
+    // Load the voice model now, so that the first reply does not wait for it. A failure is
+    // reported by the first sentence, which tries again.
+    try {
+        std::string ignored;
+        tts_.Load(ignored);
+    } catch (const std::exception&) {
+    }
     while (!quit_.load()) {
         Job job;
         unsigned generation = 0;

@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.22] - 2026-12-05
+### Changed
+- The voice model is loaded at startup, so the first reply starts sooner.
+
 ## [0.3.21] - 2026-12-05
 ### Changed
 - 8 GB cards that report slightly less no longer get the low-VRAM warning.
@@ -739,3 +743,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 19:02] v0.3.19 (Changed) feat: separate assistant and music volume, no minimise button in Settings
 - [2026-12-05 19:02] v0.3.20 (Changed) fix: the rest of the music folder follows a requested track
 - [2026-12-05 19:02] v0.3.21 (Changed) fix: no low-VRAM warning on 8 GB cards
+- [2026-12-05 19:06] v0.3.22 (Changed) perf: load the voice model at startup
