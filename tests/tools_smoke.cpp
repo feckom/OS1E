@@ -44,6 +44,11 @@ int main() {
     const std::string html =
         "<a rel=\"nofollow\" class=\"result__a\" href=\"//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fa&amp;rut=1\">"
         "First &amp; best</a><a class=\"result__snippet\" href=\"x\">A <b>short</b> snippet.</a>";
+    const std::string open_snippet = BuiltinTools::ParseSearchResults(
+        "<a class=\"result__a\" href=\"https://a.example\">A</a><div class=\"result__snippet\">never closed "
+        "<a class=\"result__a\" href=\"https://b.example\">B</a>");
+    Check(open_snippet.find("never closed") == std::string::npos && open_snippet.find("b.example") != std::string::npos,
+        "an unclosed snippet does not swallow the next result");
     const std::string parsed = BuiltinTools::ParseSearchResults(html);
     Check(Has(parsed, "First & best") && Has(parsed, "https://example.org/a") && Has(parsed, "A short snippet."),
         "search parsing");

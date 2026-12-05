@@ -1043,7 +1043,10 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
             const char* optional = call.name == "get_quote" ? "$.filter" : call.name == "get_weather" ? "$.location" : nullptr;
             if (optional) {
                 arguments = db_.Json("SELECT CASE WHEN json_valid(?1) AND json_extract(?1,?2) IS NOT NULL AND "
-                    "instr(lower(?3), lower(json_extract(?1,?2))) = 0 AND (?2 = '$.filter' OR instr(lower(?3),'there') = 0) "
+                    // A place counts as named by its city: the model may add ", Country".
+                    "instr(lower(?3), lower(CASE WHEN ?2 = '$.filter' THEN json_extract(?1,?2) ELSE "
+                    "trim(substr(json_extract(?1,?2), 1, instr(json_extract(?1,?2) || ',', ',') - 1)) END)) = 0 "
+                    "AND (?2 = '$.filter' OR instr(lower(?3),'there') = 0) "
                     "THEN json_remove(?1,?2) ELSE ?1 END;", { call.arguments, optional, utterance });
             }
             // Never open the camera or read the screen unless the user's words ask for it.

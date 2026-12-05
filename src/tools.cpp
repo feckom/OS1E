@@ -613,7 +613,8 @@ ToolResult BuiltinTools::GetWeather(const std::string& location, int days) {
                 "&longitude=" + rows[0][1] + "&current=temperature_2m,apparent_temperature,relative_humidity_2m,"
                 "weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,"
                 "precipitation_probability_max&timezone=auto&forecast_days=" + std::to_string(days));
-            const std::string text = FormatForecast(forecast, rows[0][2] + ", " + rows[0][3]);
+            const std::string text = FormatForecast(forecast,
+                rows[0][3].empty() ? rows[0][2] : rows[0][2] + ", " + rows[0][3]);
             if (!text.empty()) return { true, text, "open-meteo" };
         }
     }
@@ -645,6 +646,7 @@ std::string BuiltinTools::ParseSearchResults(const std::string& html, int limit)
         const size_t next = html.find("class=\"result__a\"", at + 10);
         at += 10;
         if (open == std::string::npos || close == std::string::npos || end == std::string::npos) break;
+        if (end <= close || (next != std::string::npos && end > next)) continue; // unterminated title
         const std::string tag = html.substr(open, close - open);
         const size_t href = tag.find("href=\"");
         if (href == std::string::npos) continue;
@@ -662,7 +664,8 @@ std::string BuiltinTools::ParseSearchResults(const std::string& html, int limit)
         const size_t s = html.find("result__snippet", end);
         if (s != std::string::npos && (next == std::string::npos || s < next)) {
             const size_t from = html.find('>', s), to = html.find("</a>", s);
-            if (from != std::string::npos && to != std::string::npos) {
+            if (from != std::string::npos && to != std::string::npos && to > from &&
+                (next == std::string::npos || to < next)) {
                 snippet = Utf8Prefix(PlainText(html.substr(from + 1, to - from - 1)), 300);
             }
         }
@@ -707,10 +710,13 @@ std::string BuiltinTools::SearchWikipedia(const std::string& query) {
         std::replace(title.begin(), title.end(), ' ', '_');
         const std::string page = Get(L"en.wikipedia.org", "/api/rest_v1/page/summary/" + UrlEncode(title), 4000);
         if (page.empty()) continue;
-        const std::string extract = get(page, "$.extract"), url = get(page, "$.content_urls.desktop.page");
+        std::string extract = get(page, "$.extract"); // already plain text: a "<" in it is not a tag
+        const std::string url = get(page, "$.content_urls.desktop.page");
         if (extract.empty() || url.empty()) continue;
+        std::replace(extract.begin(), extract.end(), '\n', ' ');
+        std::replace(extract.begin(), extract.end(), '\r', ' ');
         out << ++count << ". " << get(page, "$.title") << "\n   " << url << "\n   "
-            << Utf8Prefix(PlainText(extract), 600) << "\n";
+            << Utf8Prefix(extract, 600) << "\n";
     }
     return out.str();
 }

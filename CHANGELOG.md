@@ -3,6 +3,11 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.90] - 2026-12-05
+### Fixed
+- A spoken city keeps its location when the model adds the country.
+- Unterminated search results are skipped safely, Wikipedia text is no longer cut at "<", and a place without a country has no stray comma.
+
 ## [0.2.88] - 2026-12-05
 ### Fixed
 - The name question is asked once per run and answered only by the next thing said.
@@ -571,3 +576,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 03:47] v0.2.87 (Fixed) fix: settings and main window bugs, vision models downloaded without a camera
 - [2026-12-05 03:53] v0.2.88 (Fixed) fix: name question, unanswered turns, tool-call tags and indexes in the reply loop
 - [2026-12-05 03:53] v0.2.89 (Changed) perf: reuse Listener's whisper-server in Lyrics instead of spawning a second instance
+- [2026-12-05 03:58] v0.2.90 (Fixed) fix: weather location with country, search result parsing, Wikipedia text, place name
