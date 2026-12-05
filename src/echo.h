@@ -33,7 +33,12 @@ public:
     void Start(const std::wstring& output_device = L"default");
     void SetOutputDevice(const std::wstring& device); // cheap; reopens only on change
     void Stop();
-    void SetEnabled(bool on) { enabled_.store(on); }
+    void SetEnabled(bool on); // off: the microphone passes through untouched
+    // Tests only: supplies the reference that the loopback thread would capture.
+    void FeedReference(const float* samples, size_t count, long long at) {
+        WriteReference(samples, count, at);
+        referencing_.store(true);
+    }
     void Restart() { restart_.store(true); } // after device changes or sleep
     bool Active() const { return enabled_.load() && referencing_.load(); }
 
@@ -62,6 +67,8 @@ private:
     std::vector<float> pending_;
     long long read_ = 0; // timeline position of pending_[0]
     bool was_active_ = false;
+    double pre_ = 0.0, post_ = 0.0; // energy while something was playing, for the debug log
+    int measured_ = 0;              // frames in those sums
 };
 
 } // namespace os1e

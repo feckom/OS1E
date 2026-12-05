@@ -45,6 +45,31 @@ int main() {
     const double kept = 10 * std::log10(energy(out, rate * 6 + 800, total - 800) / energy(near_end, rate * 6 + 800, total - 800));
     printf("  echo reduced by %.1f dB, near-end level change %.1f dB\n", reduction, kept);
     Check(reduction > 15.0, "echo is cancelled");
+    {   // The setting toggled while running: bypass, cancel, bypass again.
+        EchoCanceller canceller;
+        const int count = static_cast<int>(far_end.size());
+        auto run = [&](bool on) { // returns echo energy out / in over the last second of far-end only
+            static long long clock = 16000;
+            canceller.SetEnabled(on);
+            double in = 0.0, out_energy = 0.0;
+            bool untouched = true;
+            for (int i = 0; i + 160 <= count - 32000; i += 160, clock += 160) {
+                canceller.FeedReference(&far_end[i], 160, clock);
+                std::vector<float> block(mic.begin() + i, mic.begin() + i + 160);
+                canceller.Process(block, static_cast<unsigned long long>(clock) * 625);
+                untouched = untouched && block.size() == 160 && std::equal(block.begin(), block.end(), mic.begin() + i);
+                if (i >= count - 48000) {
+                    for (int k = 0; k < 160; ++k) in += mic[i + k] * mic[i + k];
+                    for (float v : block) out_energy += v * v;
+                }
+            }
+            if (!on) return untouched ? 1.0 : -1.0;
+            return out_energy / in;
+        };
+        Check(run(false) == 1.0, "echo canceller off passes the microphone through untouched");
+        Check(run(true) < 0.1, "switched on while running, the echo drops by over 10 dB");
+        Check(run(false) == 1.0, "switched off again, bypass");
+    }
     Check(kept > -6.0, "near-end speech survives");
 
     std::string error;

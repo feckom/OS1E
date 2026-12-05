@@ -5,7 +5,9 @@
 #include <wrl/client.h>
 #include <speex/speex_echo.h>
 #include <speex/speex_preprocess.h>
+#include "log.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 using Microsoft::WRL::ComPtr;
@@ -39,6 +41,10 @@ void EchoCore::Process(const float* mic, const float* reference, float* out) {
     for (int i = 0; i < kFrame; ++i) out[i] = o[i] / 32767.0f;
 }
 
+void EchoCanceller::SetEnabled(bool on) {
+    if (enabled_.exchange(on) != on) Trace("AEC", std::string("audio.aec_enabled=") + (on ? "1" : "0"));
+}
+
 void EchoCanceller::SetOutputDevice(const std::wstring& device) {
     std::lock_guard<std::mutex> lock(device_mutex_);
     device_ = device;
@@ -63,6 +69,7 @@ void EchoCanceller::Stop() {
 
 void EchoCanceller::Process(std::vector<float>& block, unsigned long long qpc) {
     if (!Active()) {
+        if (was_active_) Trace("AEC", "bypassed");
         was_active_ = false;
         pending_.clear();
         return; // pass through
@@ -70,6 +77,10 @@ void EchoCanceller::Process(std::vector<float>& block, unsigned long long qpc) {
     if (!was_active_) {
         core_.Reset();
         was_active_ = true;
+        pre_ = post_ = 0.0;
+        measured_ = 0;
+        Trace("AEC", "SpeexDSP active, filter reset: 16000 Hz, frame " + std::to_string(EchoCore::kFrame) +
+            ", tail " + std::to_string(EchoCore::kTail) + " samples");
     }
     // Follow the timestamps, but ignore their jitter so the filter sees a steady delay.
     // Missing or backwards timestamps leave the cursor running on sample count.
@@ -80,7 +91,10 @@ void EchoCanceller::Process(std::vector<float>& block, unsigned long long qpc) {
         const long long gap = now - expected;
         if (std::llabs(gap) > 320) {
             // A jump (mute, device change, sleep): buffered samples are stale.
-            if (gap > 16000) core_.Reset();
+            if (gap > 16000) {
+                core_.Reset();
+                Trace("AEC", "filter reset after a gap in the microphone stream");
+            }
             pending_.clear();
             read_ = now;
         }
@@ -98,6 +112,23 @@ void EchoCanceller::Process(std::vector<float>& block, unsigned long long qpc) {
             }
         }
         core_.Process(&pending_[used], reference, out);
+        if (Tracing()) {
+            float played = 0.0f;
+            for (float v : reference) played += v * v;
+            if (played > 1e-5f * EchoCore::kFrame) {
+                for (int i = 0; i < EchoCore::kFrame; ++i) {
+                    pre_ += pending_[used + i] * pending_[used + i];
+                    post_ += out[i] * out[i];
+                }
+                if (++measured_ == 100) { // once per second of playback
+                    const double n = 100.0 * EchoCore::kFrame;
+                    Trace("AEC", "during playback: mic rms " + std::to_string(std::sqrt(pre_ / n)) +
+                        " before, " + std::to_string(std::sqrt(post_ / n)) + " after");
+                    pre_ = post_ = 0.0;
+                    measured_ = 0;
+                }
+            }
+        }
         block.insert(block.end(), out, out + EchoCore::kFrame);
         used += EchoCore::kFrame;
         read_ += EchoCore::kFrame;

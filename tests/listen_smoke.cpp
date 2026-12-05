@@ -14,6 +14,12 @@ int main() {
     fclose(f);
     audio.resize(audio.size() + 32000, 0.0f);
 
+    if (os1e::KeepSegment(384, 900) || !os1e::KeepSegment(448, 900) || !os1e::KeepSegment(224, 2000) ||
+        os1e::HasWords(" . ... ") || os1e::HasWords("") || !os1e::HasWords("Yes.")) {
+        puts("FAIL short segment or transcript filter");
+        return 1;
+    }
+
     auto run = [&](bool speaking, float output_rms, float mic_scale, bool transcribe) {
         os1e::Listener listener;
         int interrupts = 0;

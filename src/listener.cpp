@@ -308,10 +308,12 @@ void Listener::ProcessFrame() {
         in_speech_ = false;
         voiced_run_ = 0;
         preroll_.clear();
+        const int span_ms = static_cast<int>(segment_.size() / 16) - silent_frames_ * kFrameMs;
+        const bool keep = KeepSegment(voiced_frames_ * kFrameMs, span_ms);
         Trace("VAD", "speech end: segment " + std::to_string(segment_.size() / 16) + " ms, voiced " +
             std::to_string(voiced_frames_ * kFrameMs) + " ms, " +
-            (voiced_frames_ * kFrameMs >= 200 ? "sent to Whisper" : "discarded by the 200 ms gate"));
-        if (voiced_frames_ * kFrameMs >= 200) {
+            (keep ? "sent to Whisper" : "discarded: too little voice"));
+        if (keep) {
             std::lock_guard<std::mutex> lock(mutex_);
             queue_.push_back(std::move(segment_));
             while (queue_.size() > 6) queue_.pop_front(); // a stalled Whisper: keep the newest
@@ -354,7 +356,8 @@ void Listener::WorkerProc() {
         const int code = whisper_.Request(L"POST", L"/inference", "multipart/form-data; boundary=" + boundary,
             body, response);
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
-        const std::string text = code == 200 ? Clean(response) : "";
+        std::string text = code == 200 ? Clean(response) : "";
+        if (!HasWords(text)) text.clear();
         Trace("STT", "HTTP " + std::to_string(code) + " in " + std::to_string(ms) + " ms, raw: " + response + " | filtered: " + text);
         {
             std::lock_guard<std::mutex> lock(mutex_);

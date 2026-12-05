@@ -13,6 +13,18 @@
 
 namespace os1e {
 
+// A short utterance (under 1.5 s, not counting the closing pause) needs 420 ms of voice; clicks,
+// coughs and leftovers of echo do not reach Whisper.
+inline bool KeepSegment(int voiced_ms, int span_ms) { return voiced_ms >= (span_ms < 1500 ? 420 : 200); }
+
+// False for a transcript that is only punctuation, which must not start or continue a request.
+inline bool HasWords(const std::string& text) {
+    for (unsigned char c : text) {
+        if (c >= 128 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) return true;
+    }
+    return false;
+}
+
 // Microphone -> Silero VAD segmentation -> whisper-server (CUDA) transcript.
 class Listener {
 public:
