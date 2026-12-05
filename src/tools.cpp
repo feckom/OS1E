@@ -398,6 +398,10 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
         const bool on = Arg(args, "state") == "on";
         if (!db_.SetSetting("ui.captions", on ? "1" : "0")) result = { false, "Captions could not be changed." };
         else result = { true, on ? "Captions on." : "Captions off." };
+    } else if (name == "set_lyrics") { // the same setting the L key writes
+        const bool on = Arg(args, "state") == "on";
+        if (!db_.SetSetting("ui.lyrics", on ? "1" : "0")) result = { false, "Lyrics could not be changed." };
+        else result = { true, on ? "Lyrics on." : "Lyrics off." };
     } else if (name == "set_screen") { // the same settings the Settings window writes
         const std::string item = Arg(args, "item");
         const bool on = Arg(args, "state") == "on";

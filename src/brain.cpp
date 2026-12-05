@@ -706,6 +706,9 @@ bool Brain::HandleCommand(const std::string& utterance) {
         tool = "memory_manage_task";
         arguments = db_.Json("SELECT json_object('action','update','content',?1,'status','done');", { command.text });
         confirmation = "Marked as done.";
+    } else if (command.kind == Command::Lyrics) {
+        tool = "set_lyrics";
+        arguments = "{\"state\":\"" + command.text + "\"}";
     } else if (command.kind == Command::Captions) {
         tool = "set_captions";
         arguments = "{\"state\":\"" + command.text + "\"}";

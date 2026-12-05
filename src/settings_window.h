@@ -173,6 +173,7 @@ private:
     D2D1_RECT_F list_rect_{};
 
     bool downloading_ = false, camera_testing_ = false, captions_ = false;
+    bool lyrics_shown_ = false, lyrics_generate_ = true;
     std::wstring assistant_name_, author_;
     unsigned ticks_ = 0;
     std::thread camera_thread_;

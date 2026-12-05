@@ -12,7 +12,7 @@ Local English voice assistant for Windows 11 (NVIDIA GPU with 8 GB VRAM or more)
 
 Commands (voice or typed): "Note: ...", "Remind me to ..." (stored as tasks; no alarm is raised),
 "Quiet for 20 minutes",
-"Shuffle on|off", "Repeat one on|off", "Show captions" / "Hide captions" (same as `T`, lyrics included). "Back up memory" saves the database and quotes as a .zip in `memory/snapshots/`; Settings > Memory >
+"Shuffle on|off", "Repeat one on|off", "Show captions" / "Hide captions" (same as `T`), "Show lyrics" / "Hide lyrics" (same as `L`). "Back up memory" saves the database and quotes as a .zip in `memory/snapshots/`; Settings > Memory >
 Restore snapshot brings one back (the present memory is saved first). Forgetting something does not remove it from
 older snapshots.
 Press `H` (Ctrl+H while typing) for the full list of shortcuts and commands; it comes from `src/commands.h`.
@@ -29,7 +29,7 @@ tags may get "You okay?" or "Bless you." (at most every 12 minutes); laughter ri
 slows it. Idle dimming, idle quotes (off by default), and audio cues (off by default) are in
 Settings; cues play on the speaker chosen in Settings.
 While music plays and you are not typing, Left/Right seek 5 seconds and Up/Down change the music volume.
-Timed lyrics come from `<track>.lrc` next to the audio file and show when captions are on. At startup, and when
+Timed lyrics come from `<track>.lrc` next to the audio file and show when lyrics are on. At startup, and when
 a track plays, missing files are generated one by one with Whisper while nobody is talking (setting
 `lyrics.generate` = 0 turns it off). Work is written to `.lrc.tmp` and renamed when complete; an
 interrupted track starts over next time. Existing non-empty `.lrc` files are never replaced. The model is
@@ -53,6 +53,7 @@ Models, memory and music are found from the location of `os1e.exe`, so **Start i
 | D | Debug overlay |
 | I | Keyboard and image input |
 | T | Captions: replies as text, one sentence at a time |
+| L | Song lyrics on/off |
 | Esc / Space | Stop speech |
 
 While typing, use Ctrl+F, Ctrl+D and Ctrl+T. With output volume at 0%, captions advance by reading time. Right-click opens the icon bar (see below).

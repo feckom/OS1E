@@ -11,7 +11,7 @@ namespace os1e {
 
 struct Command {
     enum Kind { None, Note, Reminder, Quiet, Music, Clock, Captions, Cues, Volume, Tasks, Done, LastNote,
-                Backup, Dim, Mute, CueVolume, Overlay, About, Camera, Mic, Screen, KindCount };
+                Backup, Dim, Mute, CueVolume, Overlay, About, Camera, Mic, Screen, Lyrics, KindCount };
     Kind kind = None;
     // note or reminder text, music action, time | date | both, on | off (captions, cues, mute),
     // volume up | down | percent, time_on | weather_off and the like (screen), task text, or help_on | help_off | debug_on | debug_off
@@ -22,7 +22,7 @@ struct Command {
 // ---- keyboard
 
 enum class Action { None, Help, Debug, Captions, Fullscreen, TextInput, SoundMute, Camera, MuteMic, Stop, Paste,
-                    SeekBack, SeekForward, VolumeUp, VolumeDown, Count };
+                    SeekBack, SeekForward, VolumeUp, VolumeDown, Lyrics, Count };
 
 struct Shortcut {
     Action action;
@@ -35,7 +35,8 @@ inline const std::vector<Shortcut>& Shortcuts() {
     static const std::vector<Shortcut> all = {
         { Action::Help, 'H', 0, "H", "this help (Esc closes)" },
         { Action::Debug, 'D', 0, "D", "debug information" },
-        { Action::Captions, 'T', 0, "T", "captions and lyrics" },
+        { Action::Captions, 'T', 0, "T", "captions" },
+        { Action::Lyrics, 'L', 0, "L", "song lyrics" },
         { Action::Fullscreen, 'F', 0, "F", "fullscreen" },
         { Action::TextInput, 0, 0, "I", "type or attach an image (then Ctrl+H, D, T, F)" },
         { Action::Paste, 'V', 0, "Ctrl+V", "paste text or image while typing" },
@@ -77,6 +78,8 @@ inline const std::vector<Phrase>& Phrases() {
     static const std::vector<Phrase> all = {
         { "Captions & Cues", C::Captions, "on", "show captions|turn on captions|turn on the captions|turn captions on|show the captions|enable captions|captions on", 1, "captions" },
         { "Captions & Cues", C::Captions, "off", "hide captions|turn off captions|turn off the captions|turn captions off|hide the captions|disable captions|captions off", 1, "captions" },
+        { "Captions & Cues", C::Lyrics, "on", "show lyrics|show the lyrics|turn on lyrics|turn lyrics on|lyrics on", 1, "song lyrics" },
+        { "Captions & Cues", C::Lyrics, "off", "hide lyrics|hide the lyrics|turn off lyrics|turn lyrics off|lyrics off", 1, "song lyrics" },
         { "Captions & Cues", C::Cues, "on", "turn on audio cues|turn audio cues on", 1, "audio cues" },
         { "Captions & Cues", C::Cues, "off", "turn off audio cues|turn audio cues off", 1, "audio cues" },
         { "Captions & Cues", C::CueVolume, "up", "louder cues", 1, "cue volume" },

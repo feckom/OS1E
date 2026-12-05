@@ -173,6 +173,10 @@ UPDATE settings SET setting_value = printf('%.2f', CAST(setting_value AS REAL) *
     AND NOT EXISTS (SELECT 1 FROM settings WHERE setting_key = 'migration.music_volume');
 INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES ('migration.music_volume', '1');
 
+-- Lyrics have their own switch; an existing database starts with what captions were set to.
+INSERT OR IGNORE INTO settings (setting_key, setting_value)
+    SELECT 'ui.lyrics', setting_value FROM settings WHERE setting_key = 'ui.captions';
+
 -- Default OS1E Settings
 INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('window.width', '760'),
@@ -189,6 +193,8 @@ INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES
     ('audio.barge_in', '1'),
     ('audio.post_tts_cooldown_ms', '150'),
     ('ui.captions', '0'),
+    ('ui.lyrics', '0'),
+    ('lyrics.generate', '1'),
     ('vad.threshold', '0.50'),
     ('vad.trailing_silence_ms', '600'),
     ('tts.voice_id', 'af_sky'),

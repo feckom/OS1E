@@ -456,6 +456,7 @@ public:
         if (action == Action::Help) ToggleHelp();
         else if (action == Action::Debug) ToggleDebug();
         else if (action == Action::Captions) ToggleCaptions();
+        else if (action == Action::Lyrics) ToggleLyrics();
         else if (action == Action::Fullscreen) ToggleFullscreen();
         else if (action == Action::SoundMute) {
             const bool mute = audio_.GetOutputVolume() > 0.001f;
@@ -579,7 +580,16 @@ public:
         }
     }
 
-    void LoadCaptions() { speech_.SetCaptions(db_.GetSettingInt("ui.captions", 0) != 0); }
+    void LoadCaptions() {
+        speech_.SetCaptions(db_.GetSettingInt("ui.captions", 0) != 0);
+        lyrics_shown_ = db_.GetSettingInt("ui.lyrics", 0) != 0;
+    }
+    void ToggleLyrics() {
+        const bool on = db_.GetSettingInt("ui.lyrics", 0) == 0;
+        db_.SetSetting("ui.lyrics", on ? "1" : "0");
+        LoadCaptions();
+        ShowStatus(on ? "Lyrics on" : "Lyrics off", 1.2f);
+    }
     void ToggleCaptions() {
         // The stored choice, not what is shown: a missing output device forces captions on.
         db_.SetSetting("ui.captions", db_.GetSettingInt("ui.captions", 0) != 0 ? "0" : "1");
@@ -982,7 +992,7 @@ private:
                 show_help_ = false;
                 return 0;
             }
-            const bool toggle = action == Action::Help || action == Action::Debug || action == Action::Captions ||
+            const bool toggle = action == Action::Help || action == Action::Debug || action == Action::Captions || action == Action::Lyrics ||
                 action == Action::Fullscreen || action == Action::SoundMute || action == Action::MuteMic || action == Action::Camera;
             // While typing, letters belong to the pill; shortcuts need Ctrl.
             if (TextMode()) {
@@ -1561,7 +1571,7 @@ private:
 
         // The overlay keeps clear of a caption strip and the pill, which are drawn above it.
         std::string words = caption_; // what was heard, then the reply
-        if (words.empty() && speech_.Captions()) words = lyric_;
+        if (words.empty() && lyrics_shown_) words = lyric_;
         if (words.empty()) words = ambient_text_;
         if (!status_text_.empty()) words = status_text_;
         const bool captioned = !words.empty();
@@ -1641,6 +1651,7 @@ private:
     MusicPlayer music_;
     Lyrics lyrics_;
     bool lyrics_generate_ = true;
+    bool lyrics_shown_ = false;
     std::string lyric_;
     TextPill pill_;
     std::mutex preempt_mutex_;

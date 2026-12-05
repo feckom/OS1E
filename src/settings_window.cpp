@@ -274,6 +274,8 @@ void SettingsWindow::LoadLabels() {
     author_ = Utf8ToWide(db_.GetSetting("app.author", ""));
     LoadChangelog();
     captions_ = db_.GetSettingInt("ui.captions", 0) != 0; // T changes it from the main window
+    lyrics_shown_ = db_.GetSettingInt("ui.lyrics", 0) != 0;
+    lyrics_generate_ = db_.GetSettingInt("lyrics.generate", 1) != 0;
     for (int i = 0; i < 3; ++i) screen_[i] = db_.GetSettingInt(kScreenKeys[i], 0) != 0; // voice changes them
 }
 
@@ -1317,27 +1319,37 @@ void SettingsWindow::DrawScreenPage() {
         });
     }
 
-    Card(258, 130, L"Captions & quotes");
+    Card(258, 214, L"Captions, lyrics & quotes");
     Label(298, L"Captions");
     Toggle(298, captions_, [this]() {
         captions_ = !captions_;
         db_.SetSetting("ui.captions", captions_ ? "1" : "0");
         speech_.SetCaptions(captions_);
     });
-    Label(340, L"Occasional quotes when idle", L"Never at night (20:00-06:00)");
-    Toggle(340, ambient_quotes_, [this]() {
+    Label(340, L"Song lyrics", L"\"show lyrics\" / \"hide lyrics\"");
+    Toggle(340, lyrics_shown_, [this]() {
+        lyrics_shown_ = !lyrics_shown_;
+        db_.SetSetting("ui.lyrics", lyrics_shown_ ? "1" : "0");
+    });
+    Label(382, L"Generate missing lyrics", L"Transcribes songs while idle");
+    Toggle(382, lyrics_generate_, [this]() {
+        lyrics_generate_ = !lyrics_generate_;
+        db_.SetSetting("lyrics.generate", lyrics_generate_ ? "1" : "0");
+    });
+    Label(424, L"Occasional quotes when idle", L"Never at night (20:00-06:00)");
+    Toggle(424, ambient_quotes_, [this]() {
         ambient_quotes_ = !ambient_quotes_;
         db_.SetSetting("ambient.quotes", ambient_quotes_ ? "1" : "0");
     });
 
-    Card(400, 124, L"Appearance & ambience");
-    Label(440, L"Dim and breathe when idle");
-    Toggle(440, ambient_dim_, [this]() {
+    Card(484, 124, L"Appearance & ambience");
+    Label(524, L"Dim and breathe when idle");
+    Toggle(524, ambient_dim_, [this]() {
         ambient_dim_ = !ambient_dim_;
         db_.SetSetting("ambient.dim", ambient_dim_ ? "1" : "0");
     });
-    Label(478, L"Dim sooner at night", L"20:00-06:00, after 90 s");
-    Toggle(478, night_dim_, [this]() {
+    Label(562, L"Dim sooner at night", L"20:00-06:00, after 90 s");
+    Toggle(562, night_dim_, [this]() {
         night_dim_ = !night_dim_;
         db_.SetSetting("ambient.night_dim", night_dim_ ? "1" : "0");
     });

@@ -127,7 +127,7 @@ inline Command ParseCommand(const std::string& utterance) {
     for (Command::Kind kind : { Command::Captions, Command::Cues, Command::CueVolume, Command::Music, Command::Volume,
                                 Command::Tasks, Command::LastNote, Command::Backup, Command::Dim, Command::Mute,
                                 Command::Overlay, Command::About, Command::Camera, Command::Mic,
-                                Command::Screen }) {
+                                Command::Screen, Command::Lyrics }) {
         if (Lookup(s, kind, command)) return command;
     }
     std::string cue = s;
