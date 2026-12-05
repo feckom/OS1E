@@ -520,7 +520,7 @@ public:
         // One cue, when capture closes on a real utterance: never while the user is talking.
         // `segments` counts exactly those; coughs too short to transcribe do not count.
         const Listener::Status capture = listener_.GetStatus();
-        if (capture.state.rfind("downloading", 0) == 0) ShowStatus(capture.state, 1.0f);
+        if (capture.state.rfind("downloading", 0) == 0 || capture.state.rfind("speech model", 0) == 0) ShowStatus(capture.state, 1.0f);
         if (voice_mode_ && !wake_on_.load() && capture.segments > segments_cued_ && capture.state != "hearing speech") Cue(false, true);
         segments_cued_ = capture.segments;
         // The follow-up window runs from the end of the reply, and not out in mid-sentence.
@@ -649,7 +649,7 @@ public:
         std::string out;
         const char* action = music_.IsPlaying() ? "pause" : "resume";
         // Nothing to resume: start the folder.
-        if (!music_.Control(action, "", out) && !music_.Control("play", "", out)) ShowStatus(out);
+        if (!music_.Control(action, "", out) && !music_.Control("play", "", out)) ShowStatus(out.rfind("empty", 0) == 0 ? "No music in the music folder" : out);
         else ShowStatus(out, 1.5f);
     }
 
@@ -709,7 +709,8 @@ public:
             [this] { return music_.OutputRms(); },
             [this] { return echo_.Active(); },
             [this](const std::string& sound) {
-                if (!wake_on_.load() || !music_.IsPlaying()) PostNote(heard_sound_, sound);
+                // With the wake word on, only during an exchange.
+                if (!wake_on_.load() || (!music_.IsPlaying() && GetTickCount64() < awake_until_.load())) PostNote(heard_sound_, sound);
             } },
             db_.GetSettingFloat("vad.threshold", 0.5f), db_.GetSettingInt("vad.trailing_silence_ms", 600));
     }

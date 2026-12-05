@@ -29,6 +29,9 @@ inline bool Calculate(const std::string& said, std::string& reply) {
     if (!std::regex_match(s, m, question)) return false;
     const double a = std::stod(m[1].str()), b = std::stod(m[3].str());
     const std::string op = m[2].str();
+    // "9/11", "24/7" and "9-11" are names, not sums: these signs need spaces around them.
+    const size_t at = static_cast<size_t>(m.position(2));
+    if ((op == "-" || op == "/") && (s[at - 1] != ' ' || at + 1 >= s.size() || s[at + 1] != ' ')) return false;
     double value = 0.0;
     if (op == "plus" || op == "+") value = a + b;
     else if (op == "minus" || op == "-") value = a - b;

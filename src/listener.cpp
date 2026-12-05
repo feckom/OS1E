@@ -327,23 +327,37 @@ void Listener::ProcessFrame() {
 // A partial file stays and is resumed at the next start.
 bool Listener::FetchModel() {
     if (GetFileAttributesW(kWhisperModel) != INVALID_FILE_ATTRIBUTES) return true;
+    constexpr unsigned long long kSize = 574041195;
     const wchar_t* part = L".cache\\models\\whisper-app.part";
+    auto part_size = [part]() -> unsigned long long {
+        WIN32_FILE_ATTRIBUTE_DATA data{};
+        return GetFileAttributesExW(part, GetFileExInfoStandard, &data)
+            ? (static_cast<unsigned long long>(data.nFileSizeHigh) << 32) | data.nFileSizeLow : 0;
+    };
     for (const wchar_t* folder : { L".cache", L".cache\\models", L"models", L"models\\whisper" }) {
         CreateDirectoryW(folder, nullptr);
     }
     std::wstring command = L"curl.exe -L --fail -s -C - --retry 3 --retry-delay 2 -o " + std::wstring(part) +
         L" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin";
+    if (part_size() == kSize) return MoveFileExW(part, kWhisperModel, MOVEFILE_REPLACE_EXISTING) != 0;
+    if (part_size() > kSize) DeleteFileW(part);
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, &command[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    if (!CreateProcessW(nullptr, &command[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) {
         Log("whisper model download could not start");
         return false;
     }
+    // curl must not outlive the app, or two of them could write the same file.
+    const HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (job && SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
+        AssignProcessToJobObject(job, pi.hProcess);
+    }
+    ResumeThread(pi.hThread);
     while (running_.load() && WaitForSingleObject(pi.hProcess, 500) == WAIT_TIMEOUT) {
-        WIN32_FILE_ATTRIBUTE_DATA data{};
-        const unsigned long long size = GetFileAttributesExW(part, GetFileExInfoStandard, &data)
-            ? (static_cast<unsigned long long>(data.nFileSizeHigh) << 32) | data.nFileSizeLow : 0;
+        const unsigned long long size = part_size();
         std::lock_guard<std::mutex> lock(mutex_);
         status_.state = "downloading speech model: " + std::to_string(size / 1000000) + " of 574 MB";
     }
@@ -352,7 +366,8 @@ bool Listener::FetchModel() {
     else GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
-    const bool ok = code == 0 && MoveFileExW(part, kWhisperModel, MOVEFILE_REPLACE_EXISTING) != 0;
+    if (job) CloseHandle(job);
+    const bool ok = code == 0 && part_size() == kSize && MoveFileExW(part, kWhisperModel, MOVEFILE_REPLACE_EXISTING) != 0;
     if (!ok && running_.load()) Log("whisper model download failed, curl exit " + std::to_string(code));
     return ok;
 }
@@ -360,7 +375,13 @@ bool Listener::FetchModel() {
 void Listener::WorkerProc() {
     std::string response;
     bool ready = false;
-    if (FetchModel()) {
+    bool fetched = FetchModel();
+    while (!fetched && running_.load()) { // for instance no internet at the first start
+        SetState("speech model download failed, retrying: check the internet");
+        for (int i = 0; i < 300 && running_.load(); ++i) Sleep(100);
+        if (running_.load()) fetched = FetchModel();
+    }
+    if (fetched) {
         SetState("loading Whisper");
         Trace("STT", "model: " + Ascii(kWhisperArgs));
         ready = whisper_.StartAndWait(L"bin\\whisper\\Release\\whisper-server.exe", kWhisperArgs,

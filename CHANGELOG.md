@@ -3,6 +3,18 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.41] - 2026-12-05
+### Changed
+- A name without "Hey" needs a pause after it; coughs and weather remarks no longer trigger replies.
+
+## [0.3.41] - 2026-12-05
+### Changed
+- The speech model download is checked, retried and reported when it fails.
+
+## [0.3.41] - 2026-12-05
+### Changed
+- Dates such as 9/11 are no longer calculated.
+
 ## [0.3.40] - 2026-12-05
 ### Changed
 - The weather report names tomorrow.
@@ -850,3 +862,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 22:07] v0.3.38 (Changed) fix: weather questions always call the weather tool
 - [2026-12-05 22:27] v0.3.39 (Changed) fix: wake word tones at the start and end of listening, no double tone
 - [2026-12-05 22:47] v0.3.40 (Changed) fix: local arithmetic, ignore hesitations, more lookup promises, tomorrow in weather
+- [2026-12-05 23:16] v0.3.41 (Changed) fix: sums versus dates, model download checks, stricter wake word and triggers

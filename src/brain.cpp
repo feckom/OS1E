@@ -633,8 +633,10 @@ const char* Brain::RequiredTool(const std::string& said) {
               "current date", "day of the week" })) return "get_current_datetime";
     // Left to itself the model may only promise to check.
     if (has({ "what's the weather", "whats the weather", "what is the weather", "how's the weather", "hows the weather",
-              "how is the weather", "weather like", "weather today", "weather tomorrow", "weather forecast",
-              "check the weather", "tell me the weather" })) return "get_weather";
+              "how is the weather", "weather forecast", "check the weather", "tell me the weather" }) ||
+        (has({ "weather like", "weather today", "weather tomorrow" }) && has({ "what", "what's", "how", "tell me" }))) {
+        return "get_weather";
+    }
     if (has({ "search the web", "look up online", "web search" }) ||
         (Mentions(said, "how old is") && !Mentions(said, "how old am i") && !Mentions(said, "how old are you"))) {
         return "web_search";

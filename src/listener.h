@@ -53,7 +53,7 @@ inline bool NearWord(const std::string& a, const std::string& b) {
 
 // "Hey Sky, what time is it?" -> true, rest "what time is it?". A bare "Hey Sky" gives an empty rest.
 // After a greeting the name may be one letter off ("Hey Ski") and may follow other words, such as
-// sung ones. Without a greeting it must be exact, at the start or after a closing comma.
+// sung ones. Without a greeting it must be exact and set off by punctuation: "Sky, ..." or "..., Sky".
 inline bool StripWakeWord(const std::string& heard, const std::string& name, std::string& rest) {
     struct Word { std::string text; size_t from, to; };
     auto split = [](const std::string& s) {
@@ -92,7 +92,10 @@ inline bool StripWakeWord(const std::string& heard, const std::string& name, std
         const std::string& g = said[i].text;
         if ((g == "hey" || g == "hi" || g == "ok" || g == "okay" || g == "hello") && matches(i + 1, true)) return after(i + 1);
     }
-    if (matches(0, false)) return after(0);
+    if (matches(0, false)) { // "Sky is blue" is not a call
+        const size_t end = said[n - 1].to;
+        if (end >= heard.size() || std::string(",.!?;:").find(heard[end]) != std::string::npos) return after(0);
+    }
     const size_t last = said.size() - n;
     if (last && matches(last, false)) { // "What time is it, Sky?"
         const size_t comma = heard.rfind(',', said[last].from);
