@@ -130,7 +130,7 @@ void EchoCanceller::Process(std::vector<float>& block, unsigned long long qpc) {
                 const long long n = base + i;
                 if (n >= 0 && n < written_ && n >= written_ - kRing) {
                     ref_block[f * EchoCore::kFrame + i] = ring_[n % kRing];
-                } else if (n >= written_) {
+                } else if (n >= written_ && n < written_ + 16000) { // longer: nothing is playing
                     frame_missing = true;
                 }
             }
