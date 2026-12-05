@@ -187,6 +187,7 @@ bool MusicPlayer::Control(const std::string& action, const std::string& query, s
     std::lock_guard<std::mutex> lock(mutex_);
     if (action == "play") {
         std::vector<Track> tracks = std::move(found);
+        const std::vector<Track> all = tracks;
         if (tracks.empty()) {
             out = "empty: there are no audio files in the music folder.";
             return false; // nothing started
@@ -203,6 +204,14 @@ bool MusicPlayer::Control(const std::string& action, const std::string& query, s
         }
         std::sort(tracks.begin(), tracks.end(), [](const Track& a, const Track& b) { return a.path < b.path; });
         if (shuffle_.load()) std::shuffle(tracks.begin(), tracks.end(), Random());
+        // The rest of the folder follows the requested tracks, so that "next" moves on.
+        std::vector<Track> rest;
+        for (const Track& t : all) {
+            if (std::none_of(tracks.begin(), tracks.end(), [&](const Track& m) { return m.path == t.path; })) rest.push_back(t);
+        }
+        std::sort(rest.begin(), rest.end(), [](const Track& a, const Track& b) { return a.path < b.path; });
+        if (shuffle_.load()) std::shuffle(rest.begin(), rest.end(), Random());
+        tracks.insert(tracks.end(), rest.begin(), rest.end());
         playlist_ = std::move(tracks);
         index_ = 0;
         playing_ = true;
