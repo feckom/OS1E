@@ -149,8 +149,8 @@ void SettingsWindow::CreateWindowOnce(HWND parent) {
         out->SetTrimming(&trim, ellipsis.Get());
     };
     make_font(22.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, f_title_);
-    make_font(17.0f, DWRITE_FONT_WEIGHT_NORMAL, f_side_);
-    make_font(17.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, f_side_on_);
+    make_font(21.0f, DWRITE_FONT_WEIGHT_NORMAL, f_side_);
+    make_font(21.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, f_side_on_);
     make_font(14.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, f_head_);
     make_font(13.5f, DWRITE_FONT_WEIGHT_NORMAL, f_body_);
     make_font(12.0f, DWRITE_FONT_WEIGHT_NORMAL, f_small_);
@@ -1483,13 +1483,13 @@ void SettingsWindow::Paint() {
     // Sidebar
     Fill(D2D1::RectF(0, 0, kSide, height_), kSidebar);
     Text(L"OS1E", Rect(24, 18, 160, 30), f_title_.Get(), kText);
-    Text(assistant_name_, Rect(24, 46, 160, 22), f_body_.Get(), kMuted);
+    Text(assistant_name_, Rect(24, 48, 160, 26), f_side_.Get(), kMuted);
     for (int i = 0; i < 7; ++i) {
-        const D2D1_RECT_F r = Rect(12, 78.0f + i * 36, kSide - 24, 32);
+        const D2D1_RECT_F r = Rect(12, 82.0f + i * 44, kSide - 24, 40);
         const bool active = (i == active_tab_);
         if (active) {
             Fill(r, kField, 8.0f);
-            Fill(Rect(r.left, r.top + 8, 3, 16), kAccent, 1.5f);
+            Fill(Rect(r.left, r.top + 10, 3, 20), kAccent, 1.5f);
         } else if (!drop_.id && Hovered(r)) {
             Fill(r, kCard, 8.0f);
         }
