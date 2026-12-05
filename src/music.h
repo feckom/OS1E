@@ -14,7 +14,7 @@ namespace os1e {
 // ducking smoothly while the user or the assistant is talking.
 class MusicPlayer {
 public:
-    static constexpr float kDuckGain = 0.15f;
+    static constexpr float kDuckGain = 0.15f, kSoftDuckGain = 0.5f;
     static constexpr int kFadeDownMs = 180, kFadeUpMs = 700;
     static constexpr int kHoldMs = 400; // bridges transcript -> reply, so volume does not pump
 
@@ -22,6 +22,8 @@ public:
 
     // should_duck and volume are polled on the playback thread.
     void Start(std::function<bool()> should_duck, std::function<float()> volume, std::wstring folder = L"music");
+    // Speech that may not be meant for OS1E only lowers the music halfway. Set before Start().
+    void SoftDuckWhen(std::function<bool()> soft) { soft_duck_ = std::move(soft); }
     void SetOutputDevice(const std::wstring& device) { // cheap; reopens only on change
         std::lock_guard<std::mutex> lock(device_mutex_);
         device_ = device;
@@ -64,7 +66,7 @@ private:
     std::vector<Track> Scan();
     void ThreadProc();
 
-    std::function<bool()> should_duck_;
+    std::function<bool()> should_duck_, soft_duck_;
     std::function<float()> volume_;
     std::mutex device_mutex_;
     std::wstring device_ = L"default";

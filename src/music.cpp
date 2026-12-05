@@ -282,6 +282,7 @@ void MusicPlayer::ThreadProc() {
         int failures = 0;
         bool decoded = false; // the open track has given some audio
         float gain = 1.0f;
+    ULONGLONG soft_until = 0;
         ULONGLONG hold_until = 0;
 
         BeatAnalyzer analyzer;
@@ -356,7 +357,8 @@ void MusicPlayer::ThreadProc() {
 
             const ULONGLONG now = GetTickCount64();
             if (should_duck_()) hold_until = now + kHoldMs;
-            const float target = now < hold_until ? kDuckGain : 1.0f;
+            else if (soft_duck_ && soft_duck_()) soft_until = now + kHoldMs;
+            const float target = now < hold_until ? kDuckGain : now < soft_until ? kSoftDuckGain : 1.0f;
             const float down = (1.0f - kDuckGain) / (kFadeDownMs * kRate / 1000.0f);
             const float up = (1.0f - kDuckGain) / (kFadeUpMs * kRate / 1000.0f);
 

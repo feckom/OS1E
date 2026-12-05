@@ -106,7 +106,11 @@ int main() {
               ParseCommand("It was quiet for 20 minutes").kind == Command::None, "quiet phrases");
         Check(IsNight(20) && IsNight(23) && IsNight(0) && IsNight(5) && !IsNight(6) && !IsNight(19) &&
               ParseCommand("night mode").kind == Command::None, "night hours, no voice command");
-        Check(ParseCommand("Turn shuffle off").text == "shuffle_off" && ParseCommand("repeat on").text == "repeat_on",
+        Check(ParseCommand("Turn shuffle off").text == "shuffle_off" && ParseCommand("repeat on").text == "repeat_on" &&
+        ParseCommand("Okay, turn off the lyrics.").kind == os1e::Command::Lyrics &&
+        ParseCommand("Turn the lyrics off").text == "off" && ParseCommand("Lyrics of.").text == "off" &&
+        ParseCommand("Show me the lyrics").text == "on" && ParseCommand("Switch on subtitles").text == "on" &&
+        ParseCommand("I love the lyrics of this song").kind == os1e::Command::None,
             "shuffle and repeat phrases");
         db.SetSetting("ui.theme", "focus");
         {

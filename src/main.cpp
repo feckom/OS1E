@@ -170,8 +170,10 @@ public:
             return LookWithCountdown(name, path, error);
         };
         music_.SetModes(db_.GetSettingInt("music.shuffle", 1) != 0, db_.GetSettingInt("music.repeat", 1) != 0);
+        // With the wake word on, speech without the name only lowers the music halfway.
+        music_.SoftDuckWhen([this] { return listener_.UserActive(); });
         music_.Start(
-            [this] { return typing_.load() || listener_.UserActive() || brain_.IsBusy() || (speech_.IsSpeaking() && !speech_.IsSilentPacing()); },
+            [this] { return typing_.load() || (listener_.UserActive() && (!wake_on_.load() || GetTickCount64() < named_until_.load())) || brain_.IsBusy() || (speech_.IsSpeaking() && !speech_.IsSilentPacing()); },
             [this] { return audio_.GetOutputVolume() > 0.001f ? music_volume_.load() : 0.0f; }); // silent while muted
         music_volume_.store((std::max)(0.0f, (std::min)(1.0f, db_.GetSettingFloat("music.volume", 1.0f))));
         lyrics_.Start([this] {

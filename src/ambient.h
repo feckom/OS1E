@@ -121,6 +121,23 @@ inline Command ParseCommand(const std::string& utterance) {
             command.kind = Command::Backup;
             return command;
         }
+
+        // Lyrics and captions, with the wordings and mishearings Whisper produces ("lyrics of").
+        static const std::regex text_switch(
+            "(?:(show|display|enable|hide|disable|remove|close|turn on|turn off|turn of|switch on|switch off) "
+            "(?:me )?(?:(?:the|these|song) )?(lyrics|lyric|lyrix|captions|caption|subtitles)"
+            "|(?:(?:turn|switch) )?(?:(?:the|song) )?(lyrics|lyric|lyrix|captions|caption|subtitles) (on|off|of))"
+            "(?: now)?(?: please)?");
+        std::smatch found;
+        if (std::regex_match(asked, found, text_switch)) {
+            const std::string verb = found[1].matched ? found[1].str() : found[4].str();
+            const std::string what = found[2].matched ? found[2].str() : found[3].str();
+            command.kind = what[0] == 'l' ? Command::Lyrics : Command::Captions;
+            const bool off = verb == "hide" || verb == "disable" || verb == "remove" || verb == "close" ||
+                verb.find("of") != std::string::npos;
+            command.text = off ? "off" : "on";
+            return command;
+        }
     }
 
     // Whole phrases only.

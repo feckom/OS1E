@@ -3,6 +3,14 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.33] - 2026-12-05
+### Changed
+- Lyrics and captions commands accept more wordings.
+
+## [0.3.33] - 2026-12-05
+### Changed
+- With the wake word on, speech without the name lowers music only halfway.
+
 ## [0.3.32] - 2026-12-05
 ### Changed
 - The top wave follows the music: tempo, beats, bass, voice and treble.
@@ -794,3 +802,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 21:12] v0.3.30 (Changed) feat: Whisper large-v3-turbo, downloaded automatically
 - [2026-12-05 21:15] v0.3.31 (Changed) feat: optional wake word Hey <assistant name>
 - [2026-12-05 21:18] v0.3.32 (Changed) feat: top wave follows the beat, bass and voice of the music
+- [2026-12-05 21:30] v0.3.33 (Changed) fix: more lyrics and captions wordings; halfway ducking without the wake word
