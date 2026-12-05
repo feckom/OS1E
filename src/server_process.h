@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <atomic>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -25,6 +26,7 @@ public:
     void Kill(); // safe from another thread: ends the child so blocked requests return
     void Stop();
     bool Running() const;
+    bool Ready() const { return ready_.load() && Running(); }
     // Hands every complete line in `buffer` to on_line and removes it; with `finished`, also a
     // last line that has no newline. Returns false once on_line asks to stop.
     static bool DeliverLines(std::string& buffer, bool finished, const std::function<bool(const std::string&)>& on_line) {
@@ -38,8 +40,8 @@ public:
         buffer.clear();
         return on_line(last);
     }
-    int Port() const { return port_; }
-    void Attach(int port) { port_ = port; } // tests: talk to a server this object did not start
+    int Port() const { return port_.load(); }
+    void Attach(int port) { port_.store(port); } // tests: talk to a server this object did not start
     // Blocking request to the child; returns the HTTP status, or 0 if unreachable.
     int Request(const wchar_t* method, const wchar_t* path, const std::string& content_type,
                 const std::string& body, std::string& response, int timeout_ms = 60000) const;
@@ -55,7 +57,8 @@ private:
     HANDLE process_ = nullptr;
     DWORD pid_ = 0;
     mutable HANDLE cancel_ = nullptr; // of the in-flight Stream()
-    int port_ = 0;
+    std::atomic<int> port_{ 0 };
+    std::atomic<bool> ready_{ false };
 };
 
 } // namespace os1e

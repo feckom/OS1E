@@ -22,14 +22,21 @@ namespace os1e {
 namespace {
 
 // HTTPS GET with short timeouts; empty on any failure or non-200 status.
+struct SharedWinHttp {
+    HINTERNET h;
+    explicit SharedWinHttp(const wchar_t* ua)
+        : h(WinHttpOpen(ua, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)) {}
+    ~SharedWinHttp() { if (h) WinHttpCloseHandle(h); }
+};
+
 std::string HttpGet(const wchar_t* host, const std::string& path, int timeout_ms) {
     std::string body;
     DWORD status = 0, size = sizeof(status);
     // Wikimedia asks clients to say who they are; the others expect a browser. No personal details.
+    static SharedWinHttp wiki_session(L"OS1E/1.0 (local desktop voice assistant) WinHTTP");
+    static SharedWinHttp web_session(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) OS1E/1.0");
     const bool wiki = std::wstring(host).find(L"wikipedia.org") != std::wstring::npos;
-    HINTERNET session = WinHttpOpen(wiki ? L"OS1E/1.0 (local desktop voice assistant) WinHTTP"
-                                         : L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) OS1E/1.0",
-        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    HINTERNET session = wiki ? wiki_session.h : web_session.h;
     HINTERNET connect = session ? WinHttpConnect(session, host, INTERNET_DEFAULT_HTTPS_PORT, 0) : nullptr;
     const std::wstring wide(path.begin(), path.end()); // already percent-encoded ASCII
     HINTERNET request = connect ? WinHttpOpenRequest(connect, L"GET", wide.c_str(), nullptr, WINHTTP_NO_REFERER,
@@ -55,7 +62,6 @@ std::string HttpGet(const wchar_t* host, const std::string& path, int timeout_ms
         WinHttpCloseHandle(request);
     }
     if (connect) WinHttpCloseHandle(connect);
-    if (session) WinHttpCloseHandle(session);
     if (Tracing()) {
         const std::wstring name = host;
         Trace("WEB", "GET https://" + Ascii(name) + path + " -> HTTP " + std::to_string(status) +

@@ -660,12 +660,12 @@ public:
         if (watcher_) watcher_->Stop();
         AbortVision(); // do not wait for a description that nobody will hear
         audio_.Stop();
-        lyrics_.Shutdown(); // before listener_.Stop() since Lyrics may reuse Listener's whisper-server
-        listener_.Stop();
+        listener_.Stop(); // ends shared whisper-server so any in-flight Lyrics request returns immediately
         StopReply();
         // The session recap takes a moment (bounded); get the windows out of the way first.
         if (settings_win_) settings_win_->Hide();
         if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
+        lyrics_.Shutdown();
         music_.Shutdown();
         echo_.Stop();
         brain_.Shutdown(); // recap first, then llama-server is killed

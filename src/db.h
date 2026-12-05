@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <mutex>
 #include <atomic>
@@ -132,6 +133,8 @@ private:
     std::mutex fact_mutex_; // SaveFact; taken before mutex_
     std::string session_id_;
     std::atomic<unsigned> purges_{ 0 };
+    std::unordered_map<std::string, std::string> settings_cache_;
+    bool settings_loaded_ = false;
 };
 
 } // namespace os1e

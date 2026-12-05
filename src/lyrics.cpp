@@ -189,8 +189,18 @@ bool Lyrics::Transcribe(const std::wstring& track, std::string& lrc) {
             "\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\nsrt\r\n--" +
             boundary + "--\r\n";
         std::string response;
-        ServerProcess& srv = (shared_whisper_ && shared_whisper_->Running()) ? *shared_whisper_ : whisper_;
-        if (srv.Request(L"POST", L"/inference", "multipart/form-data; boundary=" + boundary, body, response) != 200) {
+        ServerProcess* srv = (shared_whisper_ && shared_whisper_->Ready()) ? shared_whisper_ : &whisper_;
+        if (srv == &whisper_ && !whisper_.Running()) {
+            const wchar_t* whisper_model = (GetFileAttributesW(L"models\\whisper\\ggml-small.en-q5_1.bin") != INVALID_FILE_ATTRIBUTES)
+                ? L"-m models\\whisper\\ggml-small.en-q5_1.bin"
+                : L"-m models\\whisper\\ggml-small.en.bin";
+            if (!whisper_.StartAndWait(L"bin\\whisper\\Release\\whisper-server.exe",
+                    whisper_model, L".cache\\whisper-lyrics.log", L"/", 60000,
+                    [this] { return quit_.load(); })) {
+                return false;
+            }
+        }
+        if (srv->Request(L"POST", L"/inference", "multipart/form-data; boundary=" + boundary, body, response) != 200) {
             return false;
         }
         for (LyricLine& line : ParseSrt(response, offset)) lines.push_back(std::move(line));
@@ -222,7 +232,7 @@ void Lyrics::WorkerProc() {
         if (quit_.load()) break;
         if (!NeedsLyrics(track)) continue;
         say("transcribing");
-        const bool reuse_shared = shared_whisper_ && shared_whisper_->Running();
+        const bool reuse_shared = shared_whisper_ && shared_whisper_->Ready();
         if (!reuse_shared) {
             const wchar_t* whisper_model = (GetFileAttributesW(L"models\\whisper\\ggml-small.en-q5_1.bin") != INVALID_FILE_ATTRIBUTES)
                 ? L"-m models\\whisper\\ggml-small.en-q5_1.bin"

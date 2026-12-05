@@ -33,6 +33,8 @@ bool Database::Open(const std::string& db_path) {
     }
 
     path_ = db_path;
+    settings_cache_.clear();
+    settings_loaded_ = false;
     open_ok_ = ApplySchema() && ok;
     return open_ok_;
 }
@@ -224,18 +226,21 @@ void Database::Prune(int days) {
 std::string Database::GetSetting(const std::string& key, const std::string& default_val) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!db_) return default_val;
-    const char* sql = "SELECT setting_value FROM settings WHERE setting_key = ?;";
-    sqlite3_stmt* stmt = nullptr;
-    std::string result = default_val;
-    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(stmt, 1, key.c_str(), -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            const unsigned char* txt = sqlite3_column_text(stmt, 0);
-            if (txt) result = reinterpret_cast<const char*>(txt);
+    if (!settings_loaded_) {
+        settings_cache_.clear();
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db_, "SELECT setting_key, setting_value FROM settings;", -1, &stmt, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(stmt) == SQLITE_ROW) {
+                const unsigned char* k = sqlite3_column_text(stmt, 0);
+                const unsigned char* v = sqlite3_column_text(stmt, 1);
+                if (k) settings_cache_[reinterpret_cast<const char*>(k)] = v ? reinterpret_cast<const char*>(v) : "";
+            }
+            sqlite3_finalize(stmt);
+            settings_loaded_ = true;
         }
-        sqlite3_finalize(stmt);
     }
-    return result;
+    auto it = settings_cache_.find(key);
+    return it != settings_cache_.end() ? it->second : default_val;
 }
 
 bool Database::SetSetting(const std::string& key, const std::string& value) {
@@ -253,6 +258,7 @@ bool Database::SetSetting(const std::string& key, const std::string& value) {
         ok = (sqlite3_step(stmt) == SQLITE_DONE);
         sqlite3_finalize(stmt);
     }
+    if (ok && settings_loaded_) settings_cache_[key] = value;
     return ok;
 }
 
@@ -587,6 +593,8 @@ bool Database::Restore(const std::wstring& zip, std::string& error, const std::s
         sqlite3_exec(db_, "PRAGMA journal_mode = WAL;", nullptr, nullptr, nullptr);
         ApplySchema(); // an older snapshot may lack newer tables
         KeepSession();
+        settings_cache_.clear();
+        settings_loaded_ = false;
         ++purges_; // the conversation must forget what it was holding
     }
     if (files.count("quotes.md")) {

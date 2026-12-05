@@ -158,22 +158,37 @@ void WasapiAudioEngine::CaptureThreadProc() {
         format.wBitsPerSample = 32;
         format.nBlockAlign = 4;
         format.nAvgBytesPerSec = 16000 * 4;
-        const REFERENCE_TIME hns_requested = 1000000; // 100 ms
-        hr = audio_client->Initialize(AUDCLNT_SHAREMODE_SHARED,
-            AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-            hns_requested, 0, &format, nullptr);
+        const REFERENCE_TIME hns_requested = 500000; // 50 ms
+        const DWORD base_flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        HANDLE ready = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        bool event_driven = false;
+        if (ready && SUCCEEDED(audio_client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+            base_flags | AUDCLNT_STREAMFLAGS_EVENTCALLBACK, hns_requested, 0, &format, nullptr)) &&
+            SUCCEEDED(audio_client->SetEventHandle(ready))) {
+            event_driven = true;
+            hr = S_OK;
+        } else {
+            audio_client.Reset();
+            hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &audio_client);
+            if (SUCCEEDED(hr)) {
+                hr = audio_client->Initialize(AUDCLNT_SHAREMODE_SHARED, base_flags, hns_requested, 0, &format, nullptr);
+            }
+        }
         if (FAILED(hr)) {
+            if (ready) CloseHandle(ready);
             Sleep(500);
             continue;
         }
 
         Microsoft::WRL::ComPtr<IAudioCaptureClient> capture_client;
         if (FAILED(audio_client->GetService(IID_PPV_ARGS(&capture_client)))) {
+            if (ready) CloseHandle(ready);
             Sleep(500);
             continue;
         }
 
         if (FAILED(audio_client->Start())) {
+            if (ready) CloseHandle(ready);
             Sleep(500);
             continue;
         }
@@ -182,7 +197,8 @@ void WasapiAudioEngine::CaptureThreadProc() {
 
         std::vector<float> mono_buf;
         while (running_.load() && !restart_capture_.load() && !failed && !mic_muted_.load()) {
-            Sleep(10);
+            if (event_driven) WaitForSingleObject(ready, 20);
+            else Sleep(10);
             UINT32 packet_len = 0;
             if (FAILED(capture_client->GetNextPacketSize(&packet_len))) {
                 failed = true;
@@ -234,6 +250,7 @@ void WasapiAudioEngine::CaptureThreadProc() {
         }
 
         audio_client->Stop();
+        if (ready) CloseHandle(ready);
         Debug("AUDIO", mic_muted_.load() ? "microphone closed (muted)" : failed ? "microphone capture failed" : "microphone capture stopped");
         if (mic_muted_.load()) {
             mic_ring_buf_.clear();

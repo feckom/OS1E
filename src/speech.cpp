@@ -454,9 +454,11 @@ void SpeechEngine::Play(const std::vector<float>& pcm, const std::wstring& devic
     size_t pos = 0;
     int failures = 0;
     ULONGLONG progress = GetTickCount64();
+    OpenOutput(device_id);
     while (!cancelled()) {
         UINT32 padding = 0;
-        bool ok = OpenOutput(device_id) && SUCCEEDED(output_->client->GetCurrentPadding(&padding));
+        bool ok = (output_ && output_->client ? true : OpenOutput(device_id)) &&
+                  SUCCEEDED(output_->client->GetCurrentPadding(&padding));
         if (ok && pos >= pcm.size() && padding == 0) break;
         const UINT32 frames = ok ? static_cast<UINT32>(
             (std::min)(static_cast<size_t>(output_->capacity - padding), pcm.size() - pos)) : 0;

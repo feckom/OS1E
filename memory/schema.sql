@@ -79,6 +79,10 @@ END;
 
 CREATE INDEX IF NOT EXISTS idx_episodes_session_time ON episodes(session_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_facts_key ON facts(fact_key);
+CREATE INDEX IF NOT EXISTS idx_facts_updated ON facts(updated_at);
+CREATE INDEX IF NOT EXISTS idx_fact_history_key ON fact_history(fact_key);
+CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at);
+CREATE INDEX IF NOT EXISTS idx_tool_logs_session_time ON tool_logs(session_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks_reminders(status);
 
 -- Full-text search over conversations and facts, kept in sync by triggers.

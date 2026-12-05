@@ -577,3 +577,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 03:53] v0.2.88 (Fixed) fix: name question, unanswered turns, tool-call tags and indexes in the reply loop
 - [2026-12-05 03:53] v0.2.89 (Changed) perf: reuse Listener's whisper-server in Lyrics instead of spawning a second instance
 - [2026-12-05 03:58] v0.2.90 (Fixed) fix: weather location with country, search result parsing, Wikipedia text, place name
+- [2026-12-05 04:04] v0.2.91 (Changed) fix+perf: shared whisper concurrency, DB settings cache & indexes, event-driven WASAPI capture, SpeechEngine render loop, WinHTTP keep-alive

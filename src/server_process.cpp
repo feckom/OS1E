@@ -40,8 +40,10 @@ int FreeLoopbackPort() {
 bool ServerProcess::Start(const std::wstring& exe, const std::wstring& args, const std::wstring& log_path) {
     Stop();
     std::lock_guard<std::mutex> lock(handles_);
-    port_ = FreeLoopbackPort();
-    if (!port_) return false;
+    ready_.store(false);
+    const int port = FreeLoopbackPort();
+    port_.store(port);
+    if (!port) return false;
 
     job_ = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
@@ -71,7 +73,7 @@ bool ServerProcess::Start(const std::wstring& exe, const std::wstring& args, con
         si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = log;
     }
-    std::wstring command = L"\"" + exe + L"\" " + args + L" --host 127.0.0.1 --port " + std::to_wstring(port_);
+    std::wstring command = L"\"" + exe + L"\" " + args + L" --host 127.0.0.1 --port " + std::to_wstring(port);
     PROCESS_INFORMATION pi{};
     // Suspended until it is inside the job, so it can never be orphaned.
     const BOOL ok = CreateProcessW(nullptr, &command[0], nullptr, nullptr, restricted ? TRUE : FALSE,
@@ -91,7 +93,7 @@ bool ServerProcess::Start(const std::wstring& exe, const std::wstring& args, con
         std::lock_guard<std::mutex> lock(children_mutex);
         children[pid_] = command;
     }
-    Trace("PROC", "started pid " + std::to_string(pid_) + ", endpoint http://127.0.0.1:" + std::to_string(port_) +
+    Trace("PROC", "started pid " + std::to_string(pid_) + ", endpoint http://127.0.0.1:" + std::to_string(port) +
         ": " + Ascii(command)); // ASCII paths and flags
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
@@ -109,7 +111,8 @@ bool ServerProcess::StartAndWait(const std::wstring& exe, const std::wstring& ar
         const ULONGLONG start = GetTickCount64();
         while (!cancelled() && Running() && GetTickCount64() - start < static_cast<ULONGLONG>(timeout_ms)) {
             if (Request(L"GET", health_path, "", "", response, 2000) == 200) {
-                Trace("PROC", "port " + std::to_string(port_) + " ready after " + std::to_string(GetTickCount64() - start) + " ms");
+                ready_.store(true);
+                Trace("PROC", "port " + std::to_string(port_.load()) + " ready after " + std::to_string(GetTickCount64() - start) + " ms");
                 return true;
             }
             Sleep(200);
@@ -122,11 +125,13 @@ bool ServerProcess::StartAndWait(const std::wstring& exe, const std::wstring& ar
 }
 
 void ServerProcess::Kill() {
+    ready_.store(false);
     std::lock_guard<std::mutex> lock(handles_);
     if (job_) TerminateJobObject(job_, 0);
 }
 
 void ServerProcess::Stop() {
+    ready_.store(false);
     std::lock_guard<std::mutex> lock(handles_);
     if (job_) {
         TerminateJobObject(job_, 0);
@@ -156,8 +161,14 @@ int ServerProcess::Request(const wchar_t* method, const wchar_t* path, const std
                            const std::string& body, std::string& response, int timeout_ms) const {
     response.clear();
     DWORD status = 0, size = sizeof(status);
-    HINTERNET session = WinHttpOpen(L"OS1E", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
-    HINTERNET connect = session ? WinHttpConnect(session, L"127.0.0.1", static_cast<INTERNET_PORT>(port_), 0) : nullptr;
+    struct LocalSession {
+        HINTERNET h = WinHttpOpen(L"OS1E", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
+        ~LocalSession() { if (h) WinHttpCloseHandle(h); }
+    };
+    static LocalSession shared_session;
+    HINTERNET session = shared_session.h;
+    const int port = port_.load();
+    HINTERNET connect = (session && port) ? WinHttpConnect(session, L"127.0.0.1", static_cast<INTERNET_PORT>(port), 0) : nullptr;
     HINTERNET request = connect ? WinHttpOpenRequest(connect, method, path, nullptr, nullptr, nullptr, 0) : nullptr;
     if (request) {
         WinHttpSetTimeouts(request, (std::min)(2000, timeout_ms), (std::min)(2000, timeout_ms),
@@ -185,7 +196,6 @@ int ServerProcess::Request(const wchar_t* method, const wchar_t* path, const std
         WinHttpCloseHandle(request);
     }
     if (connect) WinHttpCloseHandle(connect);
-    if (session) WinHttpCloseHandle(session);
     return static_cast<int>(status);
 }
 
