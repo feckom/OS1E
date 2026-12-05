@@ -3,6 +3,18 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.40] - 2026-12-05
+### Changed
+- The weather report names tomorrow.
+
+## [0.3.40] - 2026-12-05
+### Changed
+- Hesitations such as "uh" are ignored; "let me look it up" now really searches.
+
+## [0.3.40] - 2026-12-05
+### Changed
+- Simple arithmetic is computed by the app and is not stored as a memory fact.
+
 ## [0.3.39] - 2026-12-05
 ### Changed
 - Wake word tones mark the start and end of listening; no double tone, none for unaddressed speech.
@@ -837,3 +849,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 22:04] v0.3.37 (Changed) ui: camera icon next to the speaker in the island
 - [2026-12-05 22:07] v0.3.38 (Changed) fix: weather questions always call the weather tool
 - [2026-12-05 22:27] v0.3.39 (Changed) fix: wake word tones at the start and end of listening, no double tone
+- [2026-12-05 22:47] v0.3.40 (Changed) fix: local arithmetic, ignore hesitations, more lookup promises, tomorrow in weather

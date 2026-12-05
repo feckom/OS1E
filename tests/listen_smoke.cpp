@@ -15,7 +15,8 @@ int main() {
     audio.resize(audio.size() + 32000, 0.0f);
 
     if (os1e::KeepSegment(384, 900) || !os1e::KeepSegment(448, 900) || !os1e::KeepSegment(224, 2000) ||
-        os1e::HasWords(" . ... ") || os1e::HasWords("") || !os1e::HasWords("Yes.")) {
+        os1e::HasWords(" . ... ") || os1e::HasWords("") || !os1e::HasWords("Yes.") ||
+        os1e::HasWords("Uh... um.") || !os1e::HasWords("uh, next")) {
         puts("FAIL short segment or transcript filter");
         return 1;
     }

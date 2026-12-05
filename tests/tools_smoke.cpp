@@ -15,6 +15,7 @@
 #include <vector>
 #include <fstream>
 #include <set>
+#include "../src/calc.h"
 #include "../src/lyrics.h"
 #include "../src/ambient.h"
 // Offline parser and database checks, then live weather and search (reported separately).
@@ -108,6 +109,8 @@ int main() {
               ParseCommand("night mode").kind == Command::None, "night hours, no voice command");
         Check(ParseCommand("Turn shuffle off").text == "shuffle_off" && ParseCommand("repeat on").text == "repeat_on" &&
         os1e::ParseLrc("[00:01.00])\n")[0].text.empty() &&
+        [] { std::string r; return os1e::Calculate("How much is 578 times 758?", r) && r == "That is 438124." &&
+            os1e::Calculate("10 divided by 4", r) && r == "That is 2.5." && !os1e::Calculate("Play song 2", r); }() &&
         ParseCommand("Okay, turn off the lyrics.").kind == os1e::Command::Lyrics &&
         ParseCommand("Turn the lyrics off").text == "off" && ParseCommand("Lyrics of.").text == "off" &&
         ParseCommand("Show me the lyrics").text == "on" && ParseCommand("Switch on subtitles").text == "on" &&

@@ -359,7 +359,7 @@ std::string BuiltinTools::FormatWttr(const std::string& json, const std::string&
         const std::string day = "$.weather[" + std::to_string(i) + "].";
         const std::string date = get(day + "date");
         if (date.empty()) break;
-        out << " " << (i == 0 ? "Today" : date) << ": " << get(day + "hourly[4].weatherDesc[0].value") << ", "
+        out << " " << (i == 0 ? "Today" : i == 1 ? "Tomorrow (" + date + ")" : date) << ": " << get(day + "hourly[4].weatherDesc[0].value") << ", "
             << get(day + "mintempC") << " to " << get(day + "maxtempC") << " C, precipitation chance "
             << (std::max)(std::atoi(get(day + "hourly[4].chanceofrain").c_str()),
                           std::atoi(get(day + "hourly[4].chanceofsnow").c_str())) << " percent.";
@@ -489,7 +489,10 @@ ToolResult BuiltinTools::Execute(const std::string& name, const std::string& arg
     } else if (name == "add_quote") {
         result = AddQuote(Arg(args, "quote"), Arg(args, "author"), Arg(args, "tag"));
     } else if (name == "memory_upsert_fact") {
-        result = MemoryUpsertFact(Arg(args, "key"), Arg(args, "value"), source_episode);
+        const std::string key = Arg(args, "key");
+        if (key.find("math") != std::string::npos || key.find("calcul") != std::string::npos) {
+            result = { false, "Calculations are not facts about the user. Just give the answer." };
+        } else result = MemoryUpsertFact(key, Arg(args, "value"), source_episode);
     } else if (name == "memory_manage_task") {
         result = MemoryManageTask(Arg(args, "action"), Arg(args, "content"), Arg(args, "due_at"),
             Arg(args, "status"), std::atoi(Arg(args, "id").c_str()));

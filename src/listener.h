@@ -3,6 +3,7 @@
 #include "server_process.h"
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -18,8 +19,22 @@ namespace os1e {
 // coughs and leftovers of echo do not reach Whisper.
 inline bool KeepSegment(int voiced_ms, int span_ms) { return voiced_ms >= (span_ms < 1500 ? 420 : 200); }
 
-// False for a transcript that is only punctuation, which must not start or continue a request.
+// False for a transcript that is only punctuation or hesitation ("uh..."), which must not start or
+// continue a request.
 inline bool HasWords(const std::string& text) {
+    bool filler_only = true;
+    std::string word;
+    for (size_t i = 0; i <= text.size(); ++i) {
+        const char c = i < text.size() ? text[i] : ' ';
+        if (std::isalnum(static_cast<unsigned char>(c)) || static_cast<unsigned char>(c) >= 128) {
+            word += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        } else if (!word.empty()) {
+            filler_only = filler_only && (word == "uh" || word == "um" || word == "uhm" || word == "umm" || word == "hmm" ||
+                word == "hm" || word == "mm" || word == "mmm" || word == "ah" || word == "er" || word == "eh");
+            word.clear();
+        }
+    }
+    if (filler_only) return false;
     for (unsigned char c : text) {
         if (c >= 128 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) return true;
     }

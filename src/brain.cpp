@@ -1,5 +1,6 @@
 #include "log.h"
 #include "brain.h"
+#include "calc.h"
 #include "ambient.h"
 #include "gpu_info.h"
 #include "vision.h"
@@ -605,7 +606,8 @@ bool Brain::IsLookupPromise(const std::string& text) {
             "i'll look up", "i will look up", "let me look up", "i'll look that up", "let me look that up",
             "i'll search", "i will search", "let me search", "i'll check online", "let me check online",
             "i'll find out", "let me find out", "i'm going to look up", "i'm going to search",
-            "looking that up", "searching for that", "checking online" }) {
+            "looking that up", "searching for that", "checking online", "let me look it up", "i'll look it up",
+            "i will look it up", "let me check that", "i'll check that", "let me search it" }) {
         if (s.find(phrase) != std::string::npos) return true;
     }
     return false;
@@ -766,6 +768,19 @@ void Brain::Respond(std::string utterance, const std::wstring& image) {
     quiet_until_.store(0); // the user is talking to the assistant again
     const unsigned generation = generation_.load();
     if (image.empty() && HandleCommand(utterance)) {
+        Commit(generation);
+        return;
+    }
+    std::string sum;
+    if (image.empty() && Calculate(utterance, sum)) {
+        history_.push_back({ "user", utterance, SaveEpisode("user", utterance) });
+        history_.push_back({ "assistant", sum, SaveEpisode("assistant", sum) });
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            status_.replies.push_back(sum);
+            if (status_.replies.size() > 3) status_.replies.pop_front();
+        }
+        Say(sum, generation);
         Commit(generation);
         return;
     }
