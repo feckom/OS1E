@@ -551,3 +551,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 02:42] v0.2.81 (Changed) perf: calm frame rate when idle, weather location read once a second
 - [2026-12-05 03:04] v0.2.82 (Changed) perf: improve AEC with event-driven loopback, high-pass filter, drift nudge, and ERLE diagnostics
 - [2026-12-05 03:10] v0.2.83 (Changed) feat: replace SpeexDSP with WebRTC AEC3 (M124)
+- [2026-12-05 03:20] v0.2.84 (Changed) chore: stop tracking manual.* and ignore them

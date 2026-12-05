@@ -34,3 +34,6 @@ music/
 # personal backups
 backup/
 memory/*.old
+
+# local manual, not part of the repository
+/manual.*
