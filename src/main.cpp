@@ -169,6 +169,7 @@ public:
             }
             return LookWithCountdown(name, path, error);
         };
+        music_.SetModes(db_.GetSettingInt("music.shuffle", 1) != 0, db_.GetSettingInt("music.repeat_one", 0) != 0);
         music_.Start(
             [this] { return typing_.load() || listener_.UserActive() || brain_.IsBusy() || (speech_.IsSpeaking() && !speech_.IsSilentPacing()); },
             [this] { return audio_.GetOutputVolume() > 0.001f ? music_volume_.load() : 0.0f; }); // silent while muted
@@ -183,6 +184,8 @@ public:
         brain_.Tools().overlay = [this](const std::string& what) { PostNote(overlay_request_, what); };
         brain_.Tools().music = [this](const std::string& action, const std::string& query, std::string& out) {
             const bool ok = music_.Control(action, query, out);
+            if (ok && action.rfind("shuffle_", 0) == 0) db_.SetSetting("music.shuffle", music_.ShuffleOn() ? "1" : "0");
+            if (ok && action.rfind("repeat_", 0) == 0) db_.SetSetting("music.repeat_one", music_.RepeatOne() ? "1" : "0");
             if (ok && action == "status") PostNote(shown_title_, out); // also readable when muted
             return ok;
         };

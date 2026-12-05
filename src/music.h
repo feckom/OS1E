@@ -40,6 +40,10 @@ public:
         position = position_;
         return true;
     }
+    void SetModes(bool shuffle, bool repeat_one) { // the stored choice, set before anything plays
+        shuffle_.store(shuffle);
+        repeat_one_.store(repeat_one);
+    }
     bool ShuffleOn() const { return shuffle_.load(); }
     bool RepeatOne() const { return repeat_one_.load(); }
     float OutputRms() const { return rms_.load(); } // level being played, after gain

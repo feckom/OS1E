@@ -3,6 +3,10 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.28] - 2026-12-05
+### Changed
+- Shuffle and repeat are remembered between starts.
+
 ## [0.3.27] - 2026-12-05
 ### Changed
 - The About page lists the changes of recent versions, as many as fit.
@@ -769,3 +773,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 19:20] v0.3.25 (Changed) ui: label the lyrics switch Show lyrics
 - [2026-12-05 19:26] v0.3.26 (Changed) ui: confirm captions and microphone toggles on screen
 - [2026-12-05 19:29] v0.3.27 (Changed) feat: About page shows recent changes of several versions
+- [2026-12-05 19:33] v0.3.28 (Changed) feat: remember shuffle and repeat
