@@ -17,10 +17,10 @@ Restore snapshot brings one back (the present memory is saved first). Forgetting
 older snapshots.
 Press `H` (Ctrl+H while typing) for the full list of shortcuts and commands; it comes from `src/commands.h`.
 The screen is terracotta. From 20:00 to 05:59 it dims after 90 seconds without activity
-(Settings > Advanced > Dim sooner at night).
+(Settings > Screen > Dim sooner at night).
 "Who are you?" is answered from `memory/about.md` (plain sentences; separate
 alternatives with a `---` line and one is picked each time).
-More phrases: "Turn on|off audio cues", "What's playing", "Next track" / "Skip", "Previous track",
+More phrases: "Turn on|off audio cues", "What's playing", "Play music" (the whole folder), "Next" / "Next track" / "Skip" / "Another song", "Previous track",
 "Restart song", "Louder" / "Softer" / "Music volume 40%", "Repeat on|off", "What are my tasks",
 "Done with <task>", "Read my last note", "Back up memory", "Dim screen" / "Go dark", "Mute sound" / "Unmute sound", "Turn off camera" / "Turn on camera", "Mute mic" (unmute by hand)
 (OS1E's output, not the Windows volume), "Louder cues" / "Softer cues" / "Cue volume 60%". They must be said
