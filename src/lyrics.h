@@ -122,6 +122,7 @@ public:
     // Queues every track under `folder` that has no .lrc yet and clears unfinished .tmp files.
     // If shared_whisper is provided and running, reuses it instead of spawning a second whisper-server.
     void Start(std::function<bool()> idle, std::wstring folder = L"", ServerProcess* shared_whisper = nullptr);
+    void RequestStop(); // no new work or server from here on; Shutdown() still joins
     void Shutdown();
     void SetGenerate(bool on) { generate_.store(on); }
     // Call with the current track (empty when none) and position; returns the line to show.

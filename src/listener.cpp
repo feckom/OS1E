@@ -349,6 +349,9 @@ void Listener::WorkerProc() {
         const std::string body = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; "
             "filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n" + Wav16k(pcm) +
             "\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\ntext\r\n--" +
+            boundary + "\r\nContent-Disposition: form-data; name=\"temperature\"\r\n\r\n0\r\n--" +
+            // No retries at higher temperatures: they can double the time on unclear speech.
+            boundary + "\r\nContent-Disposition: form-data; name=\"temperature_inc\"\r\n\r\n0\r\n--" +
             boundary + "--\r\n";
         Trace("STT", "request POST /inference: " + std::to_string(pcm.size() / 16) + " ms, 16000 Hz mono, response_format=text");
         const auto start = std::chrono::steady_clock::now();

@@ -3,6 +3,15 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.2.93] - 2026-12-05
+### Fixed
+- A settings read interrupted by a locked database is retried instead of leaving defaults until restart.
+- Lyrics no longer start a second Whisper server while the shared one is loading or the app is closing.
+- The output device is watched off the window thread, and a momentary gap during a device switch is ignored.
+
+### Changed
+- Live speech is transcribed without Whisper's higher-temperature retries.
+
 ## [0.2.92] - 2026-12-05
 ### Added
 - Without any audio output device, captions turn on by themselves and replies are shown only as captions.
@@ -589,3 +598,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 03:58] v0.2.90 (Fixed) fix: weather location with country, search result parsing, Wikipedia text, place name
 - [2026-12-05 04:04] v0.2.91 (Changed) fix+perf: shared whisper concurrency, DB settings cache & indexes, event-driven WASAPI capture, SpeechEngine render loop, WinHTTP keep-alive
 - [2026-12-05 04:42] v0.2.92 (Changed) feat: captions-only replies without an output device, drop dead settings, update third-party notices
+- [2026-12-05 09:56] v0.2.93 (Fixed) fix: settings cache retry, no second Whisper for lyrics, output device watched off the UI thread, no STT temperature retries

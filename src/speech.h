@@ -33,7 +33,8 @@ private:
 // Background synthesis and playback queue with immediate barge-in.
 class SpeechEngine {
 public:
-    explicit SpeechEngine(WasapiAudioEngine& audio);
+    // output_probe replaces the output device lookup (tests).
+    explicit SpeechEngine(WasapiAudioEngine& audio, std::function<bool()> output_probe = {});
     ~SpeechEngine();
 
     // If expected_generation != 0 and does not match Generation(), the text is discarded immediately.
@@ -52,9 +53,6 @@ public:
     bool Silent() const;         // volume 0 or no output device
     // Without any output device captions are on, whatever the setting says.
     bool Captions() const { return captions_.load() || no_output_.load(); }
-    // Looks for an output device; call from a thread with COM initialised.
-    void RefreshOutput();
-    std::function<bool()> output_probe; // tests: replaces the device lookup; set before speaking
     static unsigned ReadingMs(size_t characters) {
         const size_t ms = characters * 60;
         return static_cast<unsigned>(ms > 2500 ? ms : 2500);
@@ -75,6 +73,11 @@ private:
         bool silent = false;
         unsigned generation = 0;
     };
+    bool OutputPresent() const; // asks Windows; the calling thread needs COM
+    void MonitorProc();         // the only writer of no_output_
+    const std::function<bool()> output_probe_;
+    void* monitor_quit_ = nullptr;
+    std::thread monitor_;
     void SynthProc();
     void WorkerProc();
     void Play(const std::vector<float>& pcm, const std::wstring& device, unsigned generation);

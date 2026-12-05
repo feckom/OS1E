@@ -230,13 +230,14 @@ std::string Database::GetSetting(const std::string& key, const std::string& defa
         settings_cache_.clear();
         sqlite3_stmt* stmt = nullptr;
         if (sqlite3_prepare_v2(db_, "SELECT setting_key, setting_value FROM settings;", -1, &stmt, nullptr) == SQLITE_OK) {
-            while (sqlite3_step(stmt) == SQLITE_ROW) {
+            int rc;
+            while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
                 const unsigned char* k = sqlite3_column_text(stmt, 0);
                 const unsigned char* v = sqlite3_column_text(stmt, 1);
                 if (k) settings_cache_[reinterpret_cast<const char*>(k)] = v ? reinterpret_cast<const char*>(v) : "";
             }
             sqlite3_finalize(stmt);
-            settings_loaded_ = true;
+            settings_loaded_ = rc == SQLITE_DONE; // a locked or failed read is tried again
         }
     }
     auto it = settings_cache_.find(key);

@@ -207,10 +207,13 @@ std::vector<float> KokoroTts::Synthesize(const std::string& text, const std::str
     return pcm;
 }
 
-SpeechEngine::SpeechEngine(WasapiAudioEngine& audio) : audio_(audio) {
+SpeechEngine::SpeechEngine(WasapiAudioEngine& audio, std::function<bool()> output_probe)
+    : output_probe_(std::move(output_probe)), audio_(audio) {
     wake_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     synth_worker_ = std::thread(&SpeechEngine::SynthProc, this);
     worker_ = std::thread(&SpeechEngine::WorkerProc, this);
+    monitor_quit_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    monitor_ = std::thread(&SpeechEngine::MonitorProc, this);
 }
 
 SpeechEngine::~SpeechEngine() {
@@ -219,6 +222,9 @@ SpeechEngine::~SpeechEngine() {
     cv_.notify_all();
     if (synth_worker_.joinable()) synth_worker_.join();
     if (worker_.joinable()) worker_.join();
+    SetEvent(monitor_quit_);
+    if (monitor_.joinable()) monitor_.join();
+    CloseHandle(monitor_quit_);
     CloseHandle(wake_);
 }
 
@@ -359,13 +365,13 @@ void SpeechEngine::WorkerProc() {
             caption_until_ = 0;
             cv_.notify_all(); // free a lookahead slot for SynthProc
         }
-        RefreshOutput(); // the device may have come or gone since synthesis
-        if (!prepared.silent && !no_output_.load() && !prepared.pcm.empty()) {
+        bool unheard = prepared.silent || !OutputPresent(); // it may have gone since synthesis
+        if (!unheard && !prepared.pcm.empty()) {
             Play(prepared.pcm, prepared.job.device, prepared.generation);
-            RefreshOutput();
+            unheard = !OutputPresent();
         }
         // Not heard: leave the sentence up long enough to be read.
-        if (prepared.silent || no_output_.load()) {
+        if (unheard) {
             const ULONGLONG until = GetTickCount64() + ReadingMs(prepared.job.text.size());
             while (GetTickCount64() < until && prepared.generation == generation_.load() && !quit_.load()) Sleep(20);
         }
@@ -447,19 +453,27 @@ bool SpeechEngine::OpenOutput(const std::wstring& device_id) {
 
 void SpeechEngine::CloseOutput() { output_.reset(); }
 
-void SpeechEngine::RefreshOutput() {
-    bool present = true; // when the lookup itself fails, playback reports the problem
-    if (output_probe) {
-        present = output_probe();
-    } else {
-        Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
-        if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator)))) {
-            present = ResolveOutput(enumerator.Get(), L"default") != nullptr;
+bool SpeechEngine::OutputPresent() const {
+    if (output_probe_) return output_probe_();
+    Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
+    // When the lookup itself fails, playback reports the problem.
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator)))) return true;
+    return ResolveOutput(enumerator.Get(), L"default") != nullptr;
+}
+
+// Off the UI thread, since the audio service can be slow while devices change. A device has to be
+// missing twice in a row, so a moment during a switch does not count.
+void SpeechEngine::MonitorProc() {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    int misses = 1; // at startup one look is enough
+    do {
+        misses = OutputPresent() ? 0 : misses + 1;
+        const bool none = misses >= 2;
+        if (no_output_.exchange(none) != none) {
+            Debug("AUDIO", none ? "no output device: replies are captions only" : "output device available");
         }
-    }
-    if (no_output_.exchange(!present) == present) {
-        Debug("AUDIO", present ? "output device available" : "no output device: replies are captions only");
-    }
+    } while (WaitForSingleObject(monitor_quit_, 1000) == WAIT_TIMEOUT);
+    CoUninitialize();
 }
 
 void SpeechEngine::PauseOutput() {

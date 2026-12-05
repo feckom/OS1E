@@ -54,9 +54,8 @@ int main() {
         printf("skip playback: %s\n", speech.LastError().c_str());
     }
     {
-        SpeechEngine mute(audio); // full volume, but no output device
-        mute.output_probe = [] { return false; };
-        mute.RefreshOutput();
+        SpeechEngine mute(audio, [] { return false; }); // full volume, but no output device
+        for (int i = 0; i < 300 && !mute.Captions(); ++i) Sleep(10);
         Check(mute.Captions() && mute.Silent(), "no output device turns captions on");
         mute.Speak("Read me.", "af_sky", 1.0f, L"default");
         for (int i = 0; i < 1000 && mute.Caption().empty(); ++i) Sleep(10);

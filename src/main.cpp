@@ -422,11 +422,6 @@ public:
             mic_off_after_ += dt;
             if (mic_off_after_ > 8.0f || (mic_off_after_ > 0.5f && !speech_.IsSpeaking() && !brain_.IsBusy())) SetMic(true);
         }
-        output_check_ -= dt;
-        if (output_check_ <= 0.0f) {
-            output_check_ = 1.0f;
-            speech_.RefreshOutput();
-        }
         // While muted or without an output device, replies are always captioned so none is lost.
         if (speech_.Captions() || speech_.Silent()) caption_ = gate_.Compose(dt, speech_.Caption(), reply_turn_.load());
         else {
@@ -666,6 +661,7 @@ public:
         if (watcher_) watcher_->Stop();
         AbortVision(); // do not wait for a description that nobody will hear
         audio_.Stop();
+        lyrics_.RequestStop(); // or it would start a whisper-server of its own
         listener_.Stop(); // ends shared whisper-server so any in-flight Lyrics request returns immediately
         StopReply();
         // The session recap takes a moment (bounded); get the windows out of the way first.
@@ -1700,7 +1696,6 @@ private:
     std::atomic<bool> reply_audible_{ false }; // part of the current reply was sent to the voice
     std::deque<std::pair<std::string, unsigned long long>> held_; // sentence, turn; under voice_mutex_
     CaptionGate gate_;
-    float output_check_ = 0.0f; // seconds until the next look for an output device
     float laugh_left_ = 0.0f, soft_left_ = 0.0f, cough_wait_ = 0.0f;
     std::atomic<bool> dim_request_{ false };
     bool force_dim_ = false, dim_settled_ = false; // "go dark": until the next interaction
