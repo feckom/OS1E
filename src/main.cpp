@@ -472,6 +472,7 @@ public:
         }
         else if (action == Action::MuteMic) {
             SetMic(!audio_.IsMicMuted());
+            ShowStatus(audio_.IsMicMuted() ? "Microphone muted" : "Microphone on", 1.2f);
             quiet_for_ = 0.0f; // show the line, dimmed when muted
         }
         else if (action == Action::Stop) StopReply();
@@ -592,8 +593,10 @@ public:
     }
     void ToggleCaptions() {
         // The stored choice, not what is shown: a missing output device forces captions on.
-        db_.SetSetting("ui.captions", db_.GetSettingInt("ui.captions", 0) != 0 ? "0" : "1");
+        const bool on = db_.GetSettingInt("ui.captions", 0) == 0;
+        db_.SetSetting("ui.captions", on ? "1" : "0");
         LoadCaptions();
+        ShowStatus(on ? "Captions on" : speech_.Silent() ? "Captions off (shown while there is no sound)" : "Captions off", 1.2f);
     }
 
     // The pill shows without a mic (automatic) or after pressing I (manual).
