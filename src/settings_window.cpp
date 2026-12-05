@@ -1355,7 +1355,7 @@ void SettingsWindow::DrawScreenPage() {
     });
 }
 
-// The section of the running version, or else the newest one (the first in the file).
+// The newest changes first, each marked with its version; the page shows as many as fit.
 void SettingsWindow::LoadChangelog() {
     changes_.clear();
     changes_version_.clear();
@@ -1367,42 +1367,25 @@ void SettingsWindow::LoadChangelog() {
         if (loaded) text.assign(static_cast<const char*>(LockResource(loaded)), SizeofResource(nullptr, found));
     }
     std::istringstream in(text);
-    const std::string wanted = "## [" + WideToUtf8(OS1E_VERSION) + "]";
-    std::string version;
-    std::vector<std::wstring> entries;
-    bool inside = false, first = true;
-    auto take = [&](bool current) {
-        if (inside && (current || first)) {
-            changes_version_ = Utf8ToWide(version);
-            changes_ = entries;
-            first = false;
-        }
-        return current;
-    };
-    bool current = false;
-    for (std::string line; std::getline(in, line);) {
+    std::wstring version;
+    for (std::string line; changes_.size() < 40 && std::getline(in, line);) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         // The one-line commit log at the end of the file is not part of any section.
-        const bool log_line = line.rfind("- [", 0) == 0;
-        if (line.rfind("## ", 0) == 0 || log_line) {
-            if (take(current)) return;
-            inside = false;
-            const size_t close = line.find(']');
-            if (!log_line && line.rfind("## [", 0) == 0 && close != std::string::npos) {
-                inside = true;
-                current = line.rfind(wanted, 0) == 0;
-                version = line.substr(4, close - 4);
-                if (line.size() > close + 4) version += " (" + line.substr(close + 4) + ")";
-                entries.clear();
+        if (line.rfind("- [", 0) == 0) break;
+        const size_t close = line.find(']');
+        if (line.rfind("## [", 0) == 0 && close != std::string::npos) {
+            version = Utf8ToWide(line.substr(4, close - 4));
+            if (changes_version_.empty()) {
+                changes_version_ = version;
+                if (line.size() > close + 4) changes_version_ += L" (" + Utf8ToWide(line.substr(close + 4)) + L")";
             }
-        } else if (inside && line.rfind("- ", 0) == 0) {
-            entries.push_back(Utf8ToWide(line.substr(2)));
-        } else if (inside && line.rfind("  ", 0) == 0 && !entries.empty()) {
-            entries.back() += L" " + Utf8ToWide(line.substr(line.find_first_not_of(' ') == std::string::npos
-                ? line.size() : line.find_first_not_of(' ')));
+        } else if (!version.empty() && line.rfind("- ", 0) == 0) {
+            changes_.push_back(version + L"  " + Utf8ToWide(line.substr(2)));
+        } else if (!changes_.empty() && line.rfind("  ", 0) == 0) {
+            const size_t from = line.find_first_not_of(' ');
+            if (from != std::string::npos) changes_.back() += L" " + Utf8ToWide(line.substr(from));
         }
     }
-    take(current);
 }
 
 void SettingsWindow::DrawAboutPage() {
@@ -1424,7 +1407,7 @@ void SettingsWindow::DrawAboutPage() {
     Label(362, L"Online lookups", L"Weather and web search use the internet");
 
     const float bottom = height_ - 16.0f;
-    Card(420, bottom - 420, changes_.empty() ? L"What's new" : (L"What's new in " + changes_version_).c_str());
+    Card(420, bottom - 420, changes_.empty() ? L"What's new" : (L"What's new, latest " + changes_version_).c_str());
     const float left = kLeft + 18, right = width_ - 46.0f;
     float y = 458;
     if (changes_.empty()) Text(L"CHANGELOG.md was not found", D2D1::RectF(left, y, right, y + 20), f_small_.Get(), kMuted);
