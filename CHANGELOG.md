@@ -3,6 +3,12 @@
 All notable changes to **OS1E (OS1 Emulator)** are documented here.
 `scripts/auto_commit.ps1` appends one line per commit at the end; versioning started at 0.2.0.
 
+## [0.3.42] - 2026-12-06
+### Changed
+- With shuffle off, the announced track is the one playing; beat analysis starts fresh for each track.
+- No request is sent without a running model server; invalid GPU memory counters are ignored.
+- Settings read the changelog when loaded, not every second.
+
 ## [0.3.41] - 2026-12-05
 ### Changed
 - A name without "Hey" needs a pause after it; coughs and weather remarks no longer trigger replies.
@@ -863,3 +869,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 22:27] v0.3.39 (Changed) fix: wake word tones at the start and end of listening, no double tone
 - [2026-12-05 22:47] v0.3.40 (Changed) fix: local arithmetic, ignore hesitations, more lookup promises, tomorrow in weather
 - [2026-12-05 23:16] v0.3.41 (Changed) fix: sums versus dates, model download checks, stricter wake word and triggers
+- [2026-12-06 01:48] v0.3.42 (Changed) fix: unshuffled track name, beat reset, server port check, PDH status, changelog reload

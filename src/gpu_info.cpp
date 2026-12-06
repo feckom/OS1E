@@ -32,6 +32,8 @@ bool AdapterUsage(const LUID& luid, uint64_t& bytes) {
             bytes = 0;
             for (DWORD i = 0; i < count; ++i) {
                 if (_wcsnicmp(items[i].szName, wanted, wcslen(wanted)) != 0) continue;
+                const auto& value = items[i].FmtValue;
+                if ((value.CStatus != PDH_CSTATUS_VALID_DATA && value.CStatus != PDH_CSTATUS_NEW_DATA) || value.largeValue < 0) continue;
                 bytes += static_cast<uint64_t>(items[i].FmtValue.largeValue);
                 found = true;
             }

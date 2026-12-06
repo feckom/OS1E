@@ -245,7 +245,8 @@ int ServerProcess::Stream(const wchar_t* path, const std::string& body,
     }
     char chunk[4096]; // must outlive the request handle
     HINTERNET session = WinHttpOpen(L"OS1E", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, WINHTTP_FLAG_ASYNC);
-    HINTERNET connect = session ? WinHttpConnect(session, L"127.0.0.1", static_cast<INTERNET_PORT>(port_), 0) : nullptr;
+    const int port = port_.load(); // 0: no server, and WinHTTP would take it as port 80
+    HINTERNET connect = (session && port) ? WinHttpConnect(session, L"127.0.0.1", static_cast<INTERNET_PORT>(port), 0) : nullptr;
     HINTERNET request = connect ? WinHttpOpenRequest(connect, L"POST", path, nullptr, nullptr, nullptr, 0) : nullptr;
     DWORD_PTR context = reinterpret_cast<DWORD_PTR>(&pending);
     if (request && WinHttpSetOption(request, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof(context)) &&

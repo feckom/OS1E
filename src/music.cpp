@@ -218,7 +218,7 @@ bool MusicPlayer::Control(const std::string& action, const std::string& query, s
         playing_ = true;
         paused_ = false;
         ++change_;
-        out = "Now playing: " + playlist_[0].name + ".";
+        out = "Now playing: " + playlist_[index_].name + ".";
     } else if (action == "shuffle_on" || action == "shuffle_off") {
         shuffle_.store(action == "shuffle_on");
         Reorder();
@@ -301,6 +301,7 @@ void MusicPlayer::ThreadProc() {
                 decoded = false;
                 reader.Reset();
                 pcm.clear();
+                analyzer.Reset(); // nothing of the last track carries over
                 if (!path.empty()) reader = OpenTrack(path);
                 double length = 0.0;
                 PROPVARIANT value;

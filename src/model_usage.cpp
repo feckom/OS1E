@@ -31,6 +31,8 @@ bool GpuMemory(std::map<DWORD, unsigned long long>& by_pid) {
             ok = true;
             for (DWORD i = 0; i < count; ++i) { // "pid_1234_luid_..._phys_0", one per adapter
                 if (wcsncmp(items[i].szName, L"pid_", 4) != 0) continue;
+                const auto& value = items[i].FmtValue;
+                if ((value.CStatus != PDH_CSTATUS_VALID_DATA && value.CStatus != PDH_CSTATUS_NEW_DATA) || value.largeValue < 0) continue;
                 by_pid[wcstoul(items[i].szName + 4, nullptr, 10)] += items[i].FmtValue.largeValue;
             }
         }

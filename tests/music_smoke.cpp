@@ -50,6 +50,8 @@ int main() {
     Check(player.Control("play", "", out) && out == "Now playing: calm test tone.", "play without a query names the track");
     WriteTone(".cache\\music_test\\grimes_test_tone.wav");
     Check(player.Control("play", "Grimes", out) && out == "Now playing: grimes test tone.", "play Grimes names the track");
+    player.Control("shuffle_off", "", out); // the second file by name is then not first in the list
+    Check(player.Control("play", "Grimes", out) && out == "Now playing: grimes test tone.", "unshuffled play names the track");
     DeleteFileA(".cache\\music_test\\grimes_test_tone.wav"); // may still be open; removed again at the next start
     Check(player.Control("play", "calm", out), "back to the test tone");
     Sleep(900);

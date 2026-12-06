@@ -242,6 +242,7 @@ void SettingsWindow::LoadState() {
     night_dim_ = db_.GetSettingInt("ambient.night_dim", 1) != 0;
     ambient_quotes_ = db_.GetSettingInt("ambient.quotes", 0) != 0;
     LoadLabels();
+    LoadChangelog(); // not in LoadLabels, which runs every second
     aec_ = db_.GetSettingInt("audio.aec_enabled", 1) != 0;
     barge_in_ = db_.GetSettingInt("audio.barge_in", 1) != 0;
     wake_word_ = db_.GetSettingInt("voice.wake_word", 0) != 0;
@@ -273,7 +274,6 @@ void SettingsWindow::LoadLabels() {
     }
     assistant_name_ = Utf8ToWide(db_.GetActiveAssistantName());
     author_ = Utf8ToWide(db_.GetSetting("app.author", ""));
-    LoadChangelog();
     captions_ = db_.GetSettingInt("ui.captions", 0) != 0; // T changes it from the main window
     lyrics_shown_ = db_.GetSettingInt("ui.lyrics", 0) != 0;
     lyrics_generate_ = db_.GetSettingInt("lyrics.generate", 1) != 0;
