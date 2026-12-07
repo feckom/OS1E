@@ -876,3 +876,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-08 00:09] v0.3.46 (Changed) docs: add manual screenshots to README
 - [2026-12-08 00:14] v0.3.47 (Changed) chore: license under MIT
 - [2026-12-08 00:24] v0.3.48 (Changed) docs: refresh manual screenshots for 0.3.47
+- [2026-12-08 00:30] v0.3.49 (Changed) docs: remove memory screenshot from README

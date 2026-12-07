@@ -18,8 +18,6 @@ Local English voice assistant for Windows 11 (NVIDIA GPU with 8 GB VRAM or more)
 
 ![Manual figure 5](docs/manual/manual-05.png)
 
-![Manual figure 6](docs/manual/manual-06.png)
-
 ![Manual figure 7](docs/manual/manual-07.png)
 
 ![Manual figure 8](docs/manual/manual-08.png)
