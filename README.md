@@ -1,5 +1,9 @@
 # OS1E
 
+![OS1E window](docs/screenshot.png)
+
+OS1E is a native Windows 11 voice assistant written in C++ (Win32, Direct2D, DWM). It runs entirely on your PC: Silero VAD, CUDA Whisper for speech recognition, a local Qwen3 GGUF model for replies, and Kokoro TTS for speech. Optional camera vision and built-in tools (weather, web search, memory and tasks) work offline-first. Requires an NVIDIA GPU with 8 GB VRAM or more.
+
 Local English voice assistant for Windows 11 (NVIDIA GPU with 8 GB VRAM or more).
 
 ## Run
