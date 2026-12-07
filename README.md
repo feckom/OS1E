@@ -42,33 +42,17 @@ Say them on their own, or type them. Press `H` (Ctrl+H while typing) for the ful
 
 Wake word (Settings > Audio, off by default): say "Hey <name>", e.g. "Hey Sky, next".
 
-Commands (voice or typed): "Note: ...", "Remind me to ..." (stored as tasks; no alarm is raised),
-"Quiet for 20 minutes",
-"Shuffle on|off", "Repeat on|off" (the whole music folder), "Show captions" / "Hide captions" (same as `T`), "Show lyrics" / "Hide lyrics" (same as `L`). "Back up memory" saves the database and quotes as a .zip in `memory/snapshots/`; Settings > Memory >
-Restore snapshot brings one back (the present memory is saved first). Forgetting something does not remove it from
-older snapshots.
-Wake word (Settings > Audio, off by default): say "Hey <assistant name>", e.g. "Hey Sky, next". After a
-reply you can go on for 8 seconds without it, except while music plays.
-Press `H` (Ctrl+H while typing) for the full list of shortcuts and commands; it comes from `src/commands.h`.
-The screen is terracotta. From 20:00 to 05:59 it dims after 90 seconds without activity
-(Settings > Screen > Dim sooner at night).
-"Who are you?" is answered from `memory/about.md` (plain sentences; separate
-alternatives with a `---` line and one is picked each time).
-More phrases: "Turn on|off audio cues", "What's playing", "Play music" (the whole folder), "Next" / "Next track" / "Skip" / "Another song", "Previous track",
-"Restart song", "Louder" / "Softer" / "Music volume 40%", "Repeat on|off", "What are my tasks",
-"Done with <task>", "Read my last note", "Back up memory", "Dim screen" / "Go dark", "Mute sound" / "Unmute sound", "Turn off camera" / "Turn on camera", "Mute mic" (unmute by hand)
-(OS1E's output, not the Windows volume), "Louder cues" / "Softer cues" / "Cue volume 60%". They must be said
-on their own. With captions on, what you said shows briefly before the reply. A cough or sneeze that Whisper
-tags may get "You okay?" or "Bless you." (at most every 12 minutes); laughter ripples the wave and a sigh
-slows it. Idle dimming, idle quotes (off by default), and audio cues (off by default) are in
-Settings; cues play on the speaker chosen in Settings.
-While music plays and you are not typing, Left/Right seek 5 seconds and Up/Down change the music volume.
-Timed lyrics come from `<track>.lrc` next to the audio file and show when lyrics are on. At startup, and when
-a track plays, missing files are generated one by one with Whisper while nobody is talking (setting
-`lyrics.generate` = 0 turns it off). Work is written to `.lrc.tmp` and renamed when complete; an
-interrupted track starts over next time. Existing non-empty `.lrc` files are never replaced. The model is
-English only and singing is hard for it, so expect mistakes; a track with almost no words gets an
-"instrumental" marker. Delete the `.lrc` to generate it again.
+### Behaviour notes
+
+- "Back up memory" saves the database and quotes as a `.zip` in `memory/snapshots/`. Restoring one keeps the present memory first. Forgetting something does not remove it from older snapshots.
+- After a reply you can go on for 8 seconds without the wake word, except while music plays.
+- The screen is terracotta. From 20:00 to 05:59 it dims after 90 seconds without activity (Settings > Screen).
+- "Who are you?" is answered from `memory/about.md`: plain sentences, with alternatives separated by a `---` line; one is picked each time.
+- Commands must be said on their own. With captions on, what you said shows briefly before the reply.
+- A cough or sneeze may get "You okay?" or "Bless you." (at most every 12 minutes). Laughter ripples the wave; a sigh slows it.
+- Idle dimming, idle quotes (off by default) and audio cues (off by default) are set in Settings; cues play on the speaker chosen there.
+- While music plays and you are not typing, Left/Right seek 5 seconds and Up/Down change the music volume.
+- Timed lyrics come from `<track>.lrc` next to the audio file and show when lyrics are on. Missing files are generated with Whisper while nobody is talking (`lyrics.generate = 0` turns this off). Work goes to `.lrc.tmp` and is renamed when complete; an interrupted track starts over. Existing non-empty `.lrc` files are never replaced. The model is English only and singing is hard for it, so expect mistakes; a track with almost no words gets an "instrumental" marker. Delete the `.lrc` to generate it again.
 
     clean_build_archive.bat        (clean build, tests, portable .7z in this folder; needs 7z on PATH)
 
