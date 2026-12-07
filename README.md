@@ -6,6 +6,26 @@ OS1E is a native Windows 11 voice assistant written in C++ (Win32, Direct2D, DWM
 
 Local English voice assistant for Windows 11 (NVIDIA GPU with 8 GB VRAM or more).
 
+## Screenshots
+
+![Manual figure 1](docs/manual/manual-01.png)
+
+![Manual figure 2](docs/manual/manual-02.png)
+
+![Manual figure 3](docs/manual/manual-03.png)
+
+![Manual figure 4](docs/manual/manual-04.png)
+
+![Manual figure 5](docs/manual/manual-05.png)
+
+![Manual figure 6](docs/manual/manual-06.png)
+
+![Manual figure 7](docs/manual/manual-07.png)
+
+![Manual figure 8](docs/manual/manual-08.png)
+
+![Manual figure 9](docs/manual/manual-09.png)
+
 ## Run
 
     scripts\download_models.ps1    (once)
