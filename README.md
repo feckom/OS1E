@@ -14,6 +14,34 @@ Local English voice assistant for Windows 11 (NVIDIA GPU with 8 GB VRAM or more)
                                             it contains what you say and what OS1E answers)
     run.bat -f                     (start directly in fullscreen, idle pointer hides; also --fullscreen)
 
+## Voice commands
+
+Say them on their own, or type them. Press `H` (Ctrl+H while typing) for the full list, generated from `src/commands.h`.
+
+| Area | Say | Does |
+|---|---|---|
+| Notes and tasks | "Note: ..." | Saves a note |
+| | "Remind me to ..." | Stores a task (no alarm is raised) |
+| | "What are my tasks" / "Done with <task>" | Lists or closes tasks |
+| | "Read my last note" | Reads the last note aloud |
+| Memory | "Back up memory" | Saves database and quotes to `memory/snapshots/` (restore in Settings > Memory) |
+| Music | "Play music" / "What's playing" | Plays the music folder / names the track |
+| | "Next", "Previous track", "Restart song" | Track control |
+| | "Shuffle on\|off", "Repeat on\|off" | Shuffle or repeat the whole folder |
+| | "Louder", "Softer", "Music volume 40%" | Music volume |
+| Captions and lyrics | "Show captions" / "Hide captions" (or `T`) | Shows or hides captions |
+| | "Show lyrics" / "Hide lyrics" (or `L`) | Shows or hides timed lyrics |
+| Screen and mic | "Dim screen" / "Go dark" | Dims the screen |
+| | "Mute sound" / "Unmute sound" | Mutes OS1E's output (not Windows volume) |
+| | "Mute mic" | Mutes the mic (unmute by hand) |
+| | "Turn off camera" / "Turn on camera" | Camera on or off |
+| Cues | "Turn on\|off audio cues" | Cue sounds on or off |
+| | "Louder cues" / "Softer cues" / "Cue volume 60%" | Cue volume |
+| Timing | "Quiet for 20 minutes" | Stays quiet for the given time |
+| Other | "Who are you?" | Answered from `memory/about.md` |
+
+Wake word (Settings > Audio, off by default): say "Hey <name>", e.g. "Hey Sky, next".
+
 Commands (voice or typed): "Note: ...", "Remind me to ..." (stored as tasks; no alarm is raised),
 "Quiet for 20 minutes",
 "Shuffle on|off", "Repeat on|off" (the whole music folder), "Show captions" / "Hide captions" (same as `T`), "Show lyrics" / "Hide lyrics" (same as `L`). "Back up memory" saves the database and quotes as a .zip in `memory/snapshots/`; Settings > Memory >

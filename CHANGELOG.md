@@ -871,3 +871,4 @@ All notable changes to **OS1E (OS1 Emulator)** are documented here.
 - [2026-12-05 23:16] v0.3.41 (Changed) fix: sums versus dates, model download checks, stricter wake word and triggers
 - [2026-12-06 01:48] v0.3.42 (Changed) fix: unshuffled track name, beat reset, server port check, PDH status, changelog reload
 - [2026-12-07 23:58] v0.3.43 (Changed) docs: add screenshot and project description to README
+- [2026-12-08 00:05] v0.3.44 (Changed) docs: voice commands table in README
